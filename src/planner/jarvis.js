@@ -1,0 +1,346 @@
+// Meadow Planner — Jarvis assistant runtime: chat panel, voice input, spoken replies and undo.
+import { icon, esc } from './core.js';
+import { processAssistantText, stripWake } from './jarvis-engine.js';
+
+const PREFS_KEY = 'meadow_jarvis_prefs_v1';
+const DEFAULT_PLACEHOLDER = 'Ask Jarvis or tell it what to do…';
+const DEFAULT_HINT = 'Try “add task …”, “log 30 min study”, “spent $12 on lunch” — or tap the mic.';
+
+function loadPrefs() {
+  try { return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') || {}; } catch { return {}; }
+}
+function savePrefs(prefs) {
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* ignore */ }
+}
+function fingerprint(value) {
+  let str;
+  try { str = JSON.stringify(value) || ''; } catch { return 'unserializable'; }
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return `${str.length}:${(h >>> 0).toString(16)}`;
+}
+
+const WELCOME = 'At your service. Tell me what to add or log, and I will do it. You can type, or tap the mic to talk.\nTry “add task study biology tomorrow at 5pm”, “log 30 minutes of biology study” or “spent $12 on lunch”. Ask “help” to see everything I can do.';
+
+export function createJarvis(ctx) {
+  const doc = document;
+  let root = doc.getElementById('assistant-root');
+  if (!root) { root = doc.createElement('div'); root.id = 'assistant-root'; doc.body.appendChild(root); }
+
+  const speechSupported = typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
+  const SR = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition || null) : null;
+  const prefs = loadPrefs();
+  if (typeof prefs.voice !== 'boolean') prefs.voice = true;
+
+  const chips = [
+    'What’s on today?',
+    'Add task study biology tomorrow at 5pm',
+    'Log 30 min of biology study',
+    'I drank 2 glasses of water',
+    'Spent $12 on lunch'
+  ];
+
+  root.innerHTML = `
+    <div class="jarvis-layer">
+      <button class="jarvis-fab" type="button" data-jarvis="toggle" aria-label="Open Jarvis, your Meadow assistant" aria-expanded="false">
+        <span class="jarvis-fab-orb">${icon('sparkle', 'ic-sm')}</span><span>Jarvis</span>
+      </button>
+      <section class="jarvis-panel" role="dialog" aria-label="Jarvis assistant" aria-modal="false">
+        <header class="jarvis-head">
+          <span class="jarvis-orb">${icon('sparkle')}</span>
+          <div class="jarvis-head-copy"><span class="eyebrow">Meadow assistant</span><h2 class="serif">Jarvis</h2></div>
+          <button type="button" class="jarvis-icon-btn" data-jarvis="voice" aria-pressed="true" aria-label="Mute spoken replies" title="Spoken replies">${icon('volume', 'ic-sm')}</button>
+          <button type="button" class="jarvis-icon-btn" data-jarvis="close" aria-label="Close assistant">${icon('close', 'ic-sm')}</button>
+        </header>
+        <div class="jarvis-log" role="log" aria-live="polite" aria-label="Conversation"></div>
+        <div class="jarvis-chips" aria-label="Example requests">
+          ${chips.map((t) => `<button type="button" class="jarvis-chip" data-jarvis="chip" data-text="${esc(t)}">${esc(t)}</button>`).join('')}
+        </div>
+        <form class="jarvis-form" autocomplete="off">
+          <button type="button" class="jarvis-mic" data-jarvis="mic" aria-label="Talk to Jarvis" title="Talk to Jarvis">${icon('mic', 'ic-sm')}</button>
+          <label class="sr-only" for="jarvis-input">Message Jarvis</label>
+          <input id="jarvis-input" class="jarvis-input" type="text" maxlength="500" placeholder="${DEFAULT_PLACEHOLDER}" autocomplete="off">
+          <button type="submit" class="jarvis-send" aria-label="Send">${icon('send', 'ic-sm')}</button>
+        </form>
+        <p class="jarvis-hint">${DEFAULT_HINT}</p>
+      </section>
+    </div>`;
+
+  const layer = root.querySelector('.jarvis-layer');
+  const fabEl = root.querySelector('.jarvis-fab');
+  const logEl = root.querySelector('.jarvis-log');
+  const inputEl = root.querySelector('.jarvis-input');
+  const formEl = root.querySelector('.jarvis-form');
+  const micBtn = root.querySelector('.jarvis-mic');
+  const voiceBtn = root.querySelector('[data-jarvis="voice"]');
+  const hintEl = root.querySelector('.jarvis-hint');
+
+  let messages = [];
+  let pending = null;
+  let isOpen = false;
+  let listening = false;
+  let rec = null;
+  let micBase = '';
+  let recognizeToken = 0;
+
+  function renderVoiceBtn() {
+    voiceBtn.innerHTML = icon(prefs.voice ? 'volume' : 'volumeOff', 'ic-sm');
+    voiceBtn.setAttribute('aria-pressed', String(!!prefs.voice));
+    voiceBtn.setAttribute('aria-label', prefs.voice ? 'Mute spoken replies' : 'Turn on spoken replies');
+    voiceBtn.title = prefs.voice ? 'Spoken replies on' : 'Spoken replies off';
+    if (!speechSupported) {
+      voiceBtn.disabled = true;
+      voiceBtn.title = 'Spoken replies are not supported in this browser';
+    }
+  }
+  function updateListeningUi() {
+    layer.classList.toggle('is-listening', listening);
+    micBtn.classList.toggle('listening', listening);
+    micBtn.setAttribute('aria-pressed', String(listening));
+    micBtn.setAttribute('aria-label', listening ? 'Stop listening' : 'Talk to Jarvis');
+    micBtn.title = listening ? 'Stop listening' : (SR ? 'Talk to Jarvis' : 'Voice input is not available in this browser');
+    inputEl.placeholder = listening ? 'Listening… speak now' : DEFAULT_PLACEHOLDER;
+    hintEl.textContent = listening ? 'Listening… tap the mic to stop.' : (SR ? DEFAULT_HINT : 'Voice input needs Chrome, Edge or Safari. You can type instead.');
+  }
+
+  function stopSpeaking() {
+    try { if (speechSupported) window.speechSynthesis.cancel(); } catch { /* ignore */ }
+  }
+  function speak(text) {
+    if (!prefs.voice || !speechSupported) return;
+    const clean = String(text || '').replace(/[•“”]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) return;
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(clean.length > 600 ? `${clean.slice(0, 600)}…` : clean);
+      u.lang = 'en-US'; u.rate = 1.03; u.pitch = 1;
+      window.speechSynthesis.speak(u);
+    } catch { /* ignore */ }
+  }
+
+  function findUndoTarget() {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const msg = messages[i];
+      if (msg.role === 'jarvis' && msg.undo && !msg.undone && !msg.expired) {
+        return { idx: i, stale: msg.undo.afterFp !== fingerprint(ctx.getState()) };
+      }
+    }
+    return null;
+  }
+  function renderLog() {
+    const target = findUndoTarget();
+    const latestUndo = target && !target.stale ? target.idx : -1;
+    logEl.innerHTML = messages.map((msg, i) => {
+      if (msg.role === 'user') return `<div class="jarvis-msg user"><div class="jarvis-bubble">${esc(msg.text)}</div></div>`;
+      const undoBtn = i === latestUndo ? `<button type="button" class="jarvis-undo" data-jarvis="undo">${icon('undo', 'ic-xs')} Undo</button>` : '';
+      const undone = msg.undone ? '<span class="jarvis-undone">Undone</span>' : '';
+      return `<div class="jarvis-msg jarvis${msg.intro ? ' intro' : ''}"><span class="jarvis-msg-orb">${icon('sparkle', 'ic-xs')}</span><div class="jarvis-bubble">${esc(msg.text)}${undone}${undoBtn}</div></div>`;
+    }).join('');
+    logEl.scrollTop = logEl.scrollHeight;
+  }
+  function pushJarvis(text, opts = {}) {
+    const entry = { role: 'jarvis', text: String(text || ''), ...opts };
+    messages.push(entry);
+    renderLog();
+    if (!opts.silent) speak(entry.text);
+    return entry;
+  }
+
+  function setOpen(open) {
+    const wasOpen = isOpen;
+    isOpen = !!open;
+    layer.classList.toggle('is-open', isOpen);
+    fabEl.setAttribute('aria-expanded', String(isOpen));
+    if (isOpen) {
+      if (!messages.length) { messages.push({ role: 'jarvis', text: WELCOME, intro: true }); renderLog(); }
+      setTimeout(() => { try { inputEl.focus({ preventScroll: true }); } catch { inputEl.focus(); } }, 60);
+    } else {
+      stopListening();
+      stopSpeaking();
+      if (wasOpen) setTimeout(() => { try { fabEl.focus({ preventScroll: true }); } catch { fabEl.focus(); } }, 0);
+    }
+  }
+
+  function undoLast() {
+    const target = findUndoTarget();
+    if (!target) { pushJarvis('There is nothing to undo right now.'); return; }
+    if (target.stale) {
+      messages.forEach((m) => { if (m.undo && !m.undone) m.expired = true; });
+      renderLog();
+      pushJarvis('I cannot undo that now because the planner changed after it. Your newer changes are safe.');
+      return;
+    }
+    const msg = messages[target.idx];
+    try {
+      const snapshot = JSON.parse(msg.undo.snapshot);
+      if (ctx.replaceState) ctx.replaceState(snapshot);
+      else {
+        const live = ctx.getState();
+        Object.keys(live).forEach((k) => { delete live[k]; });
+        Object.assign(live, snapshot);
+        if (ctx.saveState) ctx.saveState();
+        if (ctx.renderApp) ctx.renderApp({ preserveScroll: true });
+      }
+      msg.undone = true;
+      pending = null;
+      pushJarvis('Undone. The planner is back to how it was before that.');
+    } catch (err) {
+      console.error('Meadow Jarvis undo error:', err);
+      pushJarvis('I could not undo that. You can restore a backup from Settings if needed.');
+    }
+  }
+
+  function submitText(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return;
+    if (listening) stopListening();
+    stopSpeaking();
+    messages.push({ role: 'user', text });
+    renderLog();
+    inputEl.value = '';
+
+    const stripped = stripWake(text).toLowerCase().replace(/[.!?]+$/, '').trim();
+    if (/^(?:undo|undo that|undo last|revert(?: that)?|take that back)$/.test(stripped)) {
+      undoLast();
+      return;
+    }
+
+    const state = ctx.getState();
+    let snapshot = null;
+    try { snapshot = JSON.stringify(state); } catch { /* ignore */ }
+    const api = {
+      perform: (fn, opts) => ctx.perform(fn, opts),
+      navigate: (view) => ctx.navigate(view),
+      getView: () => (ctx.getUi ? ctx.getUi().view : null),
+      startBreathing: () => ctx.startBreathing(),
+      openTrophies: () => ctx.openModal({ type: 'trophies' })
+    };
+    let entry;
+    try {
+      const res = processAssistantText(text, { state, pending, api });
+      pending = res.pending || null;
+      entry = { role: 'jarvis', text: res.reply || 'Done.' };
+      if (res.changed && res.undoable !== false && snapshot) entry.undo = { snapshot, afterFp: fingerprint(ctx.getState()) };
+      if (res.changed) {
+        if (ctx.afterChange) ctx.afterChange();
+        else if (ctx.renderApp) ctx.renderApp({ preserveScroll: true });
+      }
+    } catch (err) {
+      console.error('Meadow Jarvis error:', err);
+      try {
+        if (snapshot && ctx.replaceState && JSON.stringify(ctx.getState()) !== snapshot) ctx.replaceState(JSON.parse(snapshot));
+      } catch { /* ignore */ }
+      pending = null;
+      entry = { role: 'jarvis', text: 'Something went sideways, so I stopped. Nothing was changed. Please try again.' };
+    }
+    messages.push(entry);
+    renderLog();
+    speak(entry.text);
+  }
+
+  function handleVoiceError(code) {
+    const map = {
+      'not-allowed': 'Microphone access is blocked. Allow the microphone in your browser settings to talk to me.',
+      'service-not-allowed': 'Microphone access is blocked. Allow the microphone in your browser settings to talk to me.',
+      'no-speech': 'I did not hear anything. Tap the mic and try again.',
+      'audio-capture': 'I could not find a microphone.',
+      'network': 'Voice input needs a network connection in this browser. You can type instead.'
+    };
+    pushJarvis(map[code] || 'Voice input stopped. Please try again or type instead.');
+  }
+  function stopListening() {
+    recognizeToken += 1;
+    if (rec) {
+      try { rec.onresult = null; rec.onerror = null; rec.onend = null; if (rec.abort) rec.abort(); else rec.stop(); } catch { /* ignore */ }
+      rec = null;
+    }
+    listening = false;
+    updateListeningUi();
+  }
+  function combine(base, extra) {
+    const b = String(base || '').trim(), e = String(extra || '').trim();
+    return b && e ? `${b} ${e}` : (e || b);
+  }
+  function startListening() {
+    if (!SR) { pushJarvis('Voice input is not available in this browser. Chrome, Edge or Safari support it. You can type instead.'); return; }
+    if (listening) { stopListening(); return; }
+    stopSpeaking();
+    const token = ++recognizeToken;
+    let recognition;
+    try { recognition = new SR(); } catch { pushJarvis('Voice input could not start in this browser. You can type instead.'); return; }
+    recognition.lang = 'en-US';
+    recognition.interimResults = true;
+    recognition.continuous = false;
+    recognition.maxAlternatives = 1;
+    rec = recognition;
+    listening = true;
+    micBase = inputEl.value.trim();
+    let finalText = '';
+    let errorCode = null;
+    updateListeningUi();
+    recognition.onresult = (ev) => {
+      if (token !== recognizeToken) return;
+      finalText = '';
+      let interim = '';
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const r = ev.results[i];
+        const txt = r && r[0] ? r[0].transcript : '';
+        if (r && r.isFinal) finalText += txt; else interim += txt;
+      }
+      inputEl.value = combine(micBase, finalText || interim);
+    };
+    recognition.onerror = (ev) => { errorCode = (ev && ev.error) || 'unknown'; };
+    recognition.onend = () => {
+      if (token !== recognizeToken) return;
+      rec = null;
+      listening = false;
+      updateListeningUi();
+      const combined = combine(micBase, finalText).trim();
+      inputEl.value = micBase;
+      if (errorCode) { handleVoiceError(errorCode); return; }
+      if (combined) submitText(combined);
+      else if (!micBase) pushJarvis('I did not catch that. Tap the mic and try again.');
+    };
+    try { recognition.start(); } catch {
+      rec = null; listening = false; updateListeningUi();
+      pushJarvis('Voice input could not start right now. Please try again or type instead.');
+    }
+  }
+  function toggleVoice() {
+    if (!speechSupported) { pushJarvis('Spoken replies are not available in this browser. You can still chat by text.'); return; }
+    prefs.voice = !prefs.voice;
+    savePrefs(prefs);
+    renderVoiceBtn();
+    if (!prefs.voice) stopSpeaking();
+  }
+
+  root.addEventListener('click', (e) => {
+    const el = e.target.closest?.('[data-jarvis]');
+    if (!el) return;
+    const act = el.dataset.jarvis;
+    e.preventDefault();
+    if (act === 'toggle') setOpen(!isOpen);
+    else if (act === 'close') setOpen(false);
+    else if (act === 'mic') { if (isOpen) startListening(); }
+    else if (act === 'voice') toggleVoice();
+    else if (act === 'undo') undoLast();
+    else if (act === 'chip') submitText(el.dataset.text || '');
+  });
+  formEl.addEventListener('submit', (e) => { e.preventDefault(); submitText(inputEl.value); });
+  doc.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && isOpen && !doc.querySelector('.modal-overlay')) setOpen(false);
+  });
+
+  renderVoiceBtn();
+  updateListeningUi();
+  renderLog();
+
+  return {
+    open: () => setOpen(true),
+    close: () => setOpen(false),
+    toggle: () => setOpen(!isOpen),
+    submit: submitText,
+    clearHistory: () => { messages = []; pending = null; renderLog(); },
+    get isOpen() { return isOpen; }
+  };
+}
