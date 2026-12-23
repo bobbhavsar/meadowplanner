@@ -4,7 +4,7 @@ import {
   fmtDate, fmtLongDate, relativeDay, timeLabel, minutesToTime, timeToMinutes, pct, fmtNum, fmtMoney,
   weekWorkouts, weekStudyMinutes, studyMinutesOn, dueFlashcards, habitStreak, habitWeekCount, habitDone,
   getLevelInfo, computeStreak, THEMES, STUDY_SUBJECTS, TASK_CATEGORIES, EXPENSE_CATEGORIES,
-  NOTE_COLORS, BOOK_COLORS, GOAL_AREAS, HABIT_COLORS
+  NOTE_COLORS, BOOK_COLORS, GOAL_AREAS, HABIT_COLORS, DECK_COLORS, displayToKg, TROPHIES, unlockedTrophies
 } from './core.js';
 import { parseQuickCapture } from './parsers.js';
 import { moodMeta } from './views-core.js';
@@ -38,7 +38,9 @@ function matchScore(query, candidate) {
   for (const t of q) {
     if (c.includes(t) || c.some((w) => w.length >= 4 && (w.startsWith(t) || t.startsWith(w)))) hits++;
   }
-  let score = hits / q.length;
+  const recall = hits / q.length;
+  const precision = Math.min(1, hits / c.length);
+  let score = recall * (0.55 + 0.45 * precision);
   if (` ${c.join(' ')} `.includes(` ${q.join(' ')} `)) score = Math.max(score, 0.95);
   return score;
 }
@@ -49,6 +51,204 @@ function bestMatch(items, query, textFn, min = 0.5) {
     if (s > bestScore) { bestScore = s; best = item; }
   }
   return bestScore >= min ? { item: best, score: bestScore } : null;
+}
+function matchItem(items, query, textFn, min = 0.5) {
+  const found = bestMatch(items, query, textFn, min);
+  return found ? found.item : null;
+}
+// Safer lookup for deletes and renames: exact title first, and a one-word query never
+// matches a longer title (so “Biology” cannot hit “Cell biology”).
+function matchItemStrict(items, query, textFn, min = 0.6) {
+  const list = items || [];
+  const q = cleanPunct(stripQuotes(query));
+  if (!q) return null;
+  const exact = list.find((x) => String(textFn(x) || '').trim().toLowerCase() === q.toLowerCase());
+  if (exact) return exact;
+  const qTok = tokens(q);
+  if (qTok.length === 1) return list.find((x) => tokens(textFn(x)).length === 1 && matchScore(q, textFn(x)) >= 0.99) || null;
+  const found = bestMatch(list, q, textFn, min);
+  return found ? found.item : null;
+}
+function stripQuotes(s) {
+  return String(s || '').trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim();
+}
+
+/* ---------- clocks, ranges and exercise sets ---------- */
+const pad2 = (n) => String(n).padStart(2, '0');
+function parseClockToken(hourStr, minStr, ampm) {
+  let h = Number(hourStr);
+  const m = Number(minStr || 0);
+  if (!Number.isFinite(h) || h < 0 || h > 23 || !Number.isFinite(m) || m < 0 || m > 59) return null;
+  const ap = String(ampm || '').toLowerCase();
+  if (ap === 'pm' && h < 12) h += 12;
+  if (ap === 'am' && h === 12) h = 0;
+  if (h > 23) return null;
+  return `${pad2(h)}:${pad2(m)}`;
+}
+function extractTimeRange(text) {
+  const s = String(text || '');
+  const re = /\b(?:from\s+)?(1[0-2]|0?[1-9]|2[0-3])(?::([0-5]\d))?\s*(am|pm)?\s*(?:to|until|till|through|-|–|—)\s*(1[0-2]|0?[1-9]|2[0-3])(?::([0-5]\d))?\s*(am|pm)\b/i;
+  const m = s.match(re);
+  if (!m) return null;
+  let startPeriod = (m[3] || '').toLowerCase();
+  const endPeriod = (m[6] || '').toLowerCase();
+  if (!startPeriod) {
+    const sh = Number(m[1]), eh = Number(m[4]);
+    if (sh === 12) startPeriod = endPeriod;
+    else startPeriod = (sh > eh && endPeriod === 'pm') ? 'am' : endPeriod;
+  }
+  const start = parseClockToken(m[1], m[2], startPeriod);
+  const end = parseClockToken(m[4], m[5], endPeriod);
+  if (!start || !end) return null;
+  return { start, end, text: m[0] };
+}
+function splitExerciseChunks(text) {
+  const s = String(text || '').trim();
+  let parts = s.split(/\s*[;,]\s*/).map((x) => x.trim()).filter(Boolean);
+  if (parts.length === 1 && /\band\b/i.test(s)) {
+    const p2 = s.split(/\s+and\s+/i).map((x) => x.trim()).filter(Boolean);
+    const re = /\d+\s*(?:sets?\s*(?:of|[x×])\s*|[x×]\s*)\d+/i;
+    if (p2.length > 1 && p2.every((x) => re.test(x))) parts = p2;
+  }
+  return parts;
+}
+function parseExerciseSpecs(text, unit = 'kg') {
+  const chunks = splitExerciseChunks(text);
+  if (!chunks.length) return null;
+  const out = [];
+  for (const chunk of chunks) {
+    const m = chunk.match(/^(.+?)\s+(\d+)\s*(?:sets?\s*(?:of|[x×])\s*|[x×]\s*)(\d+)(?:\s*reps?)?(?:\s*(?:at|@|with|of)?\s*(\d+(?:\.\d+)?)\s*(kg|kgs?|kilograms?|lb|lbs?|pounds?)?)?$/i);
+    if (!m) return null;
+    const name = cleanPunct(m[1]);
+    if (!name) return null;
+    const setsCount = clamp(Math.round(Number(m[2]) || 1), 1, 30);
+    const reps = clamp(Math.round(Number(m[3]) || 0), 0, 999);
+    const weightNum = m[4] ? Number(m[4]) : 0;
+    const unitWord = String(m[5] || '').toLowerCase();
+    const srcUnit = /^(?:lb|lbs|pounds?)/.test(unitWord) ? 'lb' : /^(?:kg|kgs|kilograms?)/.test(unitWord) ? 'kg' : (unit || 'kg');
+    const weightKg = weightNum > 0 ? round(displayToKg(weightNum, srcUnit), 2) : 0;
+    out.push({ name: cap(name), sets: Array.from({ length: setsCount }, () => ({ reps, weight: weightKg })) });
+  }
+  return out.length ? out : null;
+}
+function sortedWorkouts(workouts) {
+  return [...(workouts || [])].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || ((Number(b.createdAt) || Number(b.importedAt) || 0) - (Number(a.createdAt) || Number(a.importedAt) || 0)));
+}
+function latestWorkout(workouts) { return sortedWorkouts(workouts)[0] || null; }
+function eventDurationMin(ev) {
+  if (ev && ev.start && ev.end) {
+    const d = timeToMinutes(ev.end) - timeToMinutes(ev.start);
+    if (d > 0) return d;
+  }
+  return 60;
+}
+
+/* ---------- categories, energy and habit icons ---------- */
+const EXPENSE_CATEGORY_ALIASES = {
+  groceries: ['groceries', 'grocery', 'supermarket', 'food shop'],
+  eating: ['eating', 'eating out', 'food', 'dining', 'restaurants'],
+  transport: ['transport', 'travel', 'transit', 'commuting'],
+  home: ['home', 'household', 'rent'],
+  wellness: ['wellness', 'health', 'fitness'],
+  fun: ['fun', 'entertainment', 'leisure', 'shopping'],
+  bills: ['bills', 'utilities'],
+  other: ['other', 'misc', 'miscellaneous']
+};
+const EXPENSE_CAT_WORDS = { grocery: 'groceries', groceries: 'groceries', eating: 'eating', food: 'eating', restaurant: 'eating', transport: 'transport', travel: 'transport', home: 'home', wellness: 'wellness', health: 'wellness', fun: 'fun', entertainment: 'fun', bills: 'bills', bill: 'bills', other: 'other', misc: 'other', miscellaneous: 'other' };
+function expenseCatFromWord(word) {
+  const w = String(word || '').toLowerCase();
+  return EXPENSE_CAT_WORDS[w] || EXPENSE_CAT_WORDS[w.replace(/s$/, '')] || null;
+}
+function extractExpenseCategory(text) {
+  let s = String(text || '');
+  let category = null;
+  s = s.replace(/(?:#|\b(?:category|cat)\s+(?:is\s+)?)([a-z]+)\b/gi, (m0, w) => {
+    const c = expenseCatFromWord(w);
+    if (!c) return m0;
+    category = c;
+    return ' ';
+  });
+  return { text: s.replace(/\s+/g, ' ').trim(), category };
+}
+function categoryFromText(text) {
+  const s = ` ${String(text || '').toLowerCase().replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  for (const [cat, words] of Object.entries(EXPENSE_CATEGORY_ALIASES)) {
+    if (words.some((w) => s.includes(` ${w} `))) return cat;
+  }
+  return null;
+}
+const TASK_CAT_WORDS = { study: 'study', school: 'study', class: 'study', homework: 'study', gym: 'gym', workout: 'gym', fitness: 'gym', health: 'health', wellness: 'health', personal: 'personal', life: 'personal', home: 'personal', admin: 'admin', work: 'admin', errand: 'admin', errands: 'admin' };
+function taskCategoryFromText(text) {
+  const words = String(text || '').toLowerCase().replace(/[^a-z\s]/g, ' ').split(/\s+/).filter(Boolean);
+  for (const w of words) {
+    const bare = w.replace(/s$/, '');
+    if (TASK_CAT_WORDS[w]) return TASK_CAT_WORDS[w];
+    if (TASK_CAT_WORDS[bare]) return TASK_CAT_WORDS[bare];
+  }
+  return null;
+}
+function energyFromText(text) {
+  const s = String(text || '').toLowerCase().trim();
+  const num = s.match(/^\s*([1-5])\b/);
+  if (num) return Number(num[1]);
+  if (/\b(exhausted|drained|empty|none|very low|awful|terrible)\b/.test(s)) return 1;
+  if (/\b(low|tired|sleepy|weak|sluggish)\b/.test(s)) return 2;
+  if (/\b(medium|okay|ok|fine|alright|normal|steady|moderate)\b/.test(s)) return 3;
+  if (/\b(high|good|energized|energetic|fresh|lively)\b/.test(s)) return 4;
+  if (/\b(amazing|full|great|fantastic|unstoppable|pumped|excellent)\b/.test(s)) return 5;
+  return null;
+}
+function inferHabitIcon(name) {
+  const s = String(name || '').toLowerCase();
+  if (/stretch|yoga|mobility/.test(s)) return 'stretch';
+  if (/phone|screen|social media/.test(s)) return 'phoneOff';
+  if (/read|book/.test(s)) return 'bookOpen';
+  if (/sleep|bed|lights out|rest/.test(s)) return 'moon';
+  if (/walk|step|move/.test(s)) return 'walk';
+  if (/water|drink|hydrat/.test(s)) return 'droplet';
+  if (/morning|sunrise|wake|early/.test(s)) return 'sunrise';
+  if (/breath|meditat|calm|mindful/.test(s)) return 'wind';
+  if (/journal|write|gratitude/.test(s)) return 'journal';
+  if (/gym|workout|exercise|lift|run/.test(s)) return 'gym';
+  if (/outside|nature|garden|sun/.test(s)) return 'leaf';
+  return 'heart';
+}
+
+/* ---------- compound requests and fallback routing ---------- */
+function splitCompound(text) {
+  const s = String(text || '').trim();
+  if (s.length < 8) return [s];
+  const starter = '(?:then\\s+|also\\s+)?(?:add|create|new|log|record|save|write|make|put|schedule|set|change|update|move|rename|reschedule|mark|unmark|check|tick|uncheck|complete|finish|delete|remove|cancel|clear|open|go\\s+to|show|start|stop|pause|resume|reset|remind|spent|paid|drank|slept|studied|read|call\\s+me|my\\s+mood|i\\s+(?:drank|slept|studied|spent|paid|went|did|finished|completed))\\b';
+  let parts = s.split(/\s*;\s*/).map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2) parts = s.split(/\s+then\s+/i).map((x) => x.trim()).filter(Boolean);
+  if (parts.length < 2 && new RegExp(`\\s+and\\s+(?=${starter})`, 'i').test(s)) {
+    const re = new RegExp(`\\s+and\\s+(?=${starter})`, 'gi');
+    const out = [];
+    let last = 0, m;
+    while ((m = re.exec(s))) {
+      out.push(s.slice(last, m.index).trim());
+      last = m.index + m[0].length;
+    }
+    out.push(s.slice(last).trim());
+    parts = out.filter(Boolean);
+  }
+  if (parts.length < 2) return [s];
+  return parts.slice(0, 6);
+}
+function routeIntent(text) {
+  const s = String(text || '').toLowerCase()
+    .replace(/^(?:please\s+)?(?:make it|save it as|add it as|log it as|put it in|put it on|put it as|it'?s|as)\s+/, '')
+    .replace(/^(?:a|an|my|the)\s+/, '').trim();
+  if (/^(?:cancel|never\s?mind|forget it|no|nope|nothing|stop)\b/.test(s)) return 'cancel';
+  if (/^(?:task|to-?do|todo|to do|reminder|list)\b/.test(s)) return 'task';
+  if (/^(?:event|calendar|appointment|meeting|schedule)\b/.test(s)) return 'event';
+  if (/^(?:note|memo)\b/.test(s)) return 'note';
+  if (/^(?:expense|spending|purchase|money)\b/.test(s)) return 'expense';
+  if (/^(?:journal|diary|entry)\b/.test(s)) return 'journal';
+  if (/^(?:goal|target)\b/.test(s)) return 'goal';
+  if (/^(?:habit|ritual)\b/.test(s)) return 'habit';
+  if (/^(?:book|reading)\b/.test(s)) return 'book';
+  return null;
 }
 
 /* ============================================================
@@ -127,30 +327,39 @@ function addTaskFromText(text, state, api) {
 }
 
 function addEventFromText(text, state, api) {
-  const parsed = parseQuickCapture(text);
+  let source = String(text || '');
+  const range = extractTimeRange(source);
+  let rangeStart = null, rangeEnd = null;
+  if (range) {
+    rangeStart = range.start; rangeEnd = range.end;
+    source = source.replace(range.text, ' ').replace(/\s+/g, ' ').trim();
+  }
+  const parsed = parseQuickCapture(source);
   const title = cleanPunct(parsed.title);
   if (!title) return null;
   const date = parsed.due || todayKey();
-  const start = parsed.time || '';
-  const end = start ? minutesToTime(Math.min(23 * 60 + 59, timeToMinutes(start) + 60)) : '';
+  const start = rangeStart || parsed.time || '';
+  const end = rangeStart ? rangeEnd : (start ? minutesToTime(Math.min(23 * 60 + 59, timeToMinutes(start) + 60)) : '');
   const category = ['study', 'gym', 'class', 'personal', 'health', 'admin'].includes(parsed.category) ? parsed.category : 'personal';
-  const event = { id: uid('e'), title, date, start, end, category, location: '', notes: '' };
+  const event = { id: uid('e'), title, date, start, end, category, location: '', notes: '', createdAt: Date.now() };
   api.perform((s) => { s.events.push(event); });
-  const when = `${relativeDay(date)}${start ? ` at ${timeLabel(start)}` : ' · all day'}`;
+  const when = `${relativeDay(date)}${start ? ` at ${timeLabel(start)}` : ' · all day'}${rangeStart ? ` to ${timeLabel(end)}` : ''}`;
   return result(`Added to your calendar: “${title}” — ${when}.`, { changed: true });
 }
 
-function checkHabitMatch(h, state, api) {
+function checkHabitMatch(h, state, api, dayKey = todayKey()) {
   const today = todayKey();
-  if (habitDone(h, today)) return result(`You already ticked off “${h.name}” today. Nicely done.`, {});
+  const key = dayKey > today ? today : dayKey;
+  const isToday = key === today;
+  if (habitDone(h, key)) return result(`You already ticked off “${h.name}” ${isToday ? 'today' : `for ${relativeDay(key).toLowerCase()}`}. Nicely done.`, {});
   const res = api.perform((s) => {
     const target = s.habits.find((x) => x.id === h.id);
     if (!target) return;
     target.completions = target.completions || {};
-    target.completions[today] = true;
-  }, { active: true, xp: 10, key: `habit:${h.id}:${today}` });
+    target.completions[key] = true;
+  }, { active: isToday, xp: 10, key: `habit:${h.id}:${key}` });
   const streak = habitStreak(h);
-  return result(`Logged your “${h.name}” ritual for today.${xpNote(res)}${streak > 1 ? ` That's ${streak} days in a row.` : ''}`, { changed: true });
+  return result(`Logged your “${h.name}” ritual${isToday ? ' for today' : ` for ${relativeDay(key).toLowerCase()}`}.${xpNote(res)}${isToday && streak > 1 ? ` That's ${streak} days in a row.` : ''}`, { changed: true });
 }
 
 function completeTaskItem(task, state, api) {
@@ -253,6 +462,7 @@ function parseStudyLog(text) {
   const durRe = '\\d+(?:\\.\\d+)?\\s*(?:minutes?|mins?|hours?|hrs?|h)';
   let isStudy = false;
   if (/^(?:i\s+)?studied\b/i.test(s)) isStudy = true;
+  else if (/^(?:study|focus)\s+/.test(s) && /\d+(?:\.\d+)?\s*(?:minutes?|mins?|hours?|hrs?|h)\b/i.test(s)) isStudy = true;
   else if (new RegExp(`^${durRe}\\s+(?:of\\s+)?(?:study|studying|focus)\\b`, 'i').test(s)) isStudy = true;
   else if (/^(?:study|focus)\s+(?:session|log|block)\b/i.test(s)) isStudy = true;
   else {
@@ -286,7 +496,7 @@ function inferWorkoutType(name) {
   return 'Strength';
 }
 
-function parseWorkoutText(text) {
+function parseWorkoutText(text, unit = 'kg') {
   let raw = null, activity = null;
   const durPhrase = '(?:(?:for\\s+)?\\d+(?:\\.\\d+)?\\s*(?:hours?|hrs?|h|minutes?|mins?|m)\\s+)?';
   let m = String(text || '').match(new RegExp(`^(?:log|add|record|enter|save)\\s+(?:a\\s+|an\\s+|my\\s+)?${durPhrase}workout\\b(?:\\s*[:\\-]?\\s*(.*))?$`, 'i'));
@@ -321,8 +531,15 @@ function parseWorkoutText(text) {
     if (m) { raw = ''; }
   }
   if (!m) return null;
+  let exercises = null;
+  let body = String(raw || '');
+  const withM = body.match(/\s+with\s+(.+)$/i);
+  if (withM) {
+    const specs = parseExerciseSpecs(withM[1], unit);
+    if (specs) { exercises = specs; body = body.slice(0, body.length - withM[0].length); }
+  }
   const minutes = extractMinutes(text) || extractMinutes(raw);
-  let name = stripDuration(raw).replace(/\bworkout\b/gi, ' ');
+  let name = stripDuration(body).replace(/\bworkout\b/gi, ' ');
   name = name.replace(/^(?:at|in)\s+(?:the\s+)?(?:gym|home|park|studio|outside)\b/i, ' ').replace(/\s+/g, ' ').trim();
   name = cleanPunct(name).replace(/\b(?:at|in|on|for|of|to|with)\s*$/i, '');
   name = cleanPunct(name);
@@ -330,22 +547,25 @@ function parseWorkoutText(text) {
   if (name) name = name.split(/\s+/).map((w, i) => (i === 0 ? cap(w) : w)).join(' ');
   if (name.length > 60) name = name.slice(0, 60).trim();
   if (!name && activity) name = cap(activity);
-  return { name, minutes };
+  return { name, minutes, exercises };
 }
 
-function createWorkout(name, minutes, state, api, fallbackMinutes = null) {
+function createWorkout(name, minutes, state, api, fallbackMinutes = null, exercises = null) {
   const duration = clamp(Math.round(minutes || fallbackMinutes || 45), 1, 600);
   const type = inferWorkoutType(name);
-  const workout = { id: uid('w'), name, type, date: todayKey(), durationMin: duration, notes: '', exercises: [], source: 'manual', createdAt: Date.now() };
+  const items = Array.isArray(exercises) ? exercises : [];
+  const workout = { id: uid('w'), name, type, date: todayKey(), durationMin: duration, notes: '', exercises: items, source: 'manual', createdAt: Date.now() };
   const res = api.perform((s) => { s.workouts.unshift(workout); }, { active: true, xp: 60, key: `workout:${workout.id}` });
-  return result(`Workout logged: “${name}” · ${duration} min · ${type}.${xpNote(res)}`, { changed: true });
+  const extra = items.length ? ` · ${items.length} exercise${items.length === 1 ? '' : 's'}` : '';
+  return result(`Workout logged: “${name}” · ${duration} min · ${type}${extra}.${xpNote(res)}`, { changed: true });
 }
 
 /* ============================================================
    EXPENSES
    ============================================================ */
 function parseAmountAndTitle(text) {
-  let s = String(text || '').trim().replace(/^(?:that|it)\s+/i, '');
+  const extracted = extractExpenseCategory(String(text || ''));
+  let s = extracted.text.trim().replace(/^(?:that|it)\s+/i, '');
   let amount = null;
   const cur = s.match(/(?:\$|€|£|₹)\s*(\d+(?:[.,]\d{1,2})?)/);
   const numWord = s.match(/\b(\d+(?:[.,]\d{1,2})?)\s*(?:dollars?|bucks?|euros?|pounds?|rupees?)\b/i);
@@ -358,7 +578,7 @@ function parseAmountAndTitle(text) {
   title = title.replace(/^\s*(?:on|for|at|of)\s+/i, '').replace(/\s+(?:on|for)\s*$/i, '');
   title = cleanPunct(title);
   if (title && /^(?:on|for|at|of)$/i.test(title)) title = '';
-  return { amount: amount && amount > 0 ? amount : null, title: title ? cap(title) : '' };
+  return { amount: amount && amount > 0 ? amount : null, title: title ? cap(title) : '', category: extracted.category };
 }
 
 function inferExpenseCategory(title) {
@@ -373,11 +593,11 @@ function inferExpenseCategory(title) {
   return 'other';
 }
 
-function createExpense(amount, title, state, api) {
+function createExpense(amount, title, state, api, categoryOverride = null) {
   const amt = Math.round(Number(amount) * 100) / 100;
   if (!Number.isFinite(amt) || amt <= 0) return result('How much was it? Tell me an amount above zero.', {});
   const name = cap(cleanPunct(title)) || 'Expense';
-  const category = inferExpenseCategory(name);
+  const category = categoryOverride && EXPENSE_CATEGORIES[categoryOverride] ? categoryOverride : inferExpenseCategory(name);
   const expense = { id: uid('x'), title: name, amount: amt, category, date: todayKey() };
   api.perform((s) => { s.expenses.push(expense); });
   const cur = state.profile?.currency || 'USD';
@@ -392,7 +612,7 @@ const JOURNAL_PROMPTS = [
   'What are you looking forward to?', 'What is taking up space in your head?', 'What was a quiet, good moment today?'
 ];
 
-function writeJournal({ text = '', gratitude = '', mood = null, append = true } = {}, state, api) {
+function writeJournal({ text = '', gratitude = '', mood = null, energy = null, append = true } = {}, state, api) {
   const today = todayKey();
   const existing = (state.journal || []).find((j) => j.date === today);
   const entry = existing ? { ...existing } : {
@@ -411,6 +631,7 @@ function writeJournal({ text = '', gratitude = '', mood = null, append = true } 
     bits.push('gratitude noted');
   }
   if (mood) { entry.mood = mood; bits.push(`mood set to ${moodMeta(mood).label.toLowerCase()}`); }
+  if (energy) { entry.energy = clamp(Math.round(Number(energy)), 1, 5); bits.push(`energy set to ${entry.energy} of 5`); }
   if (!bits.length) return null;
   entry.updatedAt = Date.now();
   const res = api.perform((s) => {
@@ -541,7 +762,48 @@ function handleTimerCommand(text, state, api) {
     api.perform((s) => { s.focusTimer.running = false; s.focusTimer.endsAt = null; s.focusTimer.sessionStart = null; s.focusTimer.remainingSec = mins * 60; });
     return result(`Timer reset to ${mins} minute${mins === 1 ? '' : 's'}.`, { changed: true });
   }
-  let m = text.match(/^(?:set|change|make|put)\s+(?:my\s+|the\s+)?(?:focus\s+|study\s+)?timer\s+(?:to|for)\s+(.+)$/i)
+  let m;
+  // Timer subject, mode, status and a manual finish.
+  if ((m = text.match(/^(?:set|change|update|switch)\s+(?:the\s+|my\s+)?(?:timer|focus|study)\s+subject\s+(?:to\s+)?(.+)$/i))
+    || (m = text.match(/^(?:set|change|update)\s+(?:the\s+|my\s+)?subject\s+(?:for\s+(?:the\s+)?(?:timer|focus|study)\s+)?to\s+(.+)$/i))) {
+    const subj = detectSubject(m[1], true) || cap(cleanPunct(m[1]).slice(0, 30));
+    if (!subj) return result('Which subject should the focus timer use?');
+    api.perform((s) => { s.focusTimer.subject = subj; });
+    return result(`Focus subject set to ${subj}.`, { changed: true });
+  }
+  const modeM = text.match(/^(?:switch|change|set|use|choose)\s+(?:the\s+)?(?:timer|focus|study)?\s*(?:mode\s+)?(?:to\s+)?(focus|deep(?:\s+work)?|break|custom)(?:\s+mode)?$/i)
+    || text.match(/^(?:switch|change)\s+to\s+(focus|deep(?:\s+work)?|break)(?:\s+mode|\s+timer)?$/i)
+    || text.match(/^(focus|deep(?:\s+work)?|break)\s+mode$/i);
+  if (modeM) {
+    const raw = modeM[1].toLowerCase();
+    const mode = /^break/.test(raw) ? 'break' : /^deep/.test(raw) ? 'deep' : /^custom/.test(raw) ? 'custom' : 'focus';
+    const d = durationsOf(t);
+    const mins = d[mode] || 25;
+    api.perform((s) => { const ft = s.focusTimer; ft.mode = mode; ft.running = false; ft.endsAt = null; ft.sessionStart = null; ft.remainingSec = mins * 60; });
+    const labels = { focus: 'Focus', deep: 'Deep work', break: 'Break', custom: 'Custom' };
+    return result(`Timer mode set to ${labels[mode]} — ${mins} minute${mins === 1 ? '' : 's'}. Say “start timer” when ready.`, { changed: true });
+  }
+  if (/^(?:what(?:'s| is) (?:left|remaining) (?:on|in) (?:the\s+)?(?:focus\s+|study\s+)?timer|how (?:long|much time) (?:is )?left (?:on|in) (?:the\s+)?(?:focus\s+|study\s+)?timer|timer (?:status|remaining|left)|(?:how long|how much time) (?:is )?(?:left|remaining) on (?:the\s+)?timer)\??$/i.test(text)) {
+    const remain = t.running && t.endsAt ? Math.max(0, Math.ceil((t.endsAt - Date.now()) / 1000)) : Math.max(0, Number(t.remainingSec) || 0);
+    const names = { focus: 'Focus', deep: 'Deep work', break: 'Break', custom: 'Custom' };
+    if (!t.running && remain <= 0) return result('The timer is not running.');
+    return result(`${t.running ? 'The timer is running' : 'The timer is paused'} — ${fmtClockText(remain)} left on ${names[t.mode] || 'Focus'}${t.mode !== 'break' && t.subject ? ` (${t.subject})` : ''}.`);
+  }
+  if (/^(?:finish|complete|end|wrap up|stop and log)\s+(?:the\s+|my\s+)?(?:focus\s+|study\s+)?(?:timer|session)\b/i.test(text) || /^(?:finish|complete)\s+(?:focus|deep\s*work)$/i.test(text)) {
+    const d = durationsOf(t);
+    const total = (d[t.mode] || 25) * 60;
+    const remain = t.running && t.endsAt ? Math.max(0, Math.ceil((t.endsAt - Date.now()) / 1000)) : Math.max(0, Number(t.remainingSec) || 0);
+    if (!t.running && remain >= total) return result('The timer has not started yet. Say “start focus” to begin.');
+    const elapsed = clamp(Math.round((total - remain) / 60), 1, 600);
+    const isBreak = t.mode === 'break';
+    api.perform((s) => { const ft = s.focusTimer; ft.running = false; ft.endsAt = null; ft.sessionStart = null; const mins = durationsOf(ft)[ft.mode] || 25; ft.remainingSec = mins * 60; });
+    if (isBreak) return result('Break ended. Ready when you are.', { changed: true });
+    const subject = detectSubject(text, true) || t.subject || 'Biology';
+    const session = { id: uid('s'), date: todayKey(), minutes: elapsed, subject, mode: t.mode || 'focus', completedAt: Date.now() };
+    const res = api.perform((s) => { s.studySessions.push(session); }, { active: true, xp: 80, key: `study:${session.id}` });
+    return result(`Timer finished. Logged ${elapsed} minute${elapsed === 1 ? '' : 's'} of ${subject} study.${xpNote(res)}`, { changed: true });
+  }
+  m = text.match(/^(?:set|change|make|put)\s+(?:my\s+|the\s+)?(?:focus\s+|study\s+)?timer\s+(?:to|for)\s+(.+)$/i)
     || text.match(/^(?:custom|set)\s+(?:focus\s+|study\s+)?timer\s*[:\-]?\s*(?:to|for)?\s*(.+)$/i);
   if (m) {
     let mins = extractMinutes(m[1]);
@@ -598,11 +860,48 @@ function handlePending(text, pending, state, api) {
   if (/^(?:cancel|never\s?mind|forget it|stop|no thanks?|nothing)\b/i.test(lower) && text.split(/\s+/).length <= 4) {
     return result('Okay, cancelled.', {});
   }
-  // A clear new command replaces the pending question instead of answering it.
-  if (pending.kind !== 'task' && pending.kind !== 'event' && pending.kind !== 'journal' && pending.kind !== 'note'
-    && /^(?:log|add|record|spent|paid|schedule|mark|open|what|how|show|start|set|call me|write|my mood|help)\b/i.test(text)) {
+  // An earlier request we could not classify waits for a type: task, event, note, expense, goal, habit, book or journal.
+  if (pending.kind === 'route') {
+    const intent = routeIntent(text);
+    if (!intent) return null;
+    const original = pending.text || '';
+    if (intent === 'task') {
+      const res = addTaskFromText(original, state, api);
+      return res || result('What should the task say?', { pending: { kind: 'task' } });
+    }
+    if (intent === 'event') {
+      const res = addEventFromText(original, state, api);
+      return res || result('What should I call the event?', { pending: { kind: 'event' } });
+    }
+    if (intent === 'note') {
+      const res = saveNoteFromContent(original, state, api);
+      return res || result('What should the note say?', { pending: { kind: 'note' } });
+    }
+    if (intent === 'journal') return writeJournal({ text: original }, state, api) || result('What would you like to write in your journal?', { pending: { kind: 'journal' } });
+    if (intent === 'goal') return startGoalFromText(original, state, api);
+    if (intent === 'habit') {
+      const res = createHabitFromText(original, state, api);
+      return res || result('What habit should I add?', { pending: { kind: 'habit_name' } });
+    }
+    if (intent === 'book') return addOrStartBook(original, {}, state, api) || result('What is the book title?');
+    if (intent === 'expense') {
+      const p = parseAmountAndTitle(original);
+      const amount = p.amount || null;
+      const title = p.title || '';
+      const category = p.category || null;
+      if (!amount && !title) return result('How much was it, and what was it for? For example: “12 on lunch”.', { pending: { kind: 'expense', amount: null, title: '', category } });
+      if (!amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title, category } });
+      if (!title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount, title: '', category } });
+      return createExpense(amount, title, state, api, category);
+    }
     return null;
   }
+  const freeKinds = new Set(['task', 'event', 'journal', 'note', 'habit_name', 'note_append', 'card_front', 'card_back']);
+  // A clear new command replaces the pending question instead of answering it.
+  // Free-text answers (a task title, card text, note text) only give way to strong commands.
+  const newCommand = /^(?:log|add|record|spent|paid|schedule|mark|open|what|how|show|start|stop|set|change|update|delete|remove|clear|rename|move|reschedule|postpone|push|delay|snooze|complete|finish|tick|uncheck|review|quiz|export|import|pause|resume|reset|cancel|call me|my mood|write|note that|remember|help|undo)\b/i;
+  const strongCommand = /^(?:delete|remove|clear|rename|move|reschedule|postpone|push|delay|snooze|complete|finish|review|quiz|export|import|uncheck|tick|undo|log|record|spent|paid|schedule|start|stop|switch|change|update|call me|my mood|add\s+(?:a\s+|an\s+|new\s+|some\s+)?(?:task|to-?do|todo|event|expense|goal|habit|note|book|card|flashcard|deck)|create\s+(?:a\s+|an\s+)?(?:deck|goal|habit|note))\b/i;
+  if ((freeKinds.has(pending.kind) ? strongCommand : newCommand).test(text)) return null;
   switch (pending.kind) {
     case 'task': {
       const res = addTaskFromText(text, state, api);
@@ -630,10 +929,11 @@ function handlePending(text, pending, state, api) {
       const parsed = parseAmountAndTitle(text);
       const amount = parsed.amount || pending.amount || null;
       const title = parsed.title || pending.title || '';
+      const category = parsed.category || pending.category || null;
       if (!amount && !title) return result('How much was it, and what was it for? For example: “12 on lunch”.', { pending });
-      if (!amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title } });
-      if (!title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount, title: '' } });
-      return createExpense(amount, title, state, api);
+      if (!amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title, category } });
+      if (!title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount, title: '', category } });
+      return createExpense(amount, title, state, api, category);
     }
     case 'journal': {
       const res = writeJournal({ text }, state, api);
@@ -642,6 +942,43 @@ function handlePending(text, pending, state, api) {
     case 'note': {
       const res = saveNoteFromContent(text, state, api);
       return res || result('What should the note say?', { pending });
+    }
+    case 'habit_name': {
+      const res = createHabitFromText(text, state, api);
+      return res || result('What habit should I add?', { pending });
+    }
+    case 'note_append': {
+      const note = (state.notes || []).find((n) => n.id === pending.noteId);
+      if (!note) return result('I could not find that note any more.', {});
+      const add = String(text || '').trim();
+      if (!add) return result(`What should I add to “${note.title}”?`, { pending });
+      api.perform((s) => { const n = s.notes.find((x) => x.id === note.id); if (n) { n.body = n.body ? `${n.body}\n${add}` : add; n.updatedAt = Date.now(); } });
+      return result(`Added that to “${note.title}”.`, { changed: true });
+    }
+    case 'card_front': {
+      const deck = (state.decks || []).find((d) => d.id === pending.deckId);
+      if (!deck) return result('I could not find that deck any more.', {});
+      const front = cleanPunct(text).slice(0, 300);
+      if (!front) return result('What should the front of the card say?', { pending });
+      return result('Got the front. What should the back say?', { pending: { kind: 'card_back', deckId: deck.id, front } });
+    }
+    case 'card_back': {
+      const deck = (state.decks || []).find((d) => d.id === pending.deckId);
+      if (!deck) return result('I could not find that deck any more.', {});
+      const back = cleanPunct(text).slice(0, 600);
+      if (!back) return result('What should the back of the card say?', { pending });
+      const card = { id: uid('c'), front: pending.front, back, box: 0, due: 0, reps: 0, lapses: 0 };
+      api.perform((s) => { const d = s.decks.find((x) => x.id === deck.id); if (d) { d.cards = d.cards || []; d.cards.push(card); } });
+      return result(`Added a card to “${deck.name}”: “${pending.front}”.`, { changed: true });
+    }
+    case 'deck_name': {
+      const res = createDeck(text, state, api);
+      return res || result('What should the deck be called?', { pending });
+    }
+    case 'budget': {
+      const n = extractNumber(text);
+      if (n == null || n < 0 || n > 10000000) return result('What monthly budget would you like? For example, 1200.', { pending });
+      return setMonthlyBudget(n, state, api);
     }
     case 'goal_title': {
       return startGoalFromText(text, state, api);
@@ -800,25 +1137,49 @@ function greetingReply(state) {
 }
 
 const HELP_TEXT = [
-  'I can add, log and start things in Meadow for you. Try:',
-  '• “add task study biology tomorrow at 5pm”',
-  '• “remind me to call the dentist tomorrow at 10am”',
-  '• “schedule lunch with Sam on Friday at noon”',
+  'I can add, change, log, start, open and delete things in Meadow for you. Try:',
+  '• “add task study biology tomorrow at 5pm” or “add tasks buy milk, call mom, study math”',
+  '• “remind me to call the dentist tomorrow at 10am” or “move that to Friday at noon”',
+  '• “schedule lunch with Sam on Friday from 12 to 1pm”',
   '• “log 30 minutes of biology study” or “I studied math for 1 hour”',
   '• “I drank 2 glasses of water” or “I slept 7.5 hours”',
-  '• “log a workout: push day, 45 minutes” or “I did yoga for 30 minutes”',
-  '• “spent $12 on lunch” or “log expense groceries 40”',
-  '• “write in my journal: today felt calm” or “my mood is good”',
-  '• “I am grateful for morning coffee”',
-  '• “add a note called Gift ideas: mom gloves”',
-  '• “add a goal read 12 books” or “add 2 workouts to my gym goal”',
-  '• “read 20 pages of The Overstory” or “start reading Dune”',
-  '• “start a 25 minute focus timer on math” or “start break”',
-  '• “mark call grandma as done” or “I did my morning stretch”',
-  '• “set theme to midnight” or “open my calendar”',
-  'Questions: “what’s on today?”, “what are my tasks?”, “how much have I studied this week?”, “what’s my budget left?”',
-  'You can type, or tap the mic to talk. Say “undo” to reverse the last thing I did.'
+  '• “log workout push day 45 minutes with bench press 4x8 50kg” or “I did yoga for 30 minutes”',
+  '• “add bench press 3x8 60kg to my workout” or “set last workout duration to 40 minutes”',
+  '• “spent $12 on lunch” or “log expense groceries 40 category groceries”',
+  '• “write in my journal: today felt calm” or “my mood is good” or “my energy is high”',
+  '• “I am grateful for morning coffee” or “read my journal”',
+  '• “add a note called Books to read: Dune” or “add milk to my note grocery list”',
+  '• “add a habit called stretch before bed every day” or “I did my 10-minute walk yesterday”',
+  '• “add a goal walk 30 miles this month” or “add 2 workouts to my gym goal” or “complete goal read 12 books”',
+  '• “read 20 pages of The Overstory” or “start reading Dune” or “set pages of Dune to 450”',
+  '• “start a 25 minute focus timer on math” or “switch to deep work” or “set timer subject to chemistry”',
+  '• “create a deck called Biology” or “add a card to Biology: What is ATP? | Energy currency” or “review Biology”',
+  '• “mark call grandma as done” or “reopen call grandma” or “set task call grandma priority high”',
+  '• “move task call grandma to Friday” or “rename note Gift ideas to Presents” or “delete last expense”',
+  '• “set theme to midnight”, “set accent to sage”, “set budget to 1500”, “set weekly gym goal to 4”',
+  '• “what’s on today?”, “what’s my week?”, “what are my tasks?”, “what’s overdue?”, “how much did I spend on food?”',
+  '• “export my data”, “start weekly reset”, “open my calendar” or “open settings”',
+  'You can type, or tap the glowing logo to talk straight away. Tap “Jarvis” to open this chat. Say “undo” to reverse the last thing I did.'
 ].join('\n');
+
+const GOAL_CATEGORY_WORDS = {
+  gym: 'gym', workout: 'gym', workouts: 'gym', fitness: 'gym', exercise: 'gym',
+  study: 'study', studying: 'study', school: 'study', learning: 'study',
+  books: 'books', book: 'books', reading: 'books', read: 'books',
+  money: 'money', save: 'money', savings: 'money', finance: 'money', budget: 'money'
+};
+function findGoal(query, state) {
+  const list = state.goals || [];
+  const q = cleanPunct(stripQuotes(query)).replace(/\s+goal$/i, '');
+  if (!q) return null;
+  const direct = matchItemStrict(list, q, (g) => g.title, 0.5);
+  if (direct) return direct;
+  const word = q.toLowerCase();
+  const cat = GOAL_CATEGORY_WORDS[word] || (list.some((g) => String(g.category || '').toLowerCase() === word) ? word : null);
+  if (!cat) return null;
+  const matches = list.filter((g) => String(g.category || '').toLowerCase() === cat);
+  return matches.length === 1 ? matches[0] : null;
+}
 
 const VIEW_TARGETS = {
   today: 'today', home: 'today', dashboard: 'today', calendar: 'calendar', schedule: 'calendar',
@@ -833,6 +1194,686 @@ const VIEW_LABELS = { today: 'Today', calendar: 'Calendar', todos: 'To-dos', goa
 function viewForTarget(target) {
   const key = String(target || '').toLowerCase().replace(/^(?:the|my|a)\s+/, '').replace(/\s+(?:page|view|section|tab)$/, '').trim();
   return VIEW_TARGETS[key] || null;
+}
+
+/* ============================================================
+   MORE READ-ONLY QUESTIONS
+   ============================================================ */
+function queryOverdue(state) {
+  const today = todayKey();
+  const list = (state.tasks || []).filter((t) => !t.done && t.due && t.due < today).sort((a, b) => String(a.due).localeCompare(String(b.due)));
+  if (!list.length) return result('Nothing is overdue. You are all caught up.');
+  const lines = list.slice(0, 8).map((t) => `• ${t.title} — due ${relativeDay(t.due)}${t.time ? ` at ${timeLabel(t.time)}` : ''}`).join('\n');
+  return result(`You have ${list.length} overdue to-do${list.length === 1 ? '' : 's'}:\n${lines}${list.length > 8 ? `\n…and ${list.length - 8} more.` : ''}`);
+}
+
+function queryCompletedTasks(state) {
+  const today = todayKey();
+  const done = (state.tasks || []).filter((t) => t.done);
+  const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+  const todays = done.filter((t) => (t.completedAt && t.completedAt >= dayStart.getTime()) || (!t.completedAt && t.due === today));
+  const list = todays.length ? todays : done;
+  if (!list.length) return result('You have not checked off any to-dos yet.');
+  const label = todays.length ? 'today' : 'in total';
+  const lines = list.slice(0, 8).map((t) => `• ${t.title}`).join('\n');
+  return result(`You finished ${list.length} to-do${list.length === 1 ? '' : 's'} ${label}:\n${lines}${list.length > 8 ? `\n…and ${list.length - 8} more.` : ''}`);
+}
+
+function queryWeek(state) {
+  const keys = Array.from({ length: 7 }, (_, i) => dateKey(addDays(new Date(), i)));
+  const set = new Set(keys);
+  const events = (state.events || []).filter((e) => set.has(e.date));
+  const tasks = (state.tasks || []).filter((t) => !t.done && t.due && set.has(t.due));
+  if (!events.length && !tasks.length) return result('Your next seven days are clear. A little room to breathe.');
+  const lines = keys.map((k) => {
+    const evs = events.filter((e) => e.date === k);
+    const tks = tasks.filter((t) => t.due === k);
+    if (!evs.length && !tks.length) return null;
+    const bits = [];
+    if (evs.length) bits.push(`${evs.length} event${evs.length === 1 ? '' : 's'}`);
+    if (tks.length) bits.push(`${tks.length} to-do${tks.length === 1 ? '' : 's'}`);
+    const names = [...evs.slice(0, 2).map((e) => e.title), ...tks.slice(0, 2).map((t) => t.title)];
+    return `• ${relativeDay(k)}: ${bits.join(', ')} — ${names.join(', ')}${evs.length + tks.length > names.length ? ', …' : ''}`;
+  }).filter(Boolean).join('\n');
+  return result(`Here is your week ahead:\n${lines}`);
+}
+
+function queryNextEvent(state) {
+  const today = todayKey();
+  const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+  const upcoming = (state.events || [])
+    .filter((e) => (e.date || '') >= today)
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.start || '00:00').localeCompare(String(b.start || '00:00')))
+    .filter((e) => e.date > today || !e.start || timeToMinutes(e.start) >= nowMin);
+  if (!upcoming.length) return result('You have no upcoming events in your calendar.');
+  const e = upcoming[0];
+  return result(`Your next event is “${e.title}” — ${relativeDay(e.date)}${e.start ? ` at ${timeLabel(e.start)}` : ' · all day'}${e.location ? ` · ${e.location}` : ''}.`);
+}
+
+function queryLastWorkout(state) {
+  const w = latestWorkout(state.workouts);
+  if (!w) return result('You have no workouts logged yet.');
+  const names = (w.exercises || []).map((x) => x.name).filter(Boolean);
+  const exText = names.length ? ` Exercises: ${names.slice(0, 4).join(', ')}${names.length > 4 ? ', and more' : ''}.` : '';
+  return result(`Your last workout was “${w.name}” — ${relativeDay(w.date)}${w.durationMin ? `, ${w.durationMin} minutes` : ''} (${w.type}).${exText}`);
+}
+
+function queryJournal(state) {
+  const today = todayKey();
+  const entry = (state.journal || []).find((j) => j.date === today) || [...(state.journal || [])].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0];
+  if (!entry) return result('You have not written a journal page yet. Say “write in my journal: today felt calm” to start one.');
+  const bits = [`Journal for ${relativeDay(entry.date)}`];
+  if (entry.mood) bits.push(`mood: ${moodMeta(entry.mood).label}`);
+  if (entry.energy) bits.push(`energy: ${entry.energy} of 5`);
+  let out = `${bits.join(' · ')}.`;
+  if (entry.text) out += `\n“${entry.text.length > 400 ? `${entry.text.slice(0, 400)}…` : entry.text}”`;
+  if (entry.gratitude) out += `\nGrateful for: ${entry.gratitude}`;
+  return result(out);
+}
+
+function queryNotes(state) {
+  const notes = [...(state.notes || [])].sort((a, b) => (Number(b.pinned) || 0) - (Number(a.pinned) || 0) || (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0));
+  if (!notes.length) return result('You have no notes yet. Say “add a note called Gift ideas: mom gloves” to make one.');
+  const lines = notes.slice(0, 8).map((n) => `• ${n.title || 'Untitled'}${n.pinned ? ' (pinned)' : ''}`).join('\n');
+  return result(`You have ${notes.length} note${notes.length === 1 ? '' : 's'}:\n${lines}${notes.length > 8 ? `\n…and ${notes.length - 8} more.` : ''}`);
+}
+
+function queryTrophies(state) {
+  const have = new Set(unlockedTrophies(state));
+  const list = TROPHIES.filter((t) => have.has(t.id));
+  const next = TROPHIES.find((t) => !have.has(t.id));
+  if (!list.length) return result(`You have no trophies yet.${next ? ` A good first one: “${next.title}” — ${next.desc.toLowerCase().replace(/\.$/, '')}.` : ''}`);
+  return result(`You have ${list.length} of ${TROPHIES.length} trophies: ${list.slice(0, 8).map((t) => t.title).join(', ')}${list.length > 8 ? `, and ${list.length - 8} more` : ''}.${next ? ` Next up: “${next.title}” — ${next.desc.toLowerCase().replace(/\.$/, '')}.` : ' Every trophy is yours!'}`);
+}
+
+function querySettings(state) {
+  const p = state.profile || {};
+  const cur = p.currency || 'USD';
+  return result(`Your rhythms: ${p.weeklyGymGoal ?? 4} workouts a week, ${p.weeklyStudyGoal ?? 300} study minutes a week, a monthly budget of ${fmtMoney(p.monthlyBudget ?? 0, cur, 0)}, and a reading goal of ${p.booksGoal ?? 12} books this year. Currency: ${cur}. Weight unit: ${p.weightUnit || 'kg'}.`);
+}
+
+function queryAllBooks(state) {
+  const books = state.books || [];
+  if (!books.length) return result('Your bookshelf is empty. Say “start reading Dune” to add a book.');
+  const groups = { reading: [], want: [], finished: [] };
+  for (const b of books) {
+    if (b.status === 'reading') groups.reading.push(b);
+    else if (b.status === 'finished') groups.finished.push(b);
+    else groups.want.push(b);
+  }
+  const lines = [];
+  if (groups.reading.length) lines.push(`Reading: ${groups.reading.map((b) => b.title).join(', ')}.`);
+  if (groups.want.length) lines.push(`Want to read: ${groups.want.map((b) => b.title).join(', ')}.`);
+  if (groups.finished.length) lines.push(`Finished: ${groups.finished.map((b) => b.title).join(', ')}.`);
+  return result(`Your shelf has ${books.length} book${books.length === 1 ? '' : 's'}.\n${lines.join('\n')}`);
+}
+
+function querySpendingOn(query, state) {
+  const month = monthKey(new Date());
+  const currency = state.profile?.currency || 'USD';
+  const cat = categoryFromText(query);
+  const list = monthExpenses(state.expenses || [], month).filter((e) => (cat ? e.category === cat : matchScore(query, e.title) >= 0.5));
+  const label = cat ? (EXPENSE_CATEGORIES[cat] || { label: query }).label : cap(cleanPunct(query));
+  if (!list.length) return result(`I could not find any spending on ${label.toLowerCase()} this month.`);
+  const total = list.reduce((n, e) => n + (Number(e.amount) || 0), 0);
+  return result(`This month you spent ${fmtMoney(total, currency, 2)} on ${label.toLowerCase()} (${list.length} expense${list.length === 1 ? '' : 's'}).`);
+}
+
+/* ============================================================
+   SETTINGS, BUDGETS AND PROFILE COMMANDS
+   ============================================================ */
+function setMonthlyBudget(amount, state, api) {
+  const n = Number(amount);
+  if (!Number.isFinite(n) || n < 0 || n > 10000000) return result('Choose a monthly budget between 0 and 10,000,000.');
+  const budget = Math.round(n * 100) / 100;
+  api.perform((s) => { s.profile.monthlyBudget = budget; });
+  const cur = state.profile?.currency || 'USD';
+  return result(`Monthly budget set to ${fmtMoney(budget, cur, budget % 1 ? 2 : 0)}.`, { changed: true });
+}
+
+function handleSettingsCommand(text, state, api) {
+  let m;
+  if ((m = text.match(/^(?:set|change|switch|update)\s+(?:my\s+|the\s+)?currency\s+(?:to\s+)?([A-Za-z]+)$/i))) {
+    const map = { usd: 'USD', dollar: 'USD', dollars: 'USD', eur: 'EUR', euro: 'EUR', euros: 'EUR', gbp: 'GBP', pound: 'GBP', pounds: 'GBP', inr: 'INR', rupee: 'INR', rupees: 'INR', cad: 'CAD', aud: 'AUD' };
+    const code = map[m[1].toLowerCase()];
+    if (!code) return result('I know USD, EUR, GBP, INR, CAD and AUD. For example, “set currency to EUR”.');
+    api.perform((s) => { s.profile.currency = code; });
+    return result(`Currency set to ${code}.`, { changed: true });
+  }
+  if ((m = text.match(/^(?:set|change|switch|update)\s+(?:my\s+|the\s+)?(?:weight\s+unit|units?|weights?)\s+(?:to\s+)?(kg|kgs?|kilograms?|lb|lbs?|pounds?)$/i))) {
+    const unit = /^(?:lb|lbs|pounds?)/i.test(m[1]) ? 'lb' : 'kg';
+    api.perform((s) => { s.profile.weightUnit = unit; });
+    return result(`Weight unit set to ${unit === 'lb' ? 'pounds (lb)' : 'kilograms (kg)'}.`, { changed: true });
+  }
+  if ((m = text.match(/^(?:set|change|update)\s+(?:my\s+|the\s+)?(?:weekly\s+)?gym\s+(?:goal|target)\s+(?:to\s+)?(\d+)\s*(?:workouts?|sessions?)?(?:\s+(?:a|per)\s+week)?$/i))) {
+    const n = clamp(Math.round(Number(m[1])), 1, 14);
+    api.perform((s) => { s.profile.weeklyGymGoal = n; });
+    return result(`Weekly gym goal set to ${n} session${n === 1 ? '' : 's'}.`, { changed: true });
+  }
+  if ((m = text.match(/^(?:set|change|update)\s+(?:my\s+|the\s+)?(?:weekly\s+)?study\s+(?:goal|target)\s+(?:to\s+)?(.+)$/i))) {
+    let mins = extractMinutes(m[1]);
+    if (!mins) mins = extractNumber(m[1]);
+    if (!mins || mins < 30 || mins > 3000) return result('Choose a weekly study goal between 30 and 3000 minutes. For example, “set study goal to 5 hours”.');
+    mins = Math.round(mins);
+    api.perform((s) => { s.profile.weeklyStudyGoal = mins; });
+    return result(`Weekly study goal set to ${mins} minutes (${fmtNum(round(mins / 60, 1), 1)} hours).`, { changed: true });
+  }
+  if ((m = text.match(/^(?:set|change|update)\s+(?:my\s+|the\s+)?(?:monthly\s+)?budget\b\s*(?::|=|to|at|for)?\s*(.*)$/i))) {
+    const n = extractNumber(m[1]);
+    if (n == null) return result('What monthly budget would you like? For example, “set budget to 1200”.', { pending: { kind: 'budget' } });
+    return setMonthlyBudget(n, state, api);
+  }
+  if ((m = text.match(/^(?:set|change|update)\s+(?:my\s+|the\s+)?(?:yearly\s+|annual\s+)?(?:books?|reading)\s+(?:goal|target)\s+(?:to\s+)?(\d+)\s*(?:books?)?(?:\s+(?:this|a)\s+year)?$/i))) {
+    const n = clamp(Math.round(Number(m[1])), 1, 365);
+    api.perform((s) => { s.profile.booksGoal = n; });
+    return result(`Reading goal set to ${n} book${n === 1 ? '' : 's'} this year.`, { changed: true });
+  }
+  if ((m = text.match(/^(?:set|change)\s+(?:the\s+|my\s+)?accent(?:\s+colou?r)?\s+(?:to\s+)?(.+)$/i))) {
+    const raw = stripQuotes(m[1]).toLowerCase();
+    const named = { terracotta: '#b6603b', orange: '#b6603b', gold: '#c0883f', yellow: '#c0883f', sage: '#71875f', green: '#71875f', teal: '#5f8a86', blue: '#6d82a6', purple: '#936f9e', violet: '#936f9e', rose: '#bd6c7c', pink: '#bd6c7c', charcoal: '#4d4640', gray: '#4d4640', grey: '#4d4640' };
+    const hexMatch = raw.match(/^#?([0-9a-f]{6})$/);
+    const hex = named[raw] || (hexMatch ? `#${hexMatch[1]}` : null);
+    if (!hex) return result('I know these accent colours: terracotta, gold, sage, teal, blue, purple, rose and charcoal. You can also give a hex colour like #b6603b.');
+    api.perform((s) => { s.profile.accent = hex; });
+    return result(`Accent colour set to ${hex}.`, { changed: true });
+  }
+  if (/^(?:reset|clear|remove)\s+(?:the\s+|my\s+)?accent(?:\s+colou?r)?$/i.test(text) || /^use\s+(?:the\s+)?theme\s+colou?r$/i.test(text)) {
+    api.perform((s) => { s.profile.accent = ''; });
+    return result('Accent colour reset to the theme colour.', { changed: true });
+  }
+  return null;
+}
+
+/* ============================================================
+   HABITS, NOTES AND FLASHCARDS
+   ============================================================ */
+function createHabitFromText(content, state, api) {
+  let text = cleanPunct(String(content || '').replace(/^(?:called|named|to)\s+/i, ''));
+  if (!text) return null;
+  let target = 7;
+  const tm = text.match(/\b(\d+)\s*(?:times?|days?|x)\s*(?:a|per|each)?\s*week\b/i);
+  if (tm) {
+    target = clamp(Math.round(Number(tm[1])), 1, 7);
+    text = cleanPunct(text.replace(tm[0], ' '));
+  } else if (/\b(?:every\s*day|daily|each\s*day|every\s+single\s+day)\b/i.test(text)) {
+    target = 7;
+    text = cleanPunct(text.replace(/\b(?:every\s*day|daily|each\s*day|every\s+single\s+day)\b/gi, ' '));
+  } else if (/\b(?:once\s+a\s+week|weekly)\b/i.test(text)) {
+    target = 1;
+    text = cleanPunct(text.replace(/\b(?:once\s+a\s+week|weekly)\b/gi, ' '));
+  }
+  if (!text) return null;
+  const name = cap(text).slice(0, 48);
+  if ((state.habits || []).some((h) => h.name.toLowerCase() === name.toLowerCase())) return result(`“${name}” is already one of your habits.`, {});
+  const habit = { id: uid('h'), name, icon: inferHabitIcon(name), color: HABIT_COLORS[(state.habits || []).length % HABIT_COLORS.length], targetPerWeek: target, createdAt: todayKey(), completions: {} };
+  api.perform((s) => { s.habits.push(habit); });
+  return result(`New habit planted: “${name}” — ${target} day${target === 1 ? '' : 's'} a week. Say “I did ${name}” to tick it off.`, { changed: true });
+}
+
+function appendToNoteByName(query, textToAdd, state, api) {
+  const q = cleanPunct(stripQuotes(query));
+  if (!q) return result('Which note should I update?');
+  const add = String(textToAdd || '').trim();
+  const note = matchItem(state.notes || [], q, (n) => n.title, 0.5);
+  if (!note) {
+    // No note with that name yet: make it instead of failing.
+    const title = cap(q).slice(0, 80);
+    const now = Date.now();
+    const created = { id: uid('n'), title, body: add, color: NOTE_COLORS[(state.notes || []).length % NOTE_COLORS.length], pinned: false, createdAt: now, updatedAt: now };
+    api.perform((s) => { s.notes = s.notes || []; s.notes.push(created); });
+    if (!add) return result(`I made a new note called “${title}”. What should go in it?`, { changed: true, pending: { kind: 'note_append', noteId: created.id } });
+    return result(`Created a new note “${title}” with that inside.`, { changed: true });
+  }
+  if (!add) return result(`What should I add to “${note.title}”?`, { pending: { kind: 'note_append', noteId: note.id } });
+  api.perform((s) => { const n = s.notes.find((x) => x.id === note.id); if (n) { n.body = n.body ? `${n.body}\n${add}` : add; n.updatedAt = Date.now(); } });
+  return result(`Added that to “${note.title}”.`, { changed: true });
+}
+
+function setNotePinned(text, want, state, api) {
+  const q = cleanPunct(stripQuotes(text));
+  const note = matchItem(state.notes || [], q, (n) => n.title, 0.5);
+  if (!note) return result(`I could not find a note matching “${q}”.`);
+  if (!!note.pinned === want) return result(`“${note.title}” is already ${want ? 'pinned' : 'unpinned'}.`);
+  api.perform((s) => { const n = s.notes.find((x) => x.id === note.id); if (n) n.pinned = want; });
+  return result(`${want ? 'Pinned' : 'Unpinned'} “${note.title}”.`, { changed: true });
+}
+
+function readNoteByName(text, state) {
+  const q = cleanPunct(stripQuotes(String(text || '').replace(/\s+say$/i, '')));
+  const note = matchItem(state.notes || [], q, (n) => n.title, 0.5);
+  if (!note) return result(`I could not find a note matching “${q}”.${(state.notes || []).length ? ` Your notes: ${(state.notes || []).map((n) => n.title).join(', ')}.` : ''}`);
+  const body = note.body ? (note.body.length > 500 ? `${note.body.slice(0, 500)}…` : note.body) : '(empty)';
+  return result(`“${note.title}”\n${body}`);
+}
+
+function createDeck(name, state, api) {
+  const clean = cleanPunct(stripQuotes(name)).slice(0, 60);
+  if (!clean) return result('What should the deck be called?', { pending: { kind: 'deck_name' } });
+  const existing = (state.decks || []).find((d) => d.name.toLowerCase() === clean.toLowerCase());
+  if (existing) return result(`You already have a deck called “${existing.name}”. Add a card with “add a card to ${existing.name}: question | answer”.`, {});
+  const deck = { id: uid('d'), name: cap(clean), color: DECK_COLORS[(state.decks || []).length % DECK_COLORS.length], cards: [], createdAt: todayKey() };
+  api.perform((s) => { s.decks.push(deck); });
+  return result(`Deck created: “${deck.name}”. Add a card: “add a card to ${deck.name}: question | answer”.`, { changed: true });
+}
+
+function findDeck(query, state) {
+  const list = state.decks || [];
+  if (!list.length) return null;
+  const q = cleanPunct(stripQuotes(query));
+  if (q) {
+    const exact = list.find((d) => d.name.toLowerCase() === q.toLowerCase());
+    if (exact) return exact;
+  }
+  const found = q ? matchItemStrict(list, q, (d) => d.name, 0.6) : null;
+  return found || (list.length === 1 && !q ? list[0] : null);
+}
+
+function parseCardBody(body) {
+  const s = String(body || '').trim();
+  let parts = s.split(/\s*(?:\||=>|::|\/\/)\s*/);
+  if (parts.length < 2) {
+    const backM = s.match(/^(.*?)\s+(?:back|answer)\s*[:\-]\s*(.+)$/i);
+    if (backM) parts = [backM[1], backM[2]];
+  }
+  if (parts.length < 2) return null;
+  const front = cleanPunct(parts[0]).slice(0, 300);
+  const back = cleanPunct(parts.slice(1).join(' | ')).slice(0, 600);
+  if (!front || !back) return null;
+  return { front, back };
+}
+
+function addCardFromBody(deckQ, body, state, api) {
+  let deck = deckQ ? findDeck(deckQ, state) : null;
+  if (deckQ && !deck) return result(`I could not find a deck matching “${deckQ}”.${(state.decks || []).length ? ` Your decks: ${(state.decks || []).map((d) => d.name).join(', ')}.` : ' Say “create a deck called Biology” first.'}`);
+  if (!deck) {
+    if ((state.decks || []).length === 1) deck = state.decks[0];
+    else if ((state.decks || []).length > 1) return result('Which deck should I add it to? Say the deck name, for example “add a card to Biology: question | answer”.');
+    else return result('You have no decks yet. Say “create a deck called Biology” first.');
+  }
+  const parsed = parseCardBody(body);
+  if (!parsed) return result('Give me the front and back separated by a vertical bar. For example, “add a card to Biology: What is ATP? | Energy currency of the cell”.');
+  const card = { id: uid('c'), front: parsed.front, back: parsed.back, box: 0, due: 0, reps: 0, lapses: 0 };
+  api.perform((s) => { const d = s.decks.find((x) => x.id === deck.id); if (d) { d.cards = d.cards || []; d.cards.push(card); } });
+  return result(`Added a card to “${deck.name}”: “${parsed.front}”.`, { changed: true });
+}
+
+function handleDeckCommand(text, state, api) {
+  let m;
+  if ((m = text.match(/^(?:add|create|new|make|start)\s+(?:a\s+|an\s+|new\s+)?(?:flashcard\s+)?deck\b(?:\s+(?:called|named|titled))?\s*[:\-]?\s*(.*)$/i))) {
+    const name = cleanPunct(stripQuotes(m[1] || '')).slice(0, 60);
+    return createDeck(name, state, api);
+  }
+  if ((m = text.match(/^(?:add|create|new|make)\s+(?:a\s+|an\s+)?(?:flashcard|card)\b\s*(?:to\s+(?:my\s+|the\s+)?(?:deck\s+)?(.+?))?\s*[:\-]\s*(.+)$/i))) {
+    return addCardFromBody(cleanPunct(stripQuotes(m[1] || '')), m[2].trim(), state, api);
+  }
+  if ((m = text.match(/^(?:add|create|new|make)\s+(?:a\s+|an\s+)?(?:flashcard|card)\s+to\s+(?:my\s+|the\s+)?(?:deck\s+)?(.+?)\s*$/i))) {
+    const deck = findDeck(m[1], state);
+    if (!deck) return result(`I could not find a deck matching “${cleanPunct(stripQuotes(m[1]))}”.${(state.decks || []).length ? ` Your decks: ${(state.decks || []).map((d) => d.name).join(', ')}.` : ' Say “create a deck called Biology” first.'}`);
+    return result(`What should the front of the card say? (Deck: “${deck.name}”.)`, { pending: { kind: 'card_front', deckId: deck.id } });
+  }
+  if ((m = text.match(/^(?:review|quiz me on|quiz me|test me on|start review(?: of| for)?)\s+(?:my\s+|the\s+)?(?:flashcard(?:s)?\s+)?(?:deck\s+)?(.+?)(?:\s+deck)?$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    let deck;
+    if (/^(?:flashcards?|cards|due(?:\s+cards)?|due\s+flashcards?|everything|my\s+deck|my\s+flashcards?|my\s+decks?|decks?)$/i.test(q)) {
+      deck = [...(state.decks || [])].sort((a, b) => dueFlashcards(b).length - dueFlashcards(a).length)[0];
+    } else {
+      deck = findDeck(q, state);
+    }
+    if (!deck) return result(`I could not find a deck matching “${q}”.${(state.decks || []).length ? ` Your decks: ${(state.decks || []).map((d) => d.name).join(', ')}.` : ' Say “create a deck called Biology” to make one.'}`);
+    if (!(deck.cards || []).length) return result(`“${deck.name}” has no cards yet. Say “add a card to ${deck.name}: question | answer”.`);
+    if (!api.startReview) return result(`“${deck.name}” is ready. Open Study to review it.`);
+    api.startReview(deck.id);
+    const due = dueFlashcards(deck).length;
+    return result(`Opening “${deck.name}” for review — ${due} card${due === 1 ? '' : 's'} due now.`);
+  }
+  return null;
+}
+
+/* ============================================================
+   DELETING, MOVING AND RENAMING THINGS
+   ============================================================ */
+function handleDeleteCommand(text, state, api) {
+  let m;
+  if (/^(?:clear|delete|remove)\s+(?:all\s+)?(?:the\s+)?(?:done|completed|finished)\s+(?:tasks|to-?dos|todos)$/i.test(text)) {
+    const done = (state.tasks || []).filter((t) => t.done);
+    if (!done.length) return result('You have no completed to-dos to clear.');
+    api.perform((s) => { s.tasks = s.tasks.filter((t) => !t.done); });
+    return result(`Cleared ${done.length} completed to-do${done.length === 1 ? '' : 's'}.`, { changed: true });
+  }
+  if ((m = text.match(/^(?:delete|remove|clear)\s+(?:the\s+)?(?:last|latest|most recent)\s+(task|to-?do|todo|event|appointment|meeting|habit|ritual|workout|expense|note|book|goal|deck|flashcard deck|study session|focus session|journal entry|journal page|journal)\b/i))) {
+    const kind = m[1].toLowerCase();
+    if (/^(?:task|to-?do|todo)$/.test(kind)) {
+      const task = [...(state.tasks || []).filter((t) => !t.done)].sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))[0];
+      if (!task) return result('You have no open to-dos to delete.');
+      api.perform((s) => { s.tasks = s.tasks.filter((t) => t.id !== task.id); });
+      return result(`Removed “${task.title}” from your to-dos.`, { changed: true });
+    }
+    if (/^(?:event|appointment|meeting)$/.test(kind)) {
+      const list = state.events || []; const ev = list[list.length - 1];
+      if (!ev) return result('Your calendar is already empty.');
+      api.perform((s) => { s.events = s.events.filter((e) => e.id !== ev.id); });
+      return result(`Removed “${ev.title}” from your calendar.`, { changed: true });
+    }
+    if (/^(?:habit|ritual)$/.test(kind)) {
+      const list = state.habits || []; const h = list[list.length - 1];
+      if (!h) return result('You have no habits to delete.');
+      api.perform((s) => { s.habits = s.habits.filter((x) => x.id !== h.id); });
+      return result(`Removed the habit “${h.name}”.`, { changed: true });
+    }
+    if (/^workout$/.test(kind)) {
+      const w = latestWorkout(state.workouts);
+      if (!w) return result('You have no workouts logged.');
+      api.perform((s) => { s.workouts = s.workouts.filter((x) => x.id !== w.id); });
+      return result(`Removed the workout “${w.name}”.`, { changed: true });
+    }
+    if (/^expense$/.test(kind)) {
+      const list = state.expenses || []; const e = list[list.length - 1];
+      if (!e) return result('You have no expenses logged.');
+      api.perform((s) => { s.expenses = s.expenses.filter((x) => x.id !== e.id); });
+      return result(`Removed the expense “${e.title}” (${fmtMoney(e.amount, state.profile?.currency || 'USD', 2)}).`, { changed: true });
+    }
+    if (/^note$/.test(kind)) {
+      const list = state.notes || []; const n = list[list.length - 1];
+      if (!n) return result('You have no notes to delete.');
+      api.perform((s) => { s.notes = s.notes.filter((x) => x.id !== n.id); });
+      return result(`Removed the note “${n.title}”.`, { changed: true });
+    }
+    if (/^book$/.test(kind)) {
+      const list = state.books || []; const b = list[list.length - 1];
+      if (!b) return result('Your bookshelf is empty.');
+      api.perform((s) => { s.books = s.books.filter((x) => x.id !== b.id); });
+      return result(`Removed “${b.title}” from your shelf.`, { changed: true });
+    }
+    if (/^goal$/.test(kind)) {
+      const list = state.goals || []; const g = list[list.length - 1];
+      if (!g) return result('You have no goals to delete.');
+      api.perform((s) => { s.goals = s.goals.filter((x) => x.id !== g.id); });
+      return result(`Removed the goal “${g.title}”.`, { changed: true });
+    }
+    if (/^(?:deck|flashcard deck)$/.test(kind)) {
+      const list = state.decks || []; const d = list[list.length - 1];
+      if (!d) return result('You have no decks to delete.');
+      api.perform((s) => { s.decks = s.decks.filter((x) => x.id !== d.id); });
+      return result(`Removed the deck “${d.name}”.`, { changed: true });
+    }
+    if (/^(?:study session|focus session)$/.test(kind)) {
+      const latest = [...(state.studySessions || [])].sort((a, b) => (Number(b.completedAt) || 0) - (Number(a.completedAt) || 0))[0];
+      if (!latest) return result('You have no study sessions logged.');
+      api.perform((s) => { s.studySessions = s.studySessions.filter((x) => x.id !== latest.id); });
+      return result(`Removed the ${latest.minutes} minute ${latest.subject || 'study'} session.`, { changed: true });
+    }
+    if (/^journal/.test(kind)) {
+      const latest = [...(state.journal || [])].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0];
+      if (!latest) return result('You have no journal pages to delete.');
+      api.perform((s) => { s.journal = s.journal.filter((x) => x.id !== latest.id); });
+      return result(`Removed your journal page for ${relativeDay(latest.date)}.`, { changed: true });
+    }
+  }
+  if ((m = text.match(/^(?:delete|remove|drop|cancel)\s+(?:the\s+|my\s+)?(?:task|to-?do|todo)\s+(.+)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const task = matchItemStrict((state.tasks || []).filter((t) => !t.done), q, (t) => t.title, 0.6) || matchItemStrict(state.tasks || [], q, (t) => t.title, 0.65);
+    if (!task) return result(`I could not find a to-do matching “${q}”.`);
+    api.perform((s) => { s.tasks = s.tasks.filter((t) => t.id !== task.id); });
+    return result(`Removed “${task.title}” from your to-dos.`, { changed: true });
+  }
+  if ((m = text.match(/^(?:delete|remove|cancel)\s+(?:the\s+|my\s+)?(?:event|appointment|meeting|class|lecture)\s+(.+?)(?:\s+from\s+(?:my\s+)?calendar)?$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const ev = matchItemStrict(state.events || [], q, (e) => e.title, 0.6);
+    if (!ev) return result(`I could not find an event matching “${q}”.`);
+    api.perform((s) => { s.events = s.events.filter((e) => e.id !== ev.id); });
+    return result(`Removed “${ev.title}” from your calendar.`, { changed: true });
+  }
+  if ((m = text.match(/^(?:delete|remove|stop tracking|stop)\s+(?:the\s+|my\s+)?(?:habit|ritual)\s+(.+)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const h = matchItemStrict(state.habits || [], q, (x) => x.name, 0.6);
+    if (!h) return result(`I could not find a habit matching “${q}”.`);
+    api.perform((s) => { s.habits = s.habits.filter((x) => x.id !== h.id); });
+    return result(`Removed the habit “${h.name}”.`, { changed: true });
+  }
+  if ((m = text.match(/^stop\s+tracking\s+(.+)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const h = matchItemStrict(state.habits || [], q, (x) => x.name, 0.6);
+    if (h) {
+      api.perform((s) => { s.habits = s.habits.filter((x) => x.id !== h.id); });
+      return result(`Removed the habit “${h.name}”.`, { changed: true });
+    }
+  }
+  if ((m = text.match(/^(?:delete|remove)\s+(?:the\s+|my\s+)?workout(?:\s+(.+?))?(?:\s+from\s+(?:my\s+)?(?:log|gym))?$/i))) {
+    const q = cleanPunct(stripQuotes(m[1] || ''));
+    const w = (!q || /^(?:last|latest|most recent)$/i.test(q)) ? latestWorkout(state.workouts) : matchItemStrict(state.workouts || [], q, (x) => x.name, 0.6);
+    if (!w) return result(q ? `I could not find a workout matching “${q}”.` : 'You have no workouts logged.');
+    api.perform((s) => { s.workouts = s.workouts.filter((x) => x.id !== w.id); });
+    return result(`Removed the workout “${w.name}”.`, { changed: true });
+  }
+  if ((m = text.match(/^(?:delete|remove)\s+(?:the\s+|my\s+)?expense(?:\s+(.+?))?$/i))) {
+    const q = cleanPunct(stripQuotes(m[1] || ''));
+    if (!q) return result('Which expense should I remove? For example, “delete last expense” or “delete the lunch expense”.');
+    const e = matchItemStrict(state.expenses || [], q, (x) => x.title, 0.55);
+    if (!e) return result(`I could not find an expense matching “${q}”.`);
+    api.perform((s) => { s.expenses = s.expenses.filter((x) => x.id !== e.id); });
+    return result(`Removed the expense “${e.title}” (${fmtMoney(e.amount, state.profile?.currency || 'USD', 2)}).`, { changed: true });
+  }
+  if ((m = text.match(/^(?:delete|remove)\s+(?:the\s+|my\s+)?(?:flashcard\s+)?deck\s+(.+)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const d = matchItemStrict(state.decks || [], q, (x) => x.name, 0.6);
+    if (!d) return result(`I could not find a deck matching “${q}”.`);
+    api.perform((s) => { s.decks = s.decks.filter((x) => x.id !== d.id); });
+    return result(`Removed the deck “${d.name}”.`, { changed: true });
+  }
+  if ((m = text.match(/^(?:delete|remove)\s+(?:the\s+|my\s+)?(?:flashcard|card)\s+(.+?)\s+from\s+(?:the\s+)?(?:deck\s+)?(.+)$/i))) {
+    const qFront = cleanPunct(stripQuotes(m[1]));
+    const deck = matchItemStrict(state.decks || [], cleanPunct(stripQuotes(m[2])), (x) => x.name, 0.6);
+    if (!deck) return result(`I could not find a deck matching “${m[2]}”.`);
+    const card = matchItem(deck.cards || [], qFront, (c) => c.front, 0.4);
+    if (!card) return result(`I could not find a card matching “${qFront}” in “${deck.name}”.`);
+    api.perform((s) => { const d = s.decks.find((x) => x.id === deck.id); if (d) d.cards = (d.cards || []).filter((c) => c.id !== card.id); });
+    return result(`Removed that card from “${deck.name}”.`, { changed: true });
+  }
+  if ((m = text.match(/^(?:delete|remove)\s+(?:the\s+|my\s+)?book\s+(.+?)(?:\s+from\s+(?:my\s+)?(?:shelf|library|list))?$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const b = matchItemStrict(state.books || [], q, (x) => x.title, 0.6);
+    if (!b) return result(`I could not find a book matching “${q}” on your shelf.`);
+    api.perform((s) => { s.books = s.books.filter((x) => x.id !== b.id); });
+    return result(`Removed “${b.title}” from your shelf.`, { changed: true });
+  }
+  if ((m = text.match(/^(?:delete|remove)\s+(.+?)\s+from\s+(?:my\s+|the\s+)?(?:bookshelf|shelf|reading list|library)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const b = matchItemStrict(state.books || [], q, (x) => x.title, 0.6);
+    if (b) {
+      api.perform((s) => { s.books = s.books.filter((x) => x.id !== b.id); });
+      return result(`Removed “${b.title}” from your shelf.`, { changed: true });
+    }
+  }
+  if ((m = text.match(/^(?:delete|remove)\s+(?:the\s+|my\s+)?goal\s+(.+)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const g = matchItemStrict(state.goals || [], q, (x) => x.title, 0.6);
+    if (!g) return result(`I could not find a goal matching “${q}”.`);
+    api.perform((s) => { s.goals = s.goals.filter((x) => x.id !== g.id); });
+    return result(`Removed the goal “${g.title}”.`, { changed: true });
+  }
+  if ((m = text.match(/^(?:delete|remove)\s+(?:the\s+|my\s+)?note\s+(?:called\s+|titled\s+|named\s+)?(.+)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const n = matchItemStrict(state.notes || [], q, (x) => x.title, 0.6);
+    if (!n) return result(`I could not find a note matching “${q}”.`);
+    api.perform((s) => { s.notes = s.notes.filter((x) => x.id !== n.id); });
+    return result(`Removed the note “${n.title}”.`, { changed: true });
+  }
+  if ((m = text.match(/^(?:delete|remove)\s+(?:today'?s?\s+|the\s+|my\s+)?(?:journal|diary)(?:\s+(?:entry|page))?$/i))) {
+    const today = todayKey();
+    const entry = (state.journal || []).find((j) => j.date === today) || [...(state.journal || [])].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0];
+    if (!entry) return result('You have no journal pages to delete.');
+    api.perform((s) => { s.journal = s.journal.filter((j) => j.id !== entry.id); });
+    return result(`Removed your journal page for ${relativeDay(entry.date)}.`, { changed: true });
+  }
+  if ((m = text.match(/^(?:delete|remove)\s+(?:the\s+|my\s+)?(?:study|focus)\s+session(?:\s+(.+?))?$/i))) {
+    const q = cleanPunct(stripQuotes(m[1] || ''));
+    const list = state.studySessions || [];
+    const target = (!q || /^(?:last|latest)$/i.test(q))
+      ? ([...list].sort((a, b) => (Number(b.completedAt) || 0) - (Number(a.completedAt) || 0))[0] || null)
+      : matchItem(list, q, (x) => `${x.subject || ''} ${x.minutes || ''}`, 0.5);
+    if (!target) return result('I could not find that study session.');
+    api.perform((s) => { s.studySessions = s.studySessions.filter((x) => x.id !== target.id); });
+    return result(`Removed the ${target.minutes} minute ${target.subject || 'study'} session.`, { changed: true });
+  }
+  return null;
+}
+
+const PRONOUN_ITEM = /^(?:that|it|this|that one|that (?:task|to-?do|todo|event|appointment|meeting|item)|the last one|the latest one|what i just added|the one i just added|the one i just made)$/i;
+function latestAdded(state, prefer = null) {
+  const newest = (list) => [...(list || [])].filter((x) => Number(x.createdAt) > 0).sort((a, b) => Number(b.createdAt) - Number(a.createdAt))[0] || null;
+  const task = newest((state.tasks || []).filter((t) => !t.done));
+  const ev = newest(state.events || []);
+  if (prefer === 'task') return task ? { kind: 'task', item: task } : null;
+  if (prefer === 'event') return ev ? { kind: 'event', item: ev } : null;
+  if (task && ev) return Number(task.createdAt) >= Number(ev.createdAt) ? { kind: 'task', item: task } : { kind: 'event', item: ev };
+  if (task) return { kind: 'task', item: task };
+  if (ev) return { kind: 'event', item: ev };
+  return null;
+}
+
+function handleMoveCommand(text, state, api) {
+  let m;
+  const kindRe = '(task|to-?do|todo|event|appointment|meeting|class|lecture)';
+  const shiftResult = (label, item, next, time) => result(`Postponed “${label}” to ${relativeDay(next)}${time ? ` at ${timeLabel(time)}` : ''}.`, { changed: true });
+  if ((m = text.match(new RegExp(`^(?:postpone|push|delay|snooze|move)\\s+(?:the\\s+|my\\s+)?(?:${kindRe}\\s+)?(.+?)\\s+by\\s+(\\d+)\\s+(day|days|week|weeks)$`, 'i')))) {
+    const kindRaw = (m[1] || '').toLowerCase();
+    const q = cleanPunct(stripQuotes(m[2]));
+    const days = clamp(Number(m[3]) * (/week/i.test(m[4]) ? 7 : 1), 1, 365);
+    const moveTask = (task) => {
+      const next = dateKey(addDays(task.due || todayKey(), days));
+      api.perform((s) => { const t = s.tasks.find((x) => x.id === task.id); if (t) t.due = next; });
+      return shiftResult(task.title, task, next, task.time);
+    };
+    const moveEvent = (ev) => {
+      const next = dateKey(addDays(ev.date || todayKey(), days));
+      api.perform((s) => { const e = s.events.find((x) => x.id === ev.id); if (e) e.date = next; });
+      return shiftResult(ev.title, ev, next, ev.start);
+    };
+    if (/^(?:task|to-?do|todo)$/.test(kindRaw)) {
+      const task = PRONOUN_ITEM.test(q) ? ((latestAdded(state, 'task') || {}).item || null) : matchItem(openTasksSorted(state), q, (t) => t.title, 0.5);
+      if (!task) return result(PRONOUN_ITEM.test(q) ? 'Which to-do should I postpone? Add one first, or say its name.' : `I could not find an open to-do matching “${q}”.`);
+      return moveTask(task);
+    }
+    if (/^(?:event|appointment|meeting|class|lecture)$/.test(kindRaw)) {
+      const ev = PRONOUN_ITEM.test(q) ? ((latestAdded(state, 'event') || {}).item || null) : matchItem(state.events || [], q, (e) => e.title, 0.5);
+      if (!ev) return result(PRONOUN_ITEM.test(q) ? 'Which event should I postpone? Add one first, or say its name.' : `I could not find an event matching “${q}”.`);
+      return moveEvent(ev);
+    }
+    if (kindRaw) return null;
+    if (PRONOUN_ITEM.test(q)) {
+      const last = latestAdded(state);
+      if (!last) return result('Which item should I postpone? Add a to-do or event first, or say its name.');
+      return last.kind === 'task' ? moveTask(last.item) : moveEvent(last.item);
+    }
+    const taskM = bestMatch(openTasksSorted(state), q, (t) => t.title, 0.62);
+    const evM = bestMatch(state.events || [], q, (e) => e.title, 0.62);
+    if (taskM && (!evM || taskM.score >= evM.score)) return moveTask(taskM.item);
+    if (evM) return moveEvent(evM.item);
+    return null;
+  }
+  if ((m = text.match(new RegExp(`^(?:move|reschedule|shift|push|postpone|change)\\s+(?:the\\s+|my\\s+)?(?:${kindRe}\\s+)?(.+?)\\s+(?:to|until|for)\\s+(.+)$`, 'i')))) {
+    const kindRaw = (m[1] || '').toLowerCase();
+    const q = cleanPunct(stripQuotes(m[2]));
+    const isPronoun = PRONOUN_ITEM.test(q);
+    const probe = parseQuickCapture(cleanPunct(m[3]));
+    if (!probe.due && !probe.time) return null;
+    const moveTask = (task) => {
+      api.perform((s) => { const t = s.tasks.find((x) => x.id === task.id); if (t) { if (probe.due) t.due = probe.due; if (probe.time) t.time = probe.time; } });
+      const due = probe.due || task.due;
+      const time = probe.time || task.time;
+      return result(`Moved “${task.title}” to ${due ? relativeDay(due) : 'someday'}${time ? ` at ${timeLabel(time)}` : ''}.`, { changed: true });
+    };
+    const moveEvent = (ev) => {
+      const dur = eventDurationMin(ev);
+      const nextDate = probe.due || ev.date;
+      const nextStart = probe.time || ev.start || '';
+      const nextEnd = nextStart ? minutesToTime(Math.min(23 * 60 + 59, timeToMinutes(nextStart) + dur)) : '';
+      api.perform((s) => { const e = s.events.find((x) => x.id === ev.id); if (e) { e.date = nextDate; e.start = nextStart; e.end = nextEnd; } });
+      return result(`Moved “${ev.title}” to ${relativeDay(nextDate)}${nextStart ? ` at ${timeLabel(nextStart)}` : ''}.`, { changed: true });
+    };
+    if (/^(?:task|to-?do|todo)$/.test(kindRaw)) {
+      const task = isPronoun ? ((latestAdded(state, 'task') || {}).item || null) : (matchItem(openTasksSorted(state), q, (t) => t.title, 0.5) || matchItem(state.tasks || [], q, (t) => t.title, 0.6));
+      if (!task) return result(isPronoun ? 'Which to-do should I move? Add one first, or say its name.' : `I could not find a to-do matching “${q}”.`);
+      return moveTask(task);
+    }
+    if (/^(?:event|appointment|meeting|class|lecture)$/.test(kindRaw)) {
+      const ev = isPronoun ? ((latestAdded(state, 'event') || {}).item || null) : matchItem(state.events || [], q, (e) => e.title, 0.5);
+      if (!ev) return result(isPronoun ? 'Which event should I move? Add one first, or say its name.' : `I could not find an event matching “${q}”.`);
+      return moveEvent(ev);
+    }
+    if (kindRaw) return null;
+    if (isPronoun) {
+      const last = latestAdded(state);
+      if (!last) return result('Which item should I move? Add a to-do or event first, or say its name.');
+      return last.kind === 'task' ? moveTask(last.item) : moveEvent(last.item);
+    }
+    const taskM = bestMatch(openTasksSorted(state), q, (t) => t.title, 0.6);
+    const evM = bestMatch(state.events || [], q, (e) => e.title, 0.6);
+    if (taskM && (!evM || taskM.score >= evM.score)) return moveTask(taskM.item);
+    if (evM) return moveEvent(evM.item);
+    return null;
+  }
+  return null;
+}
+
+function handleRenameCommand(text, state, api) {
+  const m = text.match(/^rename\s+(?:the\s+|my\s+)?(?:(task|to-?do|todo|event|appointment|meeting|habit|ritual|book|goal|deck|flashcard deck|flashcard|card|note|workout|expense)\s+)?(.+?)\s+(?:to|as)\s+(.+)$/i);
+  if (!m) return null;
+  const kind = (m[1] || '').toLowerCase();
+  const q = cleanPunct(stripQuotes(m[2]));
+  const newName = cleanPunct(stripQuotes(m[3])).slice(0, 120);
+  if (!q || !newName) return null;
+  const apply = (list, id, field, label) => {
+    api.perform((s) => {
+      const item = (s[list] || []).find((x) => x.id === id);
+      if (!item) return;
+      item[field] = newName;
+      if ('updatedAt' in item) item.updatedAt = Date.now();
+    });
+    return result(`Renamed ${label}.`, { changed: true });
+  };
+  if (kind) {
+    if (kind === 'card' || kind === 'flashcard') {
+      for (const d of state.decks || []) {
+        const card = matchItemStrict(d.cards || [], q, (c) => c.front, 0.6);
+        if (!card) continue;
+        api.perform((s) => { const dd = (s.decks || []).find((x) => x.id === d.id); const cc = dd && (dd.cards || []).find((x) => x.id === card.id); if (cc) cc.front = newName; });
+        return result(`Renamed the card “${card.front}” to “${newName}” in “${d.name}”.`, { changed: true });
+      }
+      return result(`I could not find a flashcard matching “${q}”.`);
+    }
+    const table = [
+      [['task', 'to-do', 'todo', 'to do'], 'tasks', 'title', (t) => t.title, 'to-do'],
+      [['event', 'appointment', 'meeting'], 'events', 'title', (e) => e.title, 'event'],
+      [['habit', 'ritual'], 'habits', 'name', (h) => h.name, 'habit'],
+      [['book'], 'books', 'title', (b) => b.title, 'book'],
+      [['goal'], 'goals', 'title', (g) => g.title, 'goal'],
+      [['deck', 'flashcard deck'], 'decks', 'name', (d) => d.name, 'deck'],
+      [['note'], 'notes', 'title', (n) => n.title, 'note'],
+      [['workout'], 'workouts', 'name', (w) => w.name, 'workout'],
+      [['expense'], 'expenses', 'title', (e) => e.title, 'expense']
+    ];
+    for (const [keys, list, field, fn, label] of table) {
+      if (!keys.includes(kind)) continue;
+      const item = matchItemStrict(state[list] || [], q, fn, 0.6);
+      if (!item) return result(`I could not find a ${label} matching “${q}”.`);
+      return apply(list, item.id, field, `“${item[field]}” to “${newName}”`);
+    }
+  }
+  const searches = [
+    ['tasks', 'title', (t) => t.title], ['events', 'title', (e) => e.title], ['habits', 'name', (h) => h.name],
+    ['books', 'title', (b) => b.title], ['goals', 'title', (g) => g.title], ['decks', 'name', (d) => d.name],
+    ['notes', 'title', (n) => n.title], ['workouts', 'name', (w) => w.name], ['expenses', 'title', (e) => e.title]
+  ];
+  let best = null;
+  for (const [list, field, fn] of searches) {
+    const item = matchItemStrict(state[list] || [], q, fn, 0.6);
+    if (!item) continue;
+    const score = matchScore(q, fn(item));
+    if (!best || score > best.score) best = { score, item, list, field };
+  }
+  if (!best) return result(`I could not find anything matching “${q}” to rename.`);
+  return apply(best.list, best.item.id, best.field, `“${best.item[best.field]}” to “${newName}”`);
 }
 
 /* ============================================================
@@ -859,6 +1900,26 @@ export function processAssistantText(rawInput, options = {}) {
     if (res) return res;
   }
 
+  // Two or more clear requests in one sentence ("add task X and log 2 glasses of water").
+  if (!pending && !options._noSplit) {
+    const parts = splitCompound(cleaned);
+    if (parts.length > 1) {
+      let nextPending = null;
+      let anyChanged = false;
+      let undoable = true;
+      const replies = [];
+      for (const part of parts) {
+        const r = processAssistantText(part, { state, api, pending: nextPending, _noSplit: true });
+        if (r.reply) replies.push(r.reply);
+        if (r.changed) anyChanged = true;
+        if (r.undoable === false) undoable = false;
+        nextPending = r.pending || null;
+        if (nextPending) break;
+      }
+      return result(replies.join('\n'), { changed: anyChanged, undoable, pending: nextPending });
+    }
+  }
+
   // Navigation
   if ((m = cleaned.match(/^(?:open|go to|goto|take me to|switch to|view|navigate to)\s+(.+)$/i))
     || (m = cleaned.match(/^show\s+(?:me\s+)?(?:the\s+|my\s+)?(calendar|study|gym|money|journal|books|notes|goals|habits(?:\s*(?:&|and)\s*wellness)?|settings|today|home|dashboard|garden|trophies)(?:\s+(?:page|view|section))?$/i))) {
@@ -871,6 +1932,18 @@ export function processAssistantText(rawInput, options = {}) {
   }
 
   // Read-only questions
+  if (/^(?:what(?:'s| is) overdue|what(?: are)? (?:my )?overdue|overdue (?:tasks|to-?dos?|todos)|show (?:me )?(?:my )?overdue(?: tasks| to-?dos?)?|any overdue)\??$/.test(lower)) return queryOverdue(state);
+  if (/^(?:what did i (?:finish|complete|check off|get done)(?: today)?|what(?:'s| is) (?:done|completed|finished)(?: today)?|(?:show|list)(?: me)? (?:my |the )?(?:completed|finished|done) (?:tasks|to-?dos?|todos)|completed tasks|done tasks|finished tasks)\??$/.test(lower)) return queryCompletedTasks(state);
+  if (/^(?:what(?:'s| is) (?:on|happening|planned|scheduled) (?:this|the next|next|coming) week|what does (?:my|the) week (?:look like|have)|what(?:'s| is) my week(?: look like)?|show (?:me )?(?:my|the) week(?: ahead)?|week ahead|my week)\??$/.test(lower)) return queryWeek(state);
+  if (/^(?:what(?:'s| is) my next (?:event|appointment|meeting|class)|when(?:'s| is) my next (?:event|appointment|meeting|class|exam)|next event|next appointment|upcoming events?|what(?:'s| is) (?:coming up|next)(?: on my calendar| in my calendar)?|what(?:'s| is) next on my calendar)\??$/.test(lower)) return queryNextEvent(state);
+  if (/^(?:what(?:'s| was) my last workout|when did i last (?:work out|workout|train|exercise)|last workout|latest workout|show (?:me )?my last workout)\??$/.test(lower)) return queryLastWorkout(state);
+  if (/^(?:what did i (?:write|journal)(?: about)?(?: today)?|what(?:'s| is) in (?:my |today'?s? )?(?:journal|journal entry|journal page)|read (?:me )?(?:my |today'?s? )?(?:journal|journal entry|journal page)|journal entry|today'?s? journal(?: entry| page)?|my journal(?: entry| page)?)\??$/.test(lower)) return queryJournal(state);
+  if (/^(?:what(?:'s| are)? (?:in )?my notes|list (?:my |the |all )?notes|what does my notes? say|show (?:me )?all (?:my )?notes)\??$/.test(lower)) return queryNotes(state);
+  if (/^(?:what(?:'s| are)? my trophies|what trophies (?:do i have|have i (?:got|unlocked|earned))|my trophies|trophy (?:list|progress|status)|how many trophies(?: do i have)?|which trophies(?: do i have)?)\??$/.test(lower)) return queryTrophies(state);
+  if (/^(?:what(?:'s| are)? my (?:rhythms?|targets?|settings|preferences)|show (?:me )?(?:my |the )?(?:settings|rhythms|targets)|my (?:rhythms?|targets?|settings|preferences))\??$/.test(lower)) return querySettings(state);
+  if (/^(?:what books do i (?:have|own)|list (?:my |all )?books|show (?:me )?(?:my |the )?(?:books|bookshelf|library)|my (?:books|bookshelf|library|shelf))\??$/.test(lower)) return queryAllBooks(state);
+  if ((m = lower.match(/^(?:how much (?:did|have) i (?:spend|spent)|how much did i pay|what did i spend|what did i pay for)\s+(?:on|for)\s+(.+?)(?:\s+this month|\s+in total)?\??$/))) return querySpendingOn(m[1], state);
+  if (/^(?:what(?:'s| is) due(?: today| tomorrow)?|what(?:'s| is) coming up)\??$/.test(lower)) return querySchedule(state, /tomorrow/.test(lower) ? 'tomorrow' : 'today');
   if (/^(?:what(?:'s| are)?\s+(?:my\s+)?(?:open\s+|pending\s+|remaining\s+)?(?:tasks|to-?dos?|todos|to do list|to-?do list)|what do i (?:have|need) to do|what(?:'s| is) due(?: today| tomorrow| next)?|show(?: me)? (?:my |the )?(?:tasks|to-?dos?|todos|open tasks)|list (?:my |the )?(?:tasks|to-?dos?|todos)|(?:any|my) tasks)\??$/.test(lower)) return queryTasks(state);
   if (/^(?:what(?:'s| is) (?:on|happening|scheduled|planned)|what(?:'s| is) on (?:my )?calendar|what do i have(?: planned| scheduled)?|what have i got|what does my (?:day|schedule) look like|what(?:'s| is) my (?:day|schedule)(?: look like)?|show (?:me )?(?:my|the) schedule|my schedule)\b/.test(lower)) return querySchedule(state, /tomorrow/.test(lower) ? 'tomorrow' : /yesterday/.test(lower) ? 'yesterday' : 'today');
   if (/^(?:how (?:much|many)(?: minutes| hours| time)? (?:have i |did i |do i )?stud(?:y|ied)|how(?:'s| is) my study(?:ing)?|study (?:stats|summary|progress|status)|how much time have i (?:spent )?studying)\b/.test(lower)) return queryStudy(state);
@@ -917,6 +1990,24 @@ export function processAssistantText(rawInput, options = {}) {
     return result(`Theme changed to ${next.name}.`, { changed: true });
   }
 
+  // Rhythms, budget, currency, weight unit, accent and other settings
+  const settingsRes = handleSettingsCommand(cleaned, state, api);
+  if (settingsRes) return settingsRes;
+
+  // Export, import hint and weekly reset
+  if (/^(?:export|download|back ?up)\s+(?:my\s+|all\s+)?(?:data|planner|everything|backup)(?:\s+as\s+(?:a\s+)?(?:json|file|backup))?$/i.test(cleaned)) {
+    if (api.exportData) { api.exportData(); return result('Exporting your planner as a backup file.'); }
+    return result('Open Settings and tap Export everything to save a backup.');
+  }
+  if (/^(?:import|restore)\s+(?:a\s+|my\s+|from\s+a\s+)?(?:backup|data|planner|file)$/i.test(cleaned)) {
+    if (api.navigate) api.navigate('settings');
+    return result('Opening Settings. Tap “Import a backup” and pick your backup file.');
+  }
+  if (/^(?:start|begin|do|open|take)\s+(?:a\s+|my\s+|the\s+)?(?:weekly\s+)?reset(?:\s+now)?$/i.test(cleaned) || /^weekly reset$/i.test(lower)) {
+    if (api.openReset) { api.openReset(); return result('Opening the weekly reset. Three gentle questions.'); }
+    return result('Open the weekly reset from the Today page when you are ready.');
+  }
+
   // Name
   if ((m = cleaned.match(/^(?:call me|my name is|you can call me)\s+(.+)$/i))) {
     const name = cleanPunct(m[1]).slice(0, 30);
@@ -936,6 +2027,30 @@ export function processAssistantText(rawInput, options = {}) {
   const timerRes = handleTimerCommand(cleaned, state, api);
   if (timerRes) return timerRes;
 
+  // Books: total pages and want-to-read shelf
+  if ((m = cleaned.match(/^(?:set|change|update)\s+(?:the\s+)?(?:total\s+)?pages?(?:\s+(?:of|for))?\s+(?:the\s+book\s+)?(.+?)\s+to\s+(\d+)\s*(?:pages?)?$/i))
+    || (m = cleaned.match(/^(?:set|change|update)\s+(?:the\s+)?book\s+(.+?)\s+to\s+(\d+)\s+pages?$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]).replace(/^the\s+book\s+/i, ''));
+    const total = clamp(Math.round(Number(m[2])), 1, 100000);
+    const book = matchItem(state.books || [], q, (b) => b.title, 0.5);
+    if (!book) {
+      const created = { id: uid('b'), title: cap(q), author: '', totalPages: total, currentPage: 0, status: 'want', color: BOOK_COLORS[(state.books || []).length % BOOK_COLORS.length], startedAt: null, finishedAt: null };
+      api.perform((s) => { s.books = s.books || []; s.books.push(created); });
+      return result(`Added “${created.title}” to your shelf with ${fmtNum(total)} pages.`, { changed: true });
+    }
+    api.perform((s) => { const b = s.books.find((x) => x.id === book.id); if (b) { b.totalPages = total; if ((Number(b.currentPage) || 0) > total) b.currentPage = total; } });
+    return result(`“${book.title}” is now ${fmtNum(total)} pages long.`, { changed: true });
+  }
+  if ((m = cleaned.match(/^(?:mark|put|move|set)\s+(.+?)\s+(?:as\s+|to\s+|on\s+|in\s+)?(?:my\s+|the\s+)?(?:want[- ]to[- ]read|wish\s?list|want\s+list)(?:\s+(?:shelf|list))?$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const book = matchItem(state.books || [], q, (b) => b.title, 0.5);
+    if (!book) return result(`I could not find a book matching “${q}” on your shelf.`);
+    if (book.status === 'want') return result(`“${book.title}” is already on your want-to-read shelf.`);
+    if (book.status === 'reading') return result(`“${book.title}” is already marked as reading.`);
+    if (book.status === 'finished') return result(`You already finished “${book.title}”.`);
+    api.perform((s) => { const b = s.books.find((x) => x.id === book.id); if (b) { b.status = 'want'; b.startedAt = null; } });
+    return result(`Moved “${book.title}” to your want-to-read shelf.`, { changed: true });
+  }
   // Books
   if ((m = cleaned.match(/^(?:i\s+)?(?:read|logged?|finished)\s+(\d+)\s+pages?(?:\s+(?:of|in|from)\s+(.+))?$/i))
     || (m = cleaned.match(/^(?:log|add|record)\s+(\d+)\s+pages?(?:\s+(?:of|in|from|to)\s+(.+))?$/i))) {
@@ -954,35 +2069,66 @@ export function processAssistantText(rawInput, options = {}) {
   if ((m = cleaned.match(/^add\s+(.+?)\s+to\s+(?:my\s+)?(?:bookshelf|reading list|books)\s*$/i))) return addOrStartBook(m[1], { want: true }, state, api);
 
   // Workouts
-  const wParsed = parseWorkoutText(cleaned);
+  const weightUnitNow = state.profile?.weightUnit || 'kg';
+  if ((m = cleaned.match(/^(?:add|log|record)\s+(.+?)\s+(?:to|in)\s+(?:my\s+|the\s+)?(?:last\s+|latest\s+|most recent\s+)?workout(?:\s+(.+))?$/i))) {
+    const specs = parseExerciseSpecs(m[1].trim(), weightUnitNow);
+    if (specs) {
+      const q = cleanPunct(stripQuotes(m[2] || ''));
+      const workout = (!q || /^(?:last|latest|most recent)$/i.test(q)) ? latestWorkout(state.workouts) : matchItem(state.workouts || [], q, (w) => w.name, 0.5);
+      if (!workout) return result(q ? `I could not find a workout matching “${q}”.` : 'You have no workouts logged yet. Say “log workout push day 45 minutes” first.');
+      api.perform((s) => { const w = s.workouts.find((x) => x.id === workout.id); if (w) { w.exercises = w.exercises || []; w.exercises.push(...specs); } });
+      return result(`Added ${specs.length} exercise${specs.length === 1 ? '' : 's'} to “${workout.name}”: ${specs.map((e) => `${e.name} ${e.sets.length}×${e.sets[0].reps}`).join(', ')}.`, { changed: true });
+    }
+  }
+  if ((m = cleaned.match(/^(?:set|change|update)\s+(?:the\s+)?(?:duration|length|time)\s+(?:of\s+|for\s+)?(?:the\s+|my\s+)?(?:last\s+|latest\s+)?workout(?:\s+(.+?))?\s+to\s+(.+)$/i))
+    || (m = cleaned.match(/^(?:set|change|update)\s+(?:the\s+|my\s+)?(?:last\s+|latest\s+)?workout\s+(?:duration|length|time)\s+to\s+(.+)$/i))
+    || (m = cleaned.match(/^(?:set|change|update)\s+(?:the\s+|my\s+)?workout(?:\s+(.+?))?\s+(?:duration|length|time)\s+to\s+(.+)$/i))) {
+    let q = '', minsText = '';
+    if (m[2] !== undefined) { q = m[1] || ''; minsText = m[2]; } else { minsText = m[1] || ''; }
+    const mins = extractMinutes(minsText) || extractNumber(minsText);
+    if (!mins || mins < 1 || mins > 600) return result('How long was the workout? Give minutes between 1 and 600. For example, “set workout duration to 45 minutes”.');
+    q = cleanPunct(stripQuotes(q));
+    const w = (!q || /^(?:last|latest|most recent)$/i.test(q)) ? latestWorkout(state.workouts) : matchItemStrict(state.workouts || [], q, (x) => x.name, 0.6);
+    if (!w) return result(q ? `I could not find a workout matching “${q}”.` : 'You have no workouts logged.');
+    const duration = clamp(Math.round(mins), 1, 600);
+    api.perform((s) => { const x = s.workouts.find((y) => y.id === w.id); if (x) x.durationMin = duration; });
+    return result(`“${w.name}” is now ${duration} minute${duration === 1 ? '' : 's'}.`, { changed: true });
+  }
+  const wParsed = parseWorkoutText(cleaned, weightUnitNow);
   if (wParsed) {
     if (!wParsed.name) return result('What workout did you do? For example, “push day” or “yoga”.', { pending: { kind: 'workout', minutes: wParsed.minutes || null } });
-    return createWorkout(wParsed.name, wParsed.minutes, state, api);
+    return createWorkout(wParsed.name, wParsed.minutes, state, api, null, wParsed.exercises);
   }
 
   // Expenses
   if (/^(?:i\s+)?(?:spent|paid)\b/i.test(cleaned)) {
     const rest = cleaned.replace(/^(?:i\s+)?(?:spent|paid)\s+/i, '');
     const p = parseAmountAndTitle(rest);
-    if (!p.amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title: p.title } });
-    if (!p.title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount: p.amount, title: '' } });
-    return createExpense(p.amount, p.title, state, api);
+    if (!p.amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title: p.title, category: p.category } });
+    if (!p.title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount: p.amount, title: '', category: p.category } });
+    return createExpense(p.amount, p.title, state, api, p.category);
   }
   if ((m = cleaned.match(/^(?:i\s+)?(?:bought|purchased)\s+(.+?)\s+(?:for|at)\s+(.+)$/i))) {
     const p = parseAmountAndTitle(m[2]);
     const title = cleanPunct(m[1].replace(/^(?:a|an|some|the)\s+/i, ''));
-    if (p.amount) return createExpense(p.amount, title, state, api);
-    return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title: cap(title) } });
+    if (p.amount) return createExpense(p.amount, title, state, api, p.category);
+    return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title: cap(title), category: p.category } });
   }
   if ((m = cleaned.match(/^(?:log|add|record|enter)\s+(?:an?\s+)?expense\b\s*(?:for\s+|on\s+)?[:\-]?\s*(.*)$/i))) {
     const p = parseAmountAndTitle((m[1] || '').trim());
-    if (!p.amount && !p.title) return result('How much was it, and what was it for? For example: “12 on lunch”.', { pending: { kind: 'expense', amount: null, title: '' } });
-    if (!p.amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title: p.title } });
-    if (!p.title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount: p.amount, title: '' } });
-    return createExpense(p.amount, p.title, state, api);
+    if (!p.amount && !p.title) return result('How much was it, and what was it for? For example: “12 on lunch”.', { pending: { kind: 'expense', amount: null, title: '', category: p.category } });
+    if (!p.amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title: p.title, category: p.category } });
+    if (!p.title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount: p.amount, title: '', category: p.category } });
+    return createExpense(p.amount, p.title, state, api, p.category);
   }
 
   // Water
+  if ((m = cleaned.match(/^(?:set|change|mark)\s+(?:my\s+)?water(?:\s+intake)?\s+(?:to\s+)?(\d+)\s*(?:glasses?)?$/i))) {
+    const today = todayKey();
+    const next = clamp(Math.round(Number(m[1])), 0, 8);
+    const res = api.perform((s) => { s.wellness = s.wellness || { water: {}, sleep: {}, breathing: {} }; s.wellness.water = s.wellness.water || {}; s.wellness.water[today] = next; }, { active: next > 0, xp: next >= 8 ? 10 : 0, key: `water:${today}` });
+    return result(`Water set to ${next} of 8 glasses today.${next >= 8 ? ' Beautifully hydrated.' : ''}${xpNote(res)}`, { changed: true });
+  }
   const WATER_WORDS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, couple: 2, few: 3 };
   let waterCount = null;
   let wm = cleaned.match(/^(?:i\s+)?(?:drank|drink|had)\s+(\w+)\s+(?:glasses?|cups?)\s+(?:of\s+)?water\b/i)
@@ -1045,8 +2191,30 @@ export function processAssistantText(rawInput, options = {}) {
     return writeJournal({ mood }, state, api);
   }
 
+  // Energy
+  if ((m = cleaned.match(/^(?:log|set|record|track)\s+(?:my\s+)?energy(?:\s+level)?(?:\s+(?:as|to|is))?\s*[:\-]?\s*(.+)$/i))
+    || (m = cleaned.match(/^my energy(?:\s+(?:is|was|feels?))?\s*[:\-]?\s*(.+)$/i))) {
+    const val = energyFromText(m[1]);
+    if (!val) return result('I can log energy from 1 to 5, or a word like low, medium or high.');
+    return writeJournal({ energy: val }, state, api);
+  }
+
+  // Notes: append, pin, unpin and read
+  if ((m = cleaned.match(/^(?:add|append|write)\s+(.+?)\s+to\s+(?:my\s+|the\s+)?note\s+(?:called\s+|titled\s+|named\s+)?(.+)$/i))) {
+    return appendToNoteByName(m[2], m[1], state, api);
+  }
+  if ((m = cleaned.match(/^(?:add|append)\s+to\s+(?:my\s+|the\s+)?note\s+(?:called\s+|titled\s+|named\s+)?(.+?)\s*[:=]\s*(.+)$/i))) {
+    return appendToNoteByName(m[1], m[2], state, api);
+  }
+  if ((m = cleaned.match(/^(?:add|append)\s+to\s+(?:my\s+|the\s+)?note\s+(?:called\s+|titled\s+|named\s+)?(.+)$/i))) {
+    return appendToNoteByName(m[1], '', state, api);
+  }
+  if ((m = cleaned.match(/^pin\s+(?:the\s+|my\s+)?(?:note\s+)?(.+)$/i))) return setNotePinned(m[1], true, state, api);
+  if ((m = cleaned.match(/^unpin\s+(?:the\s+|my\s+)?(?:note\s+)?(.+)$/i))) return setNotePinned(m[1], false, state, api);
+  if ((m = cleaned.match(/^(?:read|open|what(?:'s| is) in|what does)\s+(?:the\s+|my\s+)?note\s+(?:called\s+|titled\s+|named\s+)?(.+?)(?:\s+say)?\??$/i))) return readNoteByName(m[1], state);
+
   // Notes
-  if ((m = cleaned.match(/^(?:add|create|write|make|save|take|new|jot)\s+(?:down\s+)?(?:a\s+|an\s+|new\s+)?note\b\s*(?:called|titled|named)?\s*[:\-]?\s*(.*)$/i))
+  if ((m = cleaned.match(/^(?:add|create|write|make|save|take|new|jot)\s+(?:down\s+)?(?:a\s+|an\s+|new\s+)?note\b(?!\s+(?:to|on|for)\s+(?:the\s+)?(?:task|to-?do|todo|event|appointment|meeting)\b)\s*(?:called|titled|named)?\s*[:\-]?\s*(.*)$/i))
     || (m = cleaned.match(/^note\s*[:\-]\s*(.+)$/i))) {
     const content = (m[1] || '').trim();
     if (!content) return result('What should the note say?', { pending: { kind: 'note' } });
@@ -1055,6 +2223,41 @@ export function processAssistantText(rawInput, options = {}) {
   }
 
   // Goals
+  if ((m = cleaned.match(/^(?:complete|finish|achieve)\s+(?:the\s+|my\s+)?goal\s+(.+?)(?:\s+(?:as\s+)?(?:done|complete|completed))?$/i))
+    || (m = cleaned.match(/^(?:mark|set)\s+(?:the\s+|my\s+)?goal\s+(.+?)\s+(?:as\s+)?(?:done|complete|completed)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const goal = findGoal(m[1], state);
+    if (!goal) return result(`I could not find a goal matching “${q}”.${(state.goals || []).length ? ` Your goals: ${state.goals.map((g) => g.title).join(', ')}.` : ''}`);
+    if (goal.completed) return result(`“${goal.title}” is already complete.`);
+    const target = Number(goal.target) || 0;
+    const res = api.perform((s) => { const g = s.goals.find((x) => x.id === goal.id); if (g) { if (target > 0) g.current = target; g.completed = true; g.completedAt = Date.now(); } }, { active: true, xp: 50, key: `goal-complete:${goal.id}` });
+    return result(`Goal complete: “${goal.title}”. Well done.${xpNote(res)}`, { changed: true });
+  }
+  if ((m = cleaned.match(/^(?:set|change|update)\s+(?:the\s+)?(?:goal\s+)?target\s+(?:of|for)\s+(?:my\s+|the\s+)?(.+?)(?:\s+goal)?\s+to\s+(.+)$/i))
+    || (m = cleaned.match(/^(?:set|change|update)\s+(?:my\s+|the\s+)?goal\s+(.+?)\s+target\s+to\s+(.+)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1])).replace(/\s+goal$/i, '');
+    const goal = findGoal(m[1], state);
+    if (!goal) return result(`I could not find a goal matching “${q}”.`);
+    const n = extractNumber(m[2]);
+    if (!n || n <= 0) return result(`What number would feel like success for “${goal.title}”?`);
+    const nextTarget = Math.round(n * 100) / 100;
+    const done = (Number(goal.current) || 0) >= nextTarget;
+    const was = !!goal.completed;
+    let res;
+    if (done && !was) res = api.perform((s) => { const g = s.goals.find((x) => x.id === goal.id); if (g) { g.target = nextTarget; g.completed = true; g.completedAt = Date.now(); } }, { active: true, xp: 50, key: `goal-complete:${goal.id}` });
+    else res = api.perform((s) => { const g = s.goals.find((x) => x.id === goal.id); if (g) { g.target = nextTarget; if (!done) { g.completed = false; g.completedAt = null; } } });
+    return result(`“${goal.title}” target is now ${fmtNum(nextTarget, 1)}${goal.unit ? ` ${goal.unit}` : ''}.${done && !was ? ' Goal complete! Well done.' : ''}${xpNote(res)}`, { changed: true });
+  }
+  if ((m = cleaned.match(/^(?:set|change|update)\s+(?:the\s+)?deadline\s+(?:of|for)\s+(?:my\s+|the\s+)?(.+?)(?:\s+goal)?\s+to\s+(.+)$/i))
+    || (m = cleaned.match(/^(?:set|change|update)\s+(?:my\s+|the\s+)?goal\s+(.+?)\s+deadline\s+to\s+(.+)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1])).replace(/\s+goal$/i, '');
+    const goal = findGoal(m[1], state);
+    if (!goal) return result(`I could not find a goal matching “${q}”.`);
+    const parsed = parseQuickCapture(cleanPunct(m[2]));
+    if (!parsed.due) return result('When should that goal be done? For example, “December 31” or “in 30 days”.');
+    api.perform((s) => { const g = s.goals.find((x) => x.id === goal.id); if (g) g.deadline = parsed.due; });
+    return result(`Deadline for “${goal.title}” set to ${fmtDate(parsed.due, { month: 'long', day: 'numeric', year: 'numeric' })}.`, { changed: true });
+  }
   if ((m = cleaned.match(/^(?:add|create|set|new|make|start)\s+(?:a\s+|an\s+|new\s+|myself\s+a\s+)?goal\b(?:\s+(?:to|of|for))?\s*[:\-]?\s*(.*)$/i))) {
     return startGoalFromText(m[1] || '', state, api);
   }
@@ -1071,6 +2274,69 @@ export function processAssistantText(rawInput, options = {}) {
   }
 
   // To-dos
+  // Several to-dos at once, reopen, priority, category and notes
+  if ((m = cleaned.match(/^(?:add|create|new)\s+(?:these\s+|some\s+|multiple\s+|a\s+few\s+)?(?:tasks|to-?dos|todos)\b\s*[:\-]?\s*(.*)$/i))) {
+    const content = (m[1] || '').trim();
+    if (!content) return result('What should I add to your to-dos?', { pending: { kind: 'task' } });
+    const parts = content.split(/\s*(?:;|,|\n)\s*/).map((x) => x.trim()).filter(Boolean);
+    if (parts.length === 1) {
+      const res = addTaskFromText(parts[0], state, api);
+      return res || result('What should I add to your to-dos?', { pending: { kind: 'task' } });
+    }
+    const titles = [];
+    for (const part of parts) {
+      const parsed = parseQuickCapture(part);
+      const title = cleanPunct(parsed.title);
+      if (!title) continue;
+      const task = { id: uid('t'), title, due: parsed.due, time: parsed.time, category: parsed.category || 'personal', priority: parsed.priority || 'medium', notes: '', done: false, createdAt: Date.now() };
+      api.perform((s) => { s.tasks.push(task); });
+      titles.push(title);
+    }
+    if (!titles.length) return result('What should the to-dos say?');
+    return result(`Added ${titles.length} to-dos: ${titles.slice(0, 5).map((t) => `“${t}”`).join(', ')}${titles.length > 5 ? `, and ${titles.length - 5} more` : ''}.`, { changed: true });
+  }
+  if ((m = cleaned.match(/^(?:reopen|uncomplete)\s+(?:the\s+|my\s+)?(?:task|to-?do|todo)?\s*(.+)$/i))
+    || (m = cleaned.match(/^uncheck\s+(?:the\s+|my\s+)?(?:task|to-?do|todo)\s+(.+)$/i))
+    || (m = cleaned.match(/^(?:mark|set)\s+(?:the\s+)?(?:task|to-?do|todo)\s+(.+?)\s+(?:as\s+)?(?:not\s+done|open|incomplete|undone)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1])).replace(/\b(?:as\s+)?(?:not\s+done|open|incomplete|undone)$/i, '').trim();
+    const found = matchItem((state.tasks || []).filter((t) => t.done), q, (t) => t.title, 0.55) || matchItem(state.tasks || [], q, (t) => t.title, 0.6);
+    if (!found) return result(`I could not find a to-do matching “${q}”.`);
+    if (!found.done) return result(`“${found.title}” is already open.`);
+    api.perform((s) => { const t = s.tasks.find((x) => x.id === found.id); if (t) { t.done = false; t.completedAt = null; } });
+    return result(`Reopened “${found.title}”.`, { changed: true });
+  }
+  if ((m = cleaned.match(/^(?:set|change|make|mark)\s+(?:the\s+)?(?:task|to-?do|todo)?\s*(.+?)\s+(?:as\s+|to\s+)?(high|medium|low|urgent|top)\s+priority$/i))
+    || (m = cleaned.match(/^(?:set|change|make)\s+(?:the\s+)?(?:task|to-?do|todo)\s+(.+?)\s+priority\s+(?:to\s+|as\s+)?(high|medium|low|urgent|top)$/i))
+    || (m = cleaned.match(/^(?:set|change)\s+(?:the\s+)?priority\s+(?:of|for)\s+(?:the\s+)?(?:task|to-?do|todo)?\s*(.+?)\s+to\s+(high|medium|low|urgent|top)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const rawPrio = m[2].toLowerCase();
+    const priority = /^(?:high|urgent|top)$/.test(rawPrio) ? 'high' : rawPrio === 'low' ? 'low' : 'medium';
+    const task = matchItem(openTasksSorted(state), q, (t) => t.title, 0.55) || matchItem(state.tasks || [], q, (t) => t.title, 0.6);
+    if (!task) return result(`I could not find a to-do matching “${q}”.`);
+    api.perform((s) => { const t = s.tasks.find((x) => x.id === task.id); if (t) t.priority = priority; });
+    return result(`“${task.title}” is now ${priority} priority.`, { changed: true });
+  }
+  if ((m = cleaned.match(/^(?:set|change|move|put|reassign)\s+(?:the\s+|my\s+)?(?:task|to-?do|todo)\s+(.+?)(?:\s+(?:category|tag))?\s+(?:to|into|in|under)\s+(?:the\s+)?(?:category\s+)?([A-Za-z]+)(?:\s+(?:category|tag))?$/i))
+    || (m = cleaned.match(/^(?:set|change)\s+(?:the\s+)?category\s+(?:of|for)\s+(?:the\s+|my\s+)?(?:task|to-?do|todo)?\s*(.+?)\s+to\s+(.+)$/i))) {
+    const cat = taskCategoryFromText(m[2]);
+    if (cat) {
+      const q = cleanPunct(stripQuotes(m[1]));
+      const task = matchItem(openTasksSorted(state), q, (t) => t.title, 0.55) || matchItem(state.tasks || [], q, (t) => t.title, 0.6);
+      if (!task) return result(`I could not find a to-do matching “${q}”.`);
+      api.perform((s) => { const t = s.tasks.find((x) => x.id === task.id); if (t) t.category = cat; });
+      return result(`“${task.title}” is now in ${TASK_CATEGORIES[cat].label}.`, { changed: true });
+    }
+  }
+  if ((m = cleaned.match(/^(?:add|set)\s+(?:a\s+)?note\s+(?:to|on|for)\s+(?:the\s+)?(?:task|to-?do|todo)\s+(.+?)\s*[:=]\s*(.+)$/i))
+    || (m = cleaned.match(/^(?:set|change|add)\s+(?:the\s+)?(?:task|to-?do|todo)\s+(.+?)\s+note\s+(?:to|as|:)\s*(.+)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const noteText = String(m[2] || '').trim();
+    const task = matchItem(openTasksSorted(state), q, (t) => t.title, 0.55) || matchItem(state.tasks || [], q, (t) => t.title, 0.6);
+    if (!task) return result(`I could not find a to-do matching “${q}”.`);
+    const append = /^add/i.test(cleaned);
+    api.perform((s) => { const t = s.tasks.find((x) => x.id === task.id); if (t) t.notes = append && t.notes ? `${t.notes}\n${noteText}` : noteText; });
+    return result(`Updated the note on “${task.title}”.`, { changed: true });
+  }
   if ((m = cleaned.match(/^(?:add|create|new|make|put|jot down|note down)\s+(?:a\s+|an\s+|new\s+)?(?:task|to-?do|todo|reminder|to-?do item)\b\s*(?:to\s+)?(?:(?:my|the)\s+(?:list|to-?do list))?\s*[:\-]?\s*(.*)$/i))) {
     const content = (m[1] || '').trim();
     if (!content) return result('What should I add to your to-dos?', { pending: { kind: 'task' } });
@@ -1103,20 +2369,70 @@ export function processAssistantText(rawInput, options = {}) {
     return addEventFromText(m[1], state, api);
   }
 
-  // Delete a to-do
-  if ((m = cleaned.match(/^(?:delete|remove|cancel)\s+(?:the\s+)?(?:task|to-?do|todo)\s+(.+)$/i))) {
-    const found = bestMatch((state.tasks || []).filter((t) => !t.done), m[1], (t) => t.title, 0.5) || bestMatch(state.tasks || [], m[1], (t) => t.title, 0.6);
-    if (!found) return result(`I could not find a to-do matching “${m[1]}”.`);
-    const task = found.item;
-    api.perform((s) => { s.tasks = s.tasks.filter((t) => t.id !== task.id); });
-    return result(`Removed “${task.title}” from your to-dos.`, { changed: true });
+  // Events: location and notes
+  if ((m = cleaned.match(/^(?:set|change|add)\s+(?:the\s+)?(?:location|place)\s+(?:for|of)\s+(?:the\s+)?(?:event\s+)?(.+?)\s+to\s+(.+)$/i))
+    || (m = cleaned.match(/^(?:set|change|update)\s+(?:the\s+)?(?:event\s+)?(.+?)\s+location\s+to\s+(.+)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const ev = matchItem(state.events || [], q, (e) => e.title, 0.5);
+    if (!ev) return result(`I could not find an event matching “${q}”.`);
+    const place = cleanPunct(stripQuotes(m[2])).slice(0, 80);
+    if (!place) return result('Where is it?');
+    api.perform((s) => { const e = s.events.find((x) => x.id === ev.id); if (e) e.location = place; });
+    return result(`Location for “${ev.title}” set to ${place}.`, { changed: true });
+  }
+  if ((m = cleaned.match(/^(?:add|set)\s+(?:a\s+)?note\s+(?:to|on|for)\s+(?:the\s+)?(?:event|appointment|meeting)\s+(.+?)\s*[:=]\s*(.+)$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const ev = matchItem(state.events || [], q, (e) => e.title, 0.5);
+    if (!ev) return result(`I could not find an event matching “${q}”.`);
+    api.perform((s) => { const e = s.events.find((x) => x.id === ev.id); if (e) e.notes = String(m[2] || '').trim(); });
+    return result(`Updated the note on “${ev.title}”.`, { changed: true });
   }
 
+  // Delete, move and rename anything
+  const delRes = handleDeleteCommand(cleaned, state, api);
+  if (delRes) return delRes;
+  const moveRes = handleMoveCommand(cleaned, state, api);
+  if (moveRes) return moveRes;
+  const renameRes = handleRenameCommand(cleaned, state, api);
+  if (renameRes) return renameRes;
+
   // Habits
+  if ((m = cleaned.match(/^(?:add|create|new|start|plant|track)\s+(?:a\s+|an\s+|new\s+)?(?:habit|ritual)\b(?:\s+(?:called|named|to))?\s*[:\-]?\s*(.*)$/i))) {
+    const content = (m[1] || '').trim();
+    if (!content) return result('What habit should I add? For example, “add a habit called read before bed every day”.', { pending: { kind: 'habit_name' } });
+    const res = createHabitFromText(content, state, api);
+    return res || result('What habit should I add?', { pending: { kind: 'habit_name' } });
+  }
   if ((m = cleaned.match(/^(?:log|check|mark|tick|complete|do|did|record)\s+(?:the\s+|my\s+)?(?:habit|ritual)\s+(.+?)(?:\s+(?:as\s+)?(?:done|complete|completed))?$/i))) {
-    const hm = bestMatch(state.habits || [], m[1], (h) => h.name, 0.3);
-    if (!hm) return result(`I could not find a habit matching “${m[1]}”.${(state.habits || []).length ? ` Your habits: ${state.habits.map((h) => h.name).join(', ')}.` : ''}`);
-    return checkHabitMatch(hm.item, state, api);
+    let q = cleanPunct(stripQuotes(m[1]));
+    let dayKey = todayKey();
+    if (/\b(?:for\s+)?yesterday\b/i.test(q)) {
+      dayKey = dateKey(addDays(new Date(), -1));
+      q = cleanPunct(q.replace(/\b(?:for\s+)?yesterday\b/gi, ' '));
+    } else if (/\b(?:for\s+)?today\b/i.test(q)) {
+      q = cleanPunct(q.replace(/\b(?:for\s+)?today\b/gi, ' '));
+    }
+    const hm = bestMatch(state.habits || [], q, (h) => h.name, 0.3);
+    if (!hm) return result(`I could not find a habit matching “${q}”.${(state.habits || []).length ? ` Your habits: ${state.habits.map((h) => h.name).join(', ')}.` : ''}`);
+    return checkHabitMatch(hm.item, state, api, dayKey);
+  }
+  if ((m = cleaned.match(/^(?:uncheck|untick|unmark)\s+(?:the\s+|my\s+)?(?:habit|ritual)\s+(.+?)(?:\s+for\s+today)?$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const hm = bestMatch(state.habits || [], q, (h) => h.name, 0.5);
+    if (!hm) return result(`I could not find a habit matching “${q}”.`);
+    const today = todayKey();
+    if (!habitDone(hm.item, today)) return result(`“${hm.item.name}” is not ticked off for today.`);
+    api.perform((s) => { const h = s.habits.find((x) => x.id === hm.item.id); if (h && h.completions) delete h.completions[today]; });
+    return result(`Unticked “${hm.item.name}” for today.`, { changed: true });
+  }
+  if ((m = cleaned.match(/^(?:set|change|update)\s+(?:the\s+)?(?:habit|ritual)\s+(.+?)\s+(?:target|goal)?\s*(?:to\s+)?(\d+)\s*(?:times?|days?|x)?\s*(?:a|per|each)?\s*week$/i))
+    || (m = cleaned.match(/^(?:set|change|update)\s+(?:the\s+)?(?:target|goal)\s+(?:of|for)\s+(?:the\s+)?(?:habit|ritual)\s+(.+?)\s+to\s+(\d+)\s*(?:times?|days?|x)?\s*(?:a|per|each)?\s*week$/i))) {
+    const q = cleanPunct(stripQuotes(m[1]));
+    const hm = bestMatch(state.habits || [], q, (h) => h.name, 0.5);
+    if (!hm) return result(`I could not find a habit matching “${q}”.`);
+    const target = clamp(Math.round(Number(m[2])), 1, 7);
+    api.perform((s) => { const h = s.habits.find((x) => x.id === hm.item.id); if (h) h.targetPerWeek = target; });
+    return result(`“${hm.item.name}” now has a target of ${target} day${target === 1 ? '' : 's'} a week.`, { changed: true });
   }
   if ((m = cleaned.match(/^(?:log|record)\s+(.+)$/i))) {
     const hm = bestMatch(state.habits || [], m[1], (h) => h.name, 0.55);
@@ -1124,6 +2440,9 @@ export function processAssistantText(rawInput, options = {}) {
   }
 
   // Completing things (to-dos, habits, books)
+  if ((m = cleaned.match(/^(?:set|mark)\s+(?:the\s+)?(?:task|to-?do|todo)\s+(.+?)\s+to\s+(?:done|complete|completed|finished)$/i))) {
+    return completeTaskByQuery(m[1], state, api);
+  }
   if ((m = cleaned.match(/^(?:mark|check(?:\s*off)?|complete|finish|tick(?:\s*off)?|done with)\s+(?:the\s+)?(?:task|to-?do|todo)\s+(.+?)(?:\s+(?:as\s+)?(?:done|complete|completed|finished))?$/i))) {
     return completeTaskByQuery(m[1], state, api);
   }
@@ -1137,6 +2456,32 @@ export function processAssistantText(rawInput, options = {}) {
     return completeAnything(m[1], state, api);
   }
 
+  // Flashcards and decks
+  const deckRes = handleDeckCommand(cleaned, state, api);
+  if (deckRes) return deckRes;
+
+  // Natural fallbacks: thinking out loud becomes a to-do, a note, or a quick question.
+  if ((m = cleaned.match(/^(?:remember|don't forget|dont forget)\s+to\s+(.+)$/i))
+    || (m = cleaned.match(/^(?:i\s+need to|i\s+have to|i\s+must|i\s+should|i've got to|i\s+got to|i\s+want to)\s+(.+)$/i))) {
+    const taskText = m[1] || m[2] || '';
+    if (taskText) {
+      if (/^(?:add|log|record|create|delete|remove|open|start|set|change|update|move|rename|schedule|remind|mark|check|study|call me|my mood|spent|paid|drank|slept)\b/i.test(taskText)) {
+        return processAssistantText(taskText, { state, api, pending: null, _noSplit: true });
+      }
+      const res = addTaskFromText(taskText, state, api);
+      if (res) return result(`${res.reply} I added it as a to-do.`, { changed: true });
+    }
+  }
+  if ((m = cleaned.match(/^(?:note that|remember that|make a note that|jot down that)\s+(.+)$/i))) {
+    const res = saveNoteFromContent(m[1], state, api);
+    if (res) return res;
+  }
+  if ((m = cleaned.match(/^(?:buy|call|email|text|pay|clean|finish|submit|send|write|revise|fix|wash|cook|pick up|drop off|renew|return|check|update|print|order|prepare|prep|pack|water|feed|walk|study|review)\s+(.+)$/i))
+    && !/^(?:tell|ask|show|give)\s+me\b/i.test(cleaned) && !/\?$/.test(raw.trim())) {
+    const res = addTaskFromText(cleaned, state, api);
+    if (res) return result(`${res.reply} I added it as a to-do.`, { changed: true });
+  }
+
   // Generic "add …" becomes a to-do (or an event when it clearly sounds like one).
   if ((m = cleaned.match(/^(?:add|create|new)\s+(.+)$/i))) {
     const content = m[1].trim();
@@ -1148,14 +2493,25 @@ export function processAssistantText(rawInput, options = {}) {
     return res || result('Tell me what to add, for example “add task buy milk”.');
   }
 
-  return result("I'm not sure how to do that yet. Say “help” to see what I can do — for example, “add task buy milk tomorrow” or “what’s on today?”.");
+  if (/\?$/.test(raw.trim()) || /^(?:what|why|how|when|where|who|which|whom|whose|do|does|did|is|are|am|was|were|can|could|should|would|will|have|has)\b/i.test(cleaned)) {
+    return result('I do not know that one. I can answer questions about your planner — for example “what’s on today?” or “what are my tasks?”. You can also tell me to add, change, log or delete something, or say “help”.');
+  }
+  const shortText = cleaned.length > 90 ? `${cleaned.slice(0, 90)}…` : cleaned;
+  return result(`I can save “${shortText}” as a to-do, an event, a note, an expense, a goal, a habit or a journal entry. Which one?`, { pending: { kind: 'route', text: cleaned } });
 }
 
 /* ============================================================
    COMPLETE A HABIT, BOOK OR TO-DO BY NAME
    ============================================================ */
 function completeAnything(query, state, api) {
-  const m = cleanPunct(String(query || '').replace(/\b(?:habit|ritual|task|to-?do|todo|book)\b/gi, ' '));
+  let m = cleanPunct(String(query || '').replace(/\b(?:habit|ritual|task|to-?do|todo|book)\b/gi, ' '));
+  let dayKey = todayKey();
+  if (/\b(?:for\s+)?yesterday\b/i.test(m)) {
+    dayKey = dateKey(addDays(new Date(), -1));
+    m = cleanPunct(m.replace(/\b(?:for\s+)?yesterday\b/gi, ' '));
+  } else if (/\b(?:for\s+)?today\b/i.test(m)) {
+    m = cleanPunct(m.replace(/\b(?:for\s+)?today\b/gi, ' '));
+  }
   if (!m) return result('Which habit, book or to-do should I complete?');
   const hM = bestMatch(state.habits || [], m, (h) => h.name, 0.7);
   const bM = bestMatch(readingBooks(state), m, (b) => b.title, 0.7);
@@ -1169,7 +2525,7 @@ function completeAnything(query, state, api) {
   if (!cands.length) return result(`I could not find a habit, book or to-do matching “${query}”. Try “what are my tasks?” or “what are my habits?”.`);
   cands.sort((a, b) => (b.score - a.score) || ((b.kind === pref) - (a.kind === pref)));
   const pick = cands[0];
-  if (pick.kind === 'habit') return checkHabitMatch(pick.item, state, api);
+  if (pick.kind === 'habit') return checkHabitMatch(pick.item, state, api, dayKey);
   if (pick.kind === 'book') return finishBookItem(pick.item, state, api);
   if (pick.kind === 'done-task') return result(`“${pick.item.title}” is already done.`, {});
   return completeTaskItem(pick.item, state, api);
