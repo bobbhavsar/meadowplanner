@@ -244,7 +244,7 @@ export function formatClock(totalSec) {
 export function renderStudy(state, ui) {
   const now = new Date();
   const t = state.focusTimer || {};
-  const durations = t.durations || { focus: 25, deep: 50, break: 5 };
+  const durations = { focus: 25, deep: 50, break: 5, custom: 30, ...(t.durations || {}) };
   const mode = t.mode || 'focus';
   const totalSec = (durations[mode] || 25) * 60;
   const remain = timerRemaining(t);
@@ -257,7 +257,7 @@ export function renderStudy(state, ui) {
   const weekSessions = sessions.filter((s) => weekKeys(now).includes(s.date)).length;
   const totalHours = sessions.reduce((n, s) => n + (Number(s.minutes) || 0), 0) / 60;
   const recent = [...sessions].sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0) || (b.date || '').localeCompare(a.date || '')).slice(0, 4);
-  const modeLabels = { focus: 'Focus', deep: 'Deep work', break: 'Short break' };
+  const modeLabels = { focus: 'Focus', deep: 'Deep work', break: 'Short break', custom: 'My time' };
   const isBreak = mode === 'break';
 
   const deckCards = (state.decks || []).map((d) => {
@@ -286,6 +286,7 @@ export function renderStudy(state, ui) {
             <button class="${mode === 'focus' ? 'active' : ''}" data-action="study-mode" data-mode="focus">Focus · ${durations.focus}m</button>
             <button class="${mode === 'deep' ? 'active' : ''}" data-action="study-mode" data-mode="deep">Deep · ${durations.deep}m</button>
             <button class="${mode === 'break' ? 'active' : ''}" data-action="study-mode" data-mode="break">Break · ${durations.break}m</button>
+            <button class="${mode === 'custom' ? 'active' : ''}" data-action="study-mode" data-mode="custom">Custom · ${durations.custom}m</button>
           </div>
         </div>
         <div class="timer-stage">
@@ -300,6 +301,7 @@ export function renderStudy(state, ui) {
         <div class="timer-controls">
           <button class="btn btn-ghost icon-text" data-action="timer-reset" aria-label="Reset timer">${icon('restart', 'ic-sm')} Reset</button>
           <button class="btn btn-primary btn-lg" id="timer-toggle-btn" data-action="timer-toggle">${t.running ? `${icon('pause', 'ic-sm')} Pause` : `${icon('play', 'ic-sm')} ${isBreak ? 'Start break' : 'Begin focus'}`}</button>
+          <button class="btn btn-ghost icon-text" data-action="timer-custom">${icon('timer', 'ic-sm')} Set my time</button>
           <label class="timer-subject"><span class="sr-only">Subject</span>${icon('study', 'ic-xs')}<select id="focus-subject" aria-label="Subject for this focus session">${STUDY_SUBJECTS.map((s) => `<option ${s === (t.subject || 'Biology') ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
         </div>
         <p class="timer-note">${isBreak ? 'Breaks do not earn XP — they are their own reward.' : `Finish a focus or deep-work session to earn <strong>+80 XP</strong>. Your timer keeps going while you wander.`}</p>
