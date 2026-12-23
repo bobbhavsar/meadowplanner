@@ -160,8 +160,9 @@ html[data-theme="midnight"] .hg-check { color: #fff; }
 /* Study */
 .study-layout { display: grid; grid-template-columns: 1.12fr .88fr; gap: 18px; margin-bottom: 6px; }
 .timer-card { display: flex; flex-direction: column; gap: 15px; padding: 26px 28px 22px; background: linear-gradient(155deg, color-mix(in srgb, var(--surface) 94%, transparent), color-mix(in srgb, var(--accent) 7%, var(--surface))); }
-.timer-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.timer-head { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
 .timer-head h2 { font-family: var(--font-serif); font-weight: 400; font-size: 29px; line-height: 1.08; margin-top: 3px; }
+@media (max-width: 640px) { .timer-head h2 { min-height: 2.16em; } }
 .seg-control { display: inline-flex; padding: 3px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); gap: 2px; }
 .seg-control button { padding: 6px 12px; border: none; border-radius: 9px; background: transparent; color: var(--ink-2); font-size: 12px; font-weight: 600; white-space: nowrap; transition: background .18s, color .18s, box-shadow .18s; }
 .seg-control button:hover { color: var(--ink); }
@@ -179,7 +180,7 @@ html[data-theme="midnight"] .hg-check { color: #fff; }
 .icon-text { padding: 0 12px; }
 .timer-subject { display: inline-flex; align-items: center; gap: 5px; height: 40px; padding: 0 8px 0 11px; border-radius: 13px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink-2); }
 .timer-subject select { border: none; background-color: transparent; padding: 0 16px 0 2px; font-size: 12px; font-weight: 600; color: var(--ink); outline: none; background-position: calc(100% - 5px) 50%, calc(100% - 0px) 50%; }
-.timer-note { text-align: center; font-size: 11.5px; color: var(--ink-3); line-height: 1.5; }
+.timer-note { text-align: center; font-size: 11.5px; color: var(--ink-3); line-height: 1.5; min-height: 3em; }
 .timer-note strong { color: var(--accent); }
 .timer-card.is-running .timer-fill { filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 45%, transparent)); }
 .timer-card.is-break .timer-fill { stroke: var(--sage); }
