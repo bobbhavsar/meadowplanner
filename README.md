@@ -11,6 +11,7 @@ A calm, aesthetic, all-in-one planner that runs entirely in your browser.
 - **Habits & wellness** — weekly habit grid, soft streaks with saved days off, water, sleep and a 60-second breathing reset.
 - **Gym** — log workouts, attach photos, upload workout history (CSV, JSON or TXT), see PRs and an 8-week volume chart.
 - **Study** — focus timer, manual study logs and flashcard decks with spaced repetition.
+- **Jarvis assistant** — tap the Jarvis button in the corner to type or talk. It adds to-dos and events, logs habits, study, water, sleep, workouts, expenses, journal pages, notes, goals and reading, starts the focus timer, answers questions about your day and can undo its last action.
 - **Journal, Books, Money, Notes** — mood journal, reading shelves and page logging, monthly budget and expenses, sticky notes.
 - **Garden & trophies** — XP, levels and 17 trophies that grow as you show up.
 - **Settings** — five themes, custom accent, optional background photo, rhythm targets, backup export/import and sample data.

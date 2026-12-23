@@ -15,6 +15,7 @@ import {
   modalReset, modalConfirm, modalPhoto
 } from './modals.js';
 import { formatClock } from './views-grow.js';
+import { createJarvis } from './jarvis.js';
 
 /* ============================================================
    STATE + UI
@@ -39,6 +40,7 @@ const freshUi = () => ({
   modal: null
 });
 let ui = freshUi();
+let jarvis = null;
 
 const appEl = document.getElementById('app');
 const modalRoot = document.getElementById('modal-root');
@@ -513,6 +515,7 @@ function handleBackupFile(file) {
       const keepProfile = state.profile;
       ui = freshUi();
       ui.journalDraft = null;
+      if (jarvis) jarvis.clearHistory();
       renderApp({ scrollTop: true });
       toast('Backup restored. Welcome back.', 'check');
     } catch { toast('That backup could not be read. Please check the file.', 'info'); }
@@ -1090,6 +1093,7 @@ const actions = {
       state = createSeedState(); saveState(state);
       const profile = { ...state.profile };
       ui = freshUi(); ui.journalDraft = null;
+      if (jarvis) jarvis.clearHistory();
       renderApp({ scrollTop: true });
       toast('Sample week restored. Have a wander.', 'leaf');
     }
@@ -1115,6 +1119,7 @@ function confirmStartFresh() {
       state = createBlankState(keep);
       saveState(state);
       ui = freshUi(); ui.journalDraft = null; ui.view = 'today';
+      if (jarvis) jarvis.clearHistory();
       renderApp({ scrollTop: true });
       toast('A fresh page. Add your first ritual or to-do whenever you like.', 'leaf');
     }
@@ -1616,6 +1621,24 @@ setInterval(() => {
 function init() {
   applyTheme();
   renderApp({ scrollTop: true });
+  jarvis = createJarvis({
+    getState: () => state,
+    getUi: () => ui,
+    perform,
+    navigate,
+    startBreathing,
+    openModal,
+    saveState: () => saveState(state),
+    renderApp,
+    replaceState: (next) => {
+      state = next;
+      saveState(state);
+      renderApp({ preserveScroll: true });
+    },
+    afterChange: () => {
+      renderApp({ preserveScroll: true });
+    }
+  });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
@@ -1626,6 +1649,7 @@ init();
 window.__meadow = {
   get state() { return state; },
   get ui() { return ui; },
+  get jarvis() { return jarvis; },
   navigate,
   version: '1.0.0'
 };

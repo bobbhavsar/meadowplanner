@@ -72,7 +72,12 @@ const ICON_PATHS = {
   sunrise: '<path d="M4 18.5h16M7 15a5 5 0 0 1 10 0M12 4v3.5M4.8 8.2l2 2M19.2 8.2l-2 2"/>',
   dumbbell: '<path d="M6.5 7v10M17.5 7v10M3.5 9.5v5M20.5 9.5v5M6.5 12h11"/>',
   restart: '<path d="M4 12a8 8 0 1 0 2.5-5.8"/><path d="M4 4.5v4.5h4.5"/>',
-  coffee: '<path d="M4.5 8.5h12v5.5a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5V8.5Z"/><path d="M16.5 10h1.2a2.6 2.6 0 0 1 0 5.2h-1.2M8 3.5v2M12 3.5v2"/>'
+  coffee: '<path d="M4.5 8.5h12v5.5a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5V8.5Z"/><path d="M16.5 10h1.2a2.6 2.6 0 0 1 0 5.2h-1.2M8 3.5v2M12 3.5v2"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
+  send: '<path d="M4 12 20 4.5 13.5 20l-2-6-7.5-2Z"/><path d="m11.5 14 3.5-3.5"/>',
+  volume: '<path d="M4.5 9.5h3l4-3.5v12l-4-3.5h-3v-5Z"/><path d="M15 9.5a3.5 3.5 0 0 1 0 5M17.5 7a7 7 0 0 1 0 10"/>',
+  volumeOff: '<path d="M4.5 9.5h3l4-3.5v12l-4-3.5h-3v-5Z"/><path d="m15.5 9.5 5 5M20.5 9.5l-5 5"/>',
+  undo: '<path d="M4 9.5h9a5.5 5.5 0 0 1 0 11H8"/><path d="M7.5 5.5 4 9.5l3.5 4"/>'
 };
 
 export function icon(name, cls = '') {

@@ -318,6 +318,7 @@ export function renderSettings(state, ui) {
         <div class="settings-help">
           <div><strong>${icon('gym', 'ic-xs')} Uploading workouts</strong><p>Gym → Upload workouts accepts CSV exports from Hevy or Strong, a spreadsheet CSV with columns like Date, Workout Name, Exercise Name, Set Order, Weight, Reps, plus JSON or plain text such as “Bench Press 3x8 60kg”.</p></div>
           <div><strong>${icon('sparkle', 'ic-xs')} Quick capture</strong><p>Type things the way you would say them: “study bio tomorrow at 4pm #study !high” sets the date, time, category and priority for you.</p></div>
+          <div><strong>${icon('mic', 'ic-xs')} Jarvis assistant</strong><p>Tap the Jarvis button in the corner to type or talk. Add tasks and events, log study, water, sleep, workouts and expenses, start the focus timer, or ask “what’s on today?”. Say “undo” to reverse the last thing Jarvis did.</p></div>
           <div><strong>${icon('flame', 'ic-xs')} XP & soft streaks</strong><p>Tasks, habits, workouts, focus sessions, journal pages and reading all earn XP. Every 7 active days saves a day off to cover a missed day, up to 5.</p></div>
         </div>
       </section>
