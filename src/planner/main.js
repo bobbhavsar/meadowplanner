@@ -1,10 +1,10 @@
 // Meadow Planner — application logic, interactions and modal control.
 import {
-  icon, esc, STORAGE_KEY, APP_NAME, LEVELS, THEMES, TROPHIES, CATEGORY_META, TASK_CATEGORIES, GOAL_AREAS, EXPENSE_CATEGORIES, NOTE_COLORS,
+  icon, esc, STORAGE_KEY, APP_NAME, LEVELS, THEMES, TROPHIES, CATEGORY_META, TASK_CATEGORIES, GOAL_AREAS, EXPENSE_CATEGORIES, NOTE_COLORS, BOOK_COLORS,
   loadState, saveState, createSeedState, createBlankState, importStateFromBackup, reconcileStreak, touchActiveDay,
   getLevelInfo, computeStreak, unlockedTrophies, todayKey, dateKey, parseDateKey, addDays, startOfWeek, weekKeys,
   fmtDate, fmtLongDate, relativeDay, timeLabel, timeRange, timeToMinutes, minutesToTime, weekWorkouts, workoutVolume,
-  pct, fmtNum, fmtMoney, clamp, round, uid, kgToDisplay, displayToKg, dueFlashcards
+  pct, fmtNum, fmtFileSize, fmtMoney, clamp, round, uid, kgToDisplay, displayToKg, dueFlashcards
 } from './core.js';
 import { parseQuickCapture, parseWorkoutFile, sampleWorkoutCsv } from './parsers.js';
 import { renderShell, catPill, MOODS, VIEW_TITLES, moodMeta } from './views-core.js';
@@ -16,6 +16,8 @@ import {
 } from './modals.js';
 import { formatClock } from './views-grow.js';
 import { createJarvis } from './jarvis.js';
+import { openBookReader, isReaderOpen, inspectPdf, isPdfFile, pdfErrorMessage, titleFromPdfFile } from './book-reader.js';
+import { saveBookPdf, deleteBookPdf, clearBookPdfs, pruneBookPdfs, ensurePdfRoom } from './book-storage.js';
 
 /* ============================================================
    STATE + UI
@@ -34,6 +36,7 @@ const freshUi = () => ({
   breathRunning: false, breathInterval: null, breathStartAt: 0, breathEndAt: 0,
   workoutDraft: null, workoutEditing: false, workoutOriginal: null,
   importState: null,
+  bookPdfDraft: null, bookPdfRemove: false, bookBusy: false,
   deckDraft: null, deckEditing: false,
   resetDraft: { step: 0, wentWell: '', canWait: '', next: '' },
   review: null, pendingLevelUp: null, pendingFocusDone: null, newPRs: null, modalTrigger: null,
@@ -116,6 +119,7 @@ function navigate(view, opts = {}) {
    MODALS
    ============================================================ */
 function openModal(config) {
+  if (config.type === 'book') { ui.bookPdfDraft = null; ui.bookPdfRemove = false; }
   if (!ui.modal && document.activeElement && document.activeElement !== document.body) ui.modalTrigger = document.activeElement;
   ui.modal = config;
   renderModal();
@@ -517,6 +521,7 @@ function handleBackupFile(file) {
       ui.journalDraft = null;
       if (jarvis) jarvis.clearHistory();
       renderApp({ scrollTop: true });
+      pruneBookPdfs(new Set((state.books || []).filter((b) => b.pdf).map((b) => b.id))).catch(() => {});
       toast('Backup restored. Welcome back.', 'check');
     } catch { toast('That backup could not be read. Please check the file.', 'info'); }
   };
@@ -530,6 +535,158 @@ function downloadBlob(content, type, filename) {
   const a = document.createElement('a');
   a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ============================================================
+   BOOK PDFs: UPLOAD + READER
+   ============================================================ */
+function showBookBusy(title, detail = '') {
+  hideBookBusy();
+  const el = document.createElement('div');
+  el.id = 'book-busy';
+  el.className = 'book-busy';
+  el.setAttribute('role', 'status');
+  el.setAttribute('aria-live', 'polite');
+  el.innerHTML = `<div class="book-busy-card"><span class="reader-spinner" aria-hidden="true"></span><strong id="book-busy-title">${esc(title)}</strong><span id="book-busy-detail">${esc(detail)}</span></div>`;
+  document.body.appendChild(el);
+}
+function setBookBusyText(title, detail = '') {
+  const t = document.getElementById('book-busy-title');
+  if (t) t.textContent = title;
+  const d = document.getElementById('book-busy-detail');
+  if (d) d.textContent = detail;
+}
+function hideBookBusy() {
+  document.getElementById('book-busy')?.remove();
+}
+
+async function handleBookPdfUpload(file) {
+  if (!file || ui.bookBusy) return;
+  if (!isPdfFile(file)) { toast('Please choose a PDF file.', 'bookOpen'); return; }
+  ui.bookBusy = true;
+  let storedId = null;
+  let added = false;
+  showBookBusy('Preparing your book', `Checking “${file.name || 'book.pdf'}”…`);
+  try {
+    await ensurePdfRoom(file.size);
+    const info = await inspectPdf(file);
+    setBookBusyText('Saving to your shelf', `“${file.name || 'book.pdf'}” · ${fmtFileSize(file.size)}`);
+    const id = uid('b');
+    await saveBookPdf(id, file);
+    storedId = id;
+    const today = todayKey();
+    const title = String(info.title || titleFromPdfFile(file)).slice(0, 100);
+    const author = String(info.author || '').slice(0, 80);
+    const book = {
+      id, title, author,
+      totalPages: Math.max(1, Number(info.numPages) || 1),
+      currentPage: 0,
+      status: 'reading',
+      color: BOOK_COLORS[(state.books || []).length % BOOK_COLORS.length],
+      startedAt: today,
+      finishedAt: null,
+      pdf: { name: file.name || 'book.pdf', size: Number(file.size) || 0 }
+    };
+    perform((s) => { s.books.push(book); }, { render: false });
+    added = true;
+    if (ui.view !== 'books') navigate('books');
+    else renderApp({ preserveScroll: true });
+    hideBookBusy();
+    ui.bookBusy = false;
+    toast(`Added “${book.title}” · ${fmtNum(book.totalPages)} pages`, 'bookOpen');
+    openBookForReading(id);
+  } catch (err) {
+    console.error('Book PDF upload error:', err);
+    hideBookBusy();
+    ui.bookBusy = false;
+    if (storedId && !added) deleteBookPdf(storedId).catch(() => {});
+    toast(pdfErrorMessage(err), 'info');
+  }
+}
+
+function openBookForReading(bookId) {
+  const book = state.books.find((x) => x.id === bookId);
+  if (!book) return;
+  if (!book.pdf) { toast('This book has no PDF attached yet. Open Edit book to add one.', 'bookOpen'); return; }
+  if (ui.modal) dismissModal();
+  if (book.status === 'want') {
+    perform((s) => {
+      const x = s.books.find((y) => y.id === bookId);
+      if (x) { x.status = 'reading'; x.startedAt = x.startedAt || todayKey(); }
+    });
+  }
+  const startProgress = Number(book.currentPage) || 0;
+  // A finished book opens from page 1 for a re-read and keeps its finished progress.
+  const reread = book.status === 'finished';
+  const readerBook = reread ? { ...book, currentPage: 1 } : book;
+  openBookReader(readerBook, {
+    onLoad: reread ? undefined : (info) => {
+      const x = state.books.find((y) => y.id === bookId);
+      if (!x || !info?.totalPages) return;
+      const total = Math.max(1, Number(info.totalPages) || 1);
+      let changed = x.totalPages !== total;
+      if (changed) x.totalPages = total;
+      if ((Number(x.currentPage) || 0) > total) { x.currentPage = total; changed = true; }
+      if (x.status === 'reading' && (Number(x.currentPage) || 0) >= total) {
+        x.status = 'finished'; x.finishedAt = x.finishedAt || todayKey(); changed = true;
+      }
+      if (changed) saveState(state);
+    },
+    onPage: reread ? undefined : (page) => {
+      const x = state.books.find((y) => y.id === bookId);
+      if (!x) return;
+      const current = Number(x.currentPage) || 0;
+      // Do not count page 1 as read just because the book was opened.
+      if (page <= Math.max(1, current)) return;
+      const next = Math.min(Number(x.totalPages) || page, Math.max(current, page));
+      if (next !== current) { x.currentPage = next; saveState(state); }
+    },
+    onClose: (info) => {
+      if (reread) renderApp({ preserveScroll: true });
+      else finishReadingSession(bookId, startProgress, info);
+      const pendingFocus = ui.pendingFocusDone;
+      if (pendingFocus && !isReaderOpen()) {
+        ui.pendingFocusDone = null;
+        setTimeout(() => showFocusDone(pendingFocus), 300);
+      }
+    },
+    onError: (message) => toast(message, 'info'),
+    timer: {
+      get: focusTimerSnapshot,
+      toggle: focusTimerToggle,
+      reset: focusTimerReset,
+      setMinutes: focusTimerSetMinutes
+    }
+  });
+}
+
+function finishReadingSession(bookId, startProgress, info = {}) {
+  const book = state.books.find((x) => x.id === bookId);
+  if (!book) { renderApp({ preserveScroll: true }); return; }
+  const total = Math.max(1, Number(info.total) || Number(book.totalPages) || 1);
+  const furthest = Math.min(total, Math.max(0, Number(info.furthest) || 0));
+  const startPage = Math.max(1, Number(info.startPage) || 1);
+  // Only count pages once at least one page turn happened in this session.
+  const delta = furthest > startPage ? Math.max(0, furthest - startProgress) : 0;
+  if (delta <= 0) {
+    renderApp({ preserveScroll: true });
+    return;
+  }
+  const today = todayKey();
+  const newlyFinished = furthest >= total && book.status !== 'finished';
+  perform((s) => {
+    const x = s.books.find((y) => y.id === bookId);
+    if (!x) return;
+    x.currentPage = furthest;
+    s.booksPagesLog[today] = (Number(s.booksPagesLog[today]) || 0) + delta;
+    if (newlyFinished) { x.status = 'finished'; x.finishedAt = today; }
+  }, { active: true, xp: 20, key: `book-log:${today}` });
+  if (newlyFinished) {
+    confetti();
+    setTimeout(() => toast(`Finished “${book.title}”. A whole book, read.`, 'books'), 500);
+  } else {
+    toast(`${delta} page${delta === 1 ? '' : 's'} read · ${book.title}`, 'bookOpen');
+  }
 }
 
 /* ============================================================
@@ -601,6 +758,51 @@ function timerRemaining(t) {
   if (t.running && t.endsAt) return Math.max(0, Math.ceil((t.endsAt - Date.now()) / 1000));
   return Math.max(0, Number(t.remainingSec) || 0);
 }
+function focusDurations(t = state.focusTimer) {
+  return { focus: 25, deep: 50, break: 5, custom: 30, ...(t?.durations || {}) };
+}
+function focusTimerSnapshot() {
+  const t = state.focusTimer || {};
+  const durations = focusDurations(t);
+  const mode = ['focus', 'deep', 'break', 'custom'].includes(t.mode) ? t.mode : 'focus';
+  return {
+    running: !!t.running,
+    remainingSec: timerRemaining(t),
+    minutes: Math.max(1, Number(durations[mode]) || 25),
+    mode,
+    subject: t.subject || ''
+  };
+}
+function focusTimerToggle() {
+  const t = state.focusTimer;
+  if (t.running) {
+    t.remainingSec = Math.max(0, Math.ceil(((t.endsAt || 0) - Date.now()) / 1000));
+    t.running = false; t.endsAt = null;
+  } else {
+    const durations = focusDurations(t);
+    if (!t.remainingSec || t.remainingSec <= 0) t.remainingSec = (durations[t.mode] || 25) * 60;
+    t.running = true; t.endsAt = Date.now() + t.remainingSec * 1000; t.sessionStart = Date.now();
+  }
+  saveState(state);
+  return focusTimerSnapshot();
+}
+function focusTimerReset() {
+  const t = state.focusTimer;
+  const durations = focusDurations(t);
+  t.running = false; t.endsAt = null; t.sessionStart = null;
+  t.remainingSec = (durations[t.mode] || (t.mode === 'custom' ? durations.custom : 25)) * 60;
+  saveState(state);
+  return focusTimerSnapshot();
+}
+function focusTimerSetMinutes(raw) {
+  const minutes = clamp(Math.round(Number(raw) || 0), 1, 600);
+  const t = state.focusTimer;
+  t.durations = focusDurations(t);
+  t.durations.custom = minutes;
+  t.mode = 'custom'; t.running = false; t.endsAt = null; t.sessionStart = null; t.remainingSec = minutes * 60;
+  saveState(state);
+  return focusTimerSnapshot();
+}
 function updateTimerDom() {
   const t = state.focusTimer;
   if (!t || !t.running) return;
@@ -609,7 +811,7 @@ function updateTimerDom() {
   if (display) display.textContent = formatClock(remain);
   const fill = document.getElementById('timer-ring-fill');
   if (fill) {
-    const durations = { focus: 25, deep: 50, break: 5, custom: 30, ...(t.durations || {}) };
+    const durations = focusDurations(t);
     const total = (durations[t.mode] || 25) * 60;
     const p = total ? 1 - remain / total : 0;
     fill.setAttribute('stroke-dashoffset', (TIMER_C * (1 - clamp(p, 0, 1))).toFixed(2));
@@ -627,7 +829,7 @@ function completeTimerSession() {
   const t = state.focusTimer;
   if (!t || !t.running) return;
   const mode = t.mode || 'focus';
-  const durations = { focus: 25, deep: 50, break: 5, custom: 30, ...(t.durations || {}) };
+  const durations = focusDurations(t);
   const minutes = durations[mode] || 25;
   const subject = t.subject || 'Biology';
   t.running = false; t.endsAt = null; t.remainingSec = minutes * 60; t.sessionStart = null;
@@ -647,8 +849,8 @@ function completeTimerSession() {
     levelNumber: res.newLevel + 1,
     levelName: LEVELS[res.newLevel]?.name || ''
   };
-  // Never replace a dialog the user is filling in; show the celebration after it closes.
-  if (ui.modal) {
+  // Never cover a dialog or the book reader; show the celebration when they close.
+  if (ui.modal || isReaderOpen()) {
     ui.pendingFocusDone = info;
     toast(`${minutes} minutes complete · +80 XP`, 'sparkle');
   } else {
@@ -898,20 +1100,12 @@ const actions = {
     saveState(state); renderApp({ preserveScroll: true });
   },
   'timer-toggle': () => {
-    const t = state.focusTimer;
-    if (t.running) {
-      t.remainingSec = Math.max(0, Math.ceil((t.endsAt - Date.now()) / 1000));
-      t.running = false; t.endsAt = null;
-    } else {
-      if (!t.remainingSec || t.remainingSec <= 0) t.remainingSec = (t.durations?.[t.mode] || 25) * 60;
-      t.running = true; t.endsAt = Date.now() + t.remainingSec * 1000; t.sessionStart = Date.now();
-    }
-    saveState(state); renderApp({ preserveScroll: true });
+    focusTimerToggle();
+    renderApp({ preserveScroll: true });
   },
   'timer-reset': () => {
-    const t = state.focusTimer;
-    t.running = false; t.endsAt = null; t.sessionStart = null; t.remainingSec = (t.durations?.[t.mode] || (t.mode === 'custom' ? 30 : 25)) * 60;
-    saveState(state); renderApp({ preserveScroll: true });
+    focusTimerReset();
+    renderApp({ preserveScroll: true });
   },
   'timer-custom': () => openModal({ type: 'timer-custom' }),
   'log-study': () => openModal({ type: 'study' }),
@@ -1027,12 +1221,44 @@ const actions = {
   /* books */
   'add-book': () => openModal({ type: 'book' }),
   'edit-book': (d) => openModal({ type: 'book', payload: { id: d.id } }),
-  'delete-book': (d) => { dismissModal(); perform((s) => { s.books = s.books.filter((b) => b.id !== d.id); }); toast('Book removed from your shelf.', 'books'); },
+  'upload-book-pdf': () => document.getElementById('book-pdf-input')?.click(),
+  'pick-book-pdf': () => document.getElementById('book-pdf-file-input')?.click(),
+  'remove-book-pdf': (d, btn) => {
+    ui.bookPdfRemove = true;
+    ui.bookPdfDraft = null;
+    const input = document.getElementById('book-pdf-file-input');
+    if (input) input.value = '';
+    const status = modalRoot.querySelector('.book-pdf-status');
+    if (status) status.textContent = 'PDF will be removed when you save.';
+    btn?.remove();
+  },
+  'read-book': (d) => openBookForReading(d.id),
+  'delete-book': (d) => {
+    const b = state.books.find((x) => x.id === d.id);
+    if (!b) return;
+    const remove = () => {
+      deleteBookPdf(d.id).catch(() => {});
+      perform((s) => { s.books = s.books.filter((x) => x.id !== d.id); });
+      toast('Book removed from your shelf.', 'books');
+    };
+    if (b.pdf) {
+      openModal({
+        type: 'confirm', icon: 'trash', title: `Remove “${b.title}”?`,
+        text: 'This also removes its PDF from this device. This cannot be undone.',
+        confirmLabel: 'Remove book and PDF', danger: true,
+        onConfirm: remove
+      });
+    } else {
+      dismissModal();
+      remove();
+    }
+  },
   'start-book': (d) => {
     const b = state.books.find((x) => x.id === d.id);
     if (!b) return;
-    perform(() => { b.status = 'reading'; b.startedAt = b.startedAt || todayKey(); });
-    toast(`Enjoy “${b.title}”. A few pages is a lovely start.`, 'bookOpen');
+    perform((s) => { const x = s.books.find((y) => y.id === d.id); if (x) { x.status = 'reading'; x.startedAt = x.startedAt || todayKey(); } });
+    if (b.pdf) openBookForReading(d.id);
+    else toast(`Enjoy “${b.title}”. A few pages is a lovely start.`, 'bookOpen');
   },
 
   /* money */
@@ -1084,13 +1310,14 @@ const actions = {
   'export-data': () => {
     const payload = { app: 'meadow', version: 1, exportedAt: new Date().toISOString(), state };
     downloadBlob(JSON.stringify(payload, null, 2), 'application/json', `meadow-backup-${todayKey()}.json`);
-    toast('Your planner has been exported.', 'download');
+    toast('Planner exported. PDF books stay on this device.', 'download');
   },
   'import-data': () => document.getElementById('backup-file-input')?.click(),
   'restore-sample': () => openModal({
     type: 'confirm', icon: 'reset', title: 'Restore the sample week?', text: 'This replaces everything in your planner with the original sample content. Export a backup first if you want to keep your current data.', confirmLabel: 'Restore sample week', danger: true,
     onConfirm: () => {
       state = createSeedState(); saveState(state);
+      clearBookPdfs().catch(() => {});
       const profile = { ...state.profile };
       ui = freshUi(); ui.journalDraft = null;
       if (jarvis) jarvis.clearHistory();
@@ -1118,6 +1345,7 @@ function confirmStartFresh() {
       stopBreathingRuntime(false);
       state = createBlankState(keep);
       saveState(state);
+      clearBookPdfs().catch(() => {});
       ui = freshUi(); ui.journalDraft = null; ui.view = 'today';
       if (jarvis) jarvis.clearHistory();
       renderApp({ scrollTop: true });
@@ -1308,11 +1536,8 @@ const forms = {
     const fd = new FormData(form);
     const minutes = Math.round(Number(fd.get('minutes')) || 0);
     if (!Number.isFinite(minutes) || minutes < 1 || minutes > 600) { toast('Choose between 1 and 600 minutes.', 'info'); return; }
-    const t = state.focusTimer;
-    t.durations = { focus: 25, deep: 50, break: 5, custom: 30, ...(t.durations || {}) };
-    t.durations.custom = minutes;
-    t.mode = 'custom'; t.running = false; t.endsAt = null; t.sessionStart = null; t.remainingSec = minutes * 60;
-    dismissModal(); saveState(state); renderApp({ preserveScroll: true });
+    focusTimerSetMinutes(minutes);
+    dismissModal(); renderApp({ preserveScroll: true });
     toast(`Timer set to ${minutes} minute${minutes === 1 ? '' : 's'}.`, 'timer');
   },
   'goal-form': (form) => {
@@ -1373,21 +1598,53 @@ const forms = {
     renderApp({ preserveScroll: true });
     toast(existing ? 'Today’s page updated.' : 'Today’s page saved. A small act of noticing.', 'feather');
   },
-  'book-form': (form) => {
+  'book-form': async (form) => {
     const fd = new FormData(form);
     const title = String(fd.get('title') || '').trim();
     if (!title) return;
     const totalPages = clamp(Math.round(Number(fd.get('totalPages')) || 1), 1, 20000);
     let currentPage = clamp(Math.round(Number(fd.get('currentPage')) || 0), 0, totalPages);
     let status = ['reading', 'want', 'finished'].includes(String(fd.get('status'))) ? String(fd.get('status')) : 'reading';
-    if (status === 'finished') currentPage = totalPages;
-    else if (currentPage >= totalPages && status === 'reading') status = 'finished';
     const id = form.dataset.id;
     const existing = id ? state.books.find((b) => b.id === id) : null;
+    const bookId = id || uid('b');
     const wasFinished = existing?.status === 'finished';
     const color = String(fd.get('color') || '#71875f');
     const today = todayKey();
-    const data = { title, author: String(fd.get('author') || '').trim(), totalPages, currentPage, status, color };
+    const draft = ui.bookPdfDraft;
+    const removing = ui.bookPdfRemove;
+    let pdf = existing?.pdf || null;
+    let total = totalPages;
+    if (draft) {
+      if (!isPdfFile(draft)) { toast('Please choose a PDF file.', 'bookOpen'); return; }
+      let storedNew = false;
+      showBookBusy('Adding your PDF', `Checking “${draft.name || 'book.pdf'}”…`);
+      try {
+        await ensurePdfRoom(draft.size);
+        const info = await inspectPdf(draft);
+        setBookBusyText('Saving to your shelf', `“${draft.name || 'book.pdf'}” · ${fmtFileSize(draft.size)}`);
+        await saveBookPdf(bookId, draft);
+        storedNew = true;
+        pdf = { name: draft.name || 'book.pdf', size: Number(draft.size) || 0 };
+        total = clamp(Math.max(1, Number(info.numPages) || 1), 1, 20000);
+        currentPage = Math.min(currentPage, total);
+      } catch (err) {
+        console.error('Book PDF attach error:', err);
+        hideBookBusy();
+        if (storedNew) deleteBookPdf(bookId).catch(() => {});
+        toast(pdfErrorMessage(err), 'info');
+        return;
+      }
+      hideBookBusy();
+    } else if (removing && existing?.pdf) {
+      try { await deleteBookPdf(bookId); } catch { /* ignore */ }
+      pdf = null;
+    }
+    if (status === 'finished') currentPage = total;
+    else if (currentPage >= total && status === 'reading') status = 'finished';
+    const data = { title, author: String(fd.get('author') || '').trim(), totalPages: total, currentPage, status, color, pdf };
+    ui.bookPdfDraft = null;
+    ui.bookPdfRemove = false;
     dismissModal();
     if (existing) {
       perform((s) => {
@@ -1399,11 +1656,11 @@ const forms = {
         if (status !== 'finished') b.finishedAt = null;
       });
       if (status === 'finished' && !wasFinished) { confetti(); toast(`Finished “${title}”. What a lovely thing to have read.`, 'books'); }
-      else toast('Book saved on your shelf.', 'books');
+      else toast(draft ? 'Book saved with its PDF attached.' : removing ? 'Book saved. PDF removed.' : 'Book saved on your shelf.', 'books');
     } else {
-      perform((s) => { s.books.push({ id: uid('b'), ...data, startedAt: status !== 'want' ? today : null, finishedAt: status === 'finished' ? today : null }); });
+      perform((s) => { s.books.push({ id: bookId, ...data, startedAt: status !== 'want' ? today : null, finishedAt: status === 'finished' ? today : null }); });
       if (status === 'finished') { confetti(); toast(`Finished “${title}”. What a lovely thing to have read.`, 'books'); }
-      else toast('Added to your shelf.', 'bookOpen');
+      else toast(draft ? 'Added to your shelf, with the PDF ready to read.' : 'Added to your shelf.', 'bookOpen');
     }
   },
   'log-pages': (form) => {
@@ -1527,7 +1784,12 @@ document.addEventListener('submit', (e) => {
   e.preventDefault();
   const fn = forms[form.dataset.form];
   if (!fn) return;
-  try { fn(form, e); }
+  try {
+    const result = fn(form, e);
+    if (result && typeof result.catch === 'function') {
+      result.catch((err) => { console.error('Meadow form error:', form.dataset.form, err); toast('Something went sideways saving that. Please try again.', 'info'); });
+    }
+  }
   catch (err) { console.error('Meadow form error:', form.dataset.form, err); toast('Something went sideways saving that. Please try again.', 'info'); }
 });
 
@@ -1552,6 +1814,15 @@ document.addEventListener('change', (e) => {
   if (t.id === 'workout-photo-input') { handleWorkoutPhoto(t.files?.[0]); t.value = ''; return; }
   if (t.id === 'bg-file-input') { handleBgFile(t.files?.[0]); t.value = ''; return; }
   if (t.id === 'backup-file-input') { handleBackupFile(t.files?.[0]); t.value = ''; return; }
+  if (t.id === 'book-pdf-input') { handleBookPdfUpload(t.files?.[0]); t.value = ''; return; }
+  if (t.id === 'book-pdf-file-input') {
+    const f = t.files?.[0] || null;
+    ui.bookPdfDraft = f;
+    ui.bookPdfRemove = false;
+    const status = modalRoot.querySelector('.book-pdf-status');
+    if (status && f) status.textContent = `${f.name || 'book.pdf'} · ${fmtFileSize(f.size)} — attaches when you save.`;
+    return;
+  }
   if (t.id === 'focus-subject') { state.focusTimer.subject = t.value; saveState(state); return; }
   if (t.id === 'accent-color-input') {
     state.profile.accent = t.value; saveState(state); renderApp({ preserveScroll: true }); return;
@@ -1643,6 +1914,7 @@ function init() {
       renderApp({ preserveScroll: true });
     }
   });
+  pruneBookPdfs(new Set((state.books || []).filter((b) => b.pdf).map((b) => b.id))).catch(() => {});
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }

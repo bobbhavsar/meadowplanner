@@ -1,6 +1,6 @@
 // Meadow Planner — dialog templates.
 import {
-  icon, esc, todayKey, fmtDate, fmtLongDate, fmtMoney, fmtNum, fmtMoneyShort, relativeDay, pct, getLevelInfo,
+  icon, esc, todayKey, fmtDate, fmtLongDate, fmtMoney, fmtNum, fmtMoneyShort, fmtFileSize, relativeDay, pct, getLevelInfo,
   computeStreak, TROPHIES, unlockedTrophies, THEMES, STUDY_SUBJECTS, WORKOUT_TYPES, WORKOUT_DATALIST,
   TASK_CATEGORIES, CATEGORY_META, GOAL_AREAS, EXPENSE_CATEGORIES, BOOK_COLORS, NOTE_COLORS, DECK_COLORS,
   HABIT_COLORS, HABIT_ICONS
@@ -283,6 +283,15 @@ export function modalBook(book) {
       <label class="field"><span>Current page</span><input name="currentPage" type="number" min="0" max="20000" value="${esc(b.currentPage || 0)}"></label>
       <label class="field"><span>Shelf</span><select name="status">${[['reading', 'Currently reading'], ['want', 'Want to read'], ['finished', 'Finished']].map(([v, l]) => `<option value="${v}" ${b.status === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <div class="field"><span>Cover colour</span><div class="color-row">${BOOK_COLORS.map((c) => `<label class="color-choice"><input type="radio" name="color" value="${c}" ${b.color === c ? 'checked' : ''}><span style="background:${c}"></span></label>`).join('')}</div></div>
+      <div class="field span-2 book-pdf-field">
+        <span>Book PDF <small>optional — read it inside Meadow</small></span>
+        <div class="book-pdf-row">
+          <span class="book-pdf-status">${b.pdf ? `${esc(b.pdf.name || 'Attached PDF')}${b.pdf.size ? ` · ${esc(fmtFileSize(b.pdf.size))}` : ''}` : 'No PDF attached. Choose one to read this book in Meadow.'}</span>
+          <input type="file" id="book-pdf-file-input" accept="application/pdf,.pdf" hidden>
+          <button type="button" class="btn btn-soft btn-sm" data-action="pick-book-pdf">${icon('upload', 'ic-xs')} ${b.pdf ? 'Replace PDF' : 'Choose PDF'}</button>
+          ${b.pdf ? `<button type="button" class="text-btn danger" data-action="remove-book-pdf">Remove</button>` : ''}
+        </div>
+      </div>
       <div class="span-2">${modalFoot('Cancel', editing ? 'Save book' : 'Add to shelf', editing ? `<button type="button" class="btn btn-ghost danger-text push-left" data-action="delete-book" data-id="${esc(b.id)}">${icon('trash', 'ic-xs')} Remove</button>` : '')}</div>
     </form>`, { size: 'md' });
 }

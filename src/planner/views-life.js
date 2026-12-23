@@ -1,7 +1,7 @@
 // Meadow Planner — Journal, Books, Money, Notes and Settings views.
 import {
   icon, esc, todayKey, dateKey, addDays, parseDateKey, fmtDate, fmtLongDate, fmtMonthYear, relativeDay, pct,
-  fmtNum, fmtMoney, fmtMoneyShort, monthExpenses, monthKey, GOAL_AREAS, EXPENSE_CATEGORIES, BOOK_COLORS,
+  fmtNum, fmtFileSize, fmtMoney, fmtMoneyShort, monthExpenses, monthKey, GOAL_AREAS, EXPENSE_CATEGORIES, BOOK_COLORS,
   THEMES, ACCENT_PRESETS, currencySymbol
 } from './core.js';
 import { pageHead, emptyState, moodFace, MOODS, moodMeta, catPill } from './views-core.js';
@@ -124,23 +124,26 @@ export function renderBooks(state, ui) {
         <p class="book-author">${esc(b.author || 'Unknown author')}</p>
         <div class="book-progress"><div class="progress-bar lg"><span style="width:${percent}%"></span></div><strong>${percent}%</strong></div>
         <span class="book-pages">p. ${current} of ${total}${current > 0 && current < total ? ` · ${total - current} pages to go` : ''}</span>
+        ${b.pdf ? `<div class="reading-read-row"><button class="btn btn-primary btn-sm" type="button" data-action="read-book" data-id="${esc(b.id)}">${icon('bookOpen', 'ic-xs')} ${current >= total ? 'Read again' : current > 0 ? 'Continue reading' : 'Read now'}</button><span class="pdf-chip" title="PDF attached">${icon('file', 'ic-xs')} PDF${b.pdf.size ? ` · ${esc(fmtFileSize(b.pdf.size))}` : ''}</span></div>` : ''}
         <form class="log-pages-form" data-form="log-pages" data-id="${esc(b.id)}" autocomplete="off">
           <label class="sr-only" for="pages-${esc(b.id)}">Pages read</label>
           <input id="pages-${esc(b.id)}" name="pages" type="number" min="1" max="${Math.max(1, total - current)}" placeholder="Pages read today" ${current >= total ? 'disabled' : ''}>
-          <button class="btn btn-primary btn-sm" type="submit" ${current >= total ? 'disabled' : ''}>${icon('bookOpen', 'ic-xs')} Log pages</button>
+          <button class="btn ${b.pdf ? 'btn-soft' : 'btn-primary'} btn-sm" type="submit" ${current >= total ? 'disabled' : ''}>${icon('bookOpen', 'ic-xs')} Log pages</button>
         </form>
-        <div class="reading-foot"><span class="tiny-note">${icon('sparkle', 'ic-xs')} +20 XP once a day for reading</span><button class="icon-btn sm" data-action="edit-book" data-id="${esc(b.id)}" aria-label="Edit book">${icon('edit', 'ic-sm')}</button></div>
+        <div class="reading-foot"><span class="tiny-note">${icon('sparkle', 'ic-xs')} +20 XP once a day for reading</span><span class="reading-tools">${b.pdf ? '' : `<button class="text-btn" data-action="edit-book" data-id="${esc(b.id)}" title="Attach a PDF in Edit book">Add PDF</button>`}<button class="icon-btn sm" data-action="edit-book" data-id="${esc(b.id)}" aria-label="Edit book">${icon('edit', 'ic-sm')}</button></span></div>
       </div>
     </article>`;
   }).join('');
 
-  const wantHtml = want.length ? `<div class="shelf-cards">${want.map((b) => `<article class="shelf-card">${bookCover(b, true)}<div class="shelf-info"><strong class="serif">${esc(b.title)}</strong><span>${esc(b.author || '')}</span><div class="shelf-actions"><button class="text-btn" data-action="start-book" data-id="${esc(b.id)}">Start reading</button><button class="icon-btn xs" data-action="edit-book" data-id="${esc(b.id)}" aria-label="Edit book">${icon('edit', 'ic-xs')}</button></div></div></article>`).join('')}</div>` : `<p class="muted small">Your “want to read” shelf is empty. Add a book you keep meaning to open.</p>`;
+  const wantHtml = want.length ? `<div class="shelf-cards">${want.map((b) => `<article class="shelf-card">${bookCover(b, true)}<div class="shelf-info"><strong class="serif">${esc(b.title)}</strong><span>${esc(b.author || '')}</span><div class="shelf-actions"><button class="text-btn" data-action="start-book" data-id="${esc(b.id)}">Start reading</button>${b.pdf ? `<button class="text-btn" data-action="read-book" data-id="${esc(b.id)}">Read PDF</button>` : ''}<button class="icon-btn xs" data-action="edit-book" data-id="${esc(b.id)}" aria-label="Edit book">${icon('edit', 'ic-xs')}</button></div></div></article>`).join('')}</div>` : `<p class="muted small">Your “want to read” shelf is empty. Add a book you keep meaning to open.</p>`;
 
-  const finishedHtml = finished.length ? `<div class="finished-list">${finished.map((b) => `<article class="finished-book">${bookCover(b, true)}<div class="finished-info"><strong class="serif">${esc(b.title)}</strong><span>${esc(b.author || '')}</span><small>${b.finishedAt ? `Finished ${esc(fmtDate(b.finishedAt, { month: 'short', day: 'numeric', year: 'numeric' }))}` : 'Finished'} · ${fmtNum(b.totalPages)} pages</small><button class="text-btn" data-action="edit-book" data-id="${esc(b.id)}">Edit book</button></div></article>`).join('')}</div>` : `<p class="muted small">Finished books will sit on this shelf, like little trophies of attention.</p>`;
+  const finishedHtml = finished.length ? `<div class="finished-list">${finished.map((b) => `<article class="finished-book">${bookCover(b, true)}<div class="finished-info"><strong class="serif">${esc(b.title)}</strong><span>${esc(b.author || '')}</span><small>${b.finishedAt ? `Finished ${esc(fmtDate(b.finishedAt, { month: 'short', day: 'numeric', year: 'numeric' }))}` : 'Finished'} · ${fmtNum(b.totalPages)} pages</small><button class="text-btn" data-action="edit-book" data-id="${esc(b.id)}">Edit book</button>${b.pdf ? `<button class="text-btn" data-action="read-book" data-id="${esc(b.id)}">Read again</button>` : ''}</div></article>`).join('')}</div>` : `<p class="muted small">Finished books will sit on this shelf, like little trophies of attention.</p>`;
 
   return `<div class="view-wrap books-view">
     ${pageHead('You used to read', 'Books', 'Keep the book where you can see it. Log a few pages at night and watch the ribbon move.',
-      `<button class="btn btn-primary btn-sm" data-action="add-book">${icon('plus', 'ic-sm')} Add a book</button>`)}
+      `<input type="file" id="book-pdf-input" accept="application/pdf,.pdf" hidden>
+       <button class="btn btn-primary btn-sm" data-action="upload-book-pdf">${icon('upload', 'ic-sm')} Upload PDF</button>
+       <button class="btn btn-soft btn-sm" data-action="add-book">${icon('plus', 'ic-sm')} Add a book</button>`)}
     <div class="books-stats">
       <div class="card book-stat"><span class="bs-ico terracotta">${icon('books')}</span><div><strong>${yearFinished}<span> / ${goal}</span></strong><small>books finished this year</small></div></div>
       <div class="card book-stat"><span class="bs-ico sage">${icon('bookOpen')}</span><div><strong>${fmtNum(pagesRead)}</strong><small>pages read across your shelf</small></div></div>
@@ -320,6 +323,7 @@ export function renderSettings(state, ui) {
           <div><strong>${icon('sparkle', 'ic-xs')} Quick capture</strong><p>Type things the way you would say them: “study bio tomorrow at 4pm #study !high” sets the date, time, category and priority for you.</p></div>
           <div><strong>${icon('mic', 'ic-xs')} Jarvis assistant</strong><p>Tap the glowing logo in the corner to talk straight away — it listens and does what you say without opening the chat. Tap “Jarvis” to open the chat and type. Add, change, log and delete to-dos, events, habits, study, workouts, expenses, notes, goals, books, flashcards, journal pages and settings. Ask “what’s on today?” or say “help” to see everything, and “undo” to reverse the last thing Jarvis did.</p></div>
           <div><strong>${icon('flame', 'ic-xs')} XP & soft streaks</strong><p>Tasks, habits, workouts, focus sessions, journal pages and reading all earn XP. Every 7 active days saves a day off to cover a missed day, up to 5.</p></div>
+          <div><strong>${icon('bookOpen', 'ic-xs')} Reading PDFs</strong><p>Books → Upload PDF adds a book and opens it in the reader, with a timer, page slider and zoom. Large PDFs are kept in this browser’s own storage, stay on this device, and are not included in exported backups. Pages you turn in the reader count toward your reading progress.</p></div>
         </div>
       </section>
     </div>

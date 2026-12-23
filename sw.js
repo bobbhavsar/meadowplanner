@@ -1,5 +1,5 @@
 // Meadow Planner Service Worker — network first, with an offline fallback.
-const CACHE_NAME = 'meadow-planner-v8';
+const CACHE_NAME = 'meadow-planner-v10';
 const ASSETS_TO_CACHE = [
   './',
   './manifest.json',
@@ -9,6 +9,7 @@ const ASSETS_TO_CACHE = [
   './src/planner-life.css',
   './src/planner-modals.css',
   './src/planner-assistant.css',
+  './src/planner-reader.css',
   './src/planner/main.js',
   './src/planner/core.js',
   './src/planner/parsers.js',
@@ -20,6 +21,10 @@ const ASSETS_TO_CACHE = [
   './src/planner/modals.js',
   './src/planner/jarvis.js',
   './src/planner/jarvis-engine.js',
+  './src/planner/book-storage.js',
+  './src/planner/book-reader.js',
+  './assets/pdfjs/pdf.min.mjs',
+  './assets/pdfjs/pdf.worker.min.mjs',
   './assets/planner-hero.jpg',
   './assets/icon.svg'
 ];
@@ -44,6 +49,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
+  if (!url.protocol.startsWith('http')) return;
   if (url.origin !== self.location.origin && !url.hostname.includes('fonts.g')) return;
 
   event.respondWith(

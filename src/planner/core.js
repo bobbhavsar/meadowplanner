@@ -272,6 +272,14 @@ export function fmtNum(n, digits = 0) {
   return new Intl.NumberFormat('en-US', { maximumFractionDigits: digits, minimumFractionDigits: 0 }).format(Number(n) || 0);
 }
 
+export function fmtFileSize(bytes) {
+  const n = Math.max(0, Number(bytes) || 0);
+  if (n >= 1024 ** 3) return `${(n / (1024 ** 3)).toFixed(2)} GB`;
+  if (n >= 1024 ** 2) return `${(n / (1024 ** 2)).toFixed(n >= 100 * 1024 * 1024 ? 0 : 1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${Math.round(n)} B`;
+}
+
 export function currencySymbol(currency = 'USD') {
   try {
     return new Intl.NumberFormat('en-US', { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }).format(0).replace(/0(\.00)?/, '').trim() || '$';

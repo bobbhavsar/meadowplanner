@@ -13,6 +13,7 @@ A calm, aesthetic, all-in-one planner that runs entirely in your browser.
 - **Study** — focus timer, manual study logs and flashcard decks with spaced repetition.
 - **Jarvis assistant** — tap the glowing logo in the corner to start voice input straight away (the chat stays closed), or tap **Jarvis** to open the chat and type. It adds, edits, moves and deletes to-dos and events; renames notes, goals, books, habits, workouts, expenses, decks and cards; creates, reviews and deletes flashcards and decks; logs study, water, sleep, workouts and journal pages; changes settings and the focus timer; answers questions about your planner; handles compound requests like “add task call mom and log 2 glasses of water”; asks which type to use when unsure; and can undo its last action.
 - **Journal, Books, Money, Notes** — mood journal, reading shelves and page logging, monthly budget and expenses, sticky notes.
+- **PDF book reader** — in **Books → Upload PDF**, add a PDF book (large files are fine) and it opens straight in a calm, minimal full-screen reader. The book fills the screen, with a slim top bar, reading timer, page slider, page jump, zoom and swipe or arrow-key page turns. The reading timer is the same timer as **Study**: pick a preset from 10 to 60 minutes or any time from 1 to 600 minutes, start or pause it from either screen, and the countdown keeps going when you close the book. Completed sessions count as study sessions. The PDF stays in this browser’s own storage (IndexedDB), works offline once loaded, and pages read are added to your progress. You can also attach or replace a PDF on any shelf book with **Edit book → Choose PDF**.
 - **Garden & trophies** — XP, levels and 17 trophies that grow as you show up.
 - **Settings** — five themes, custom accent, optional background photo, rhythm targets, backup export/import and sample data.
 
@@ -37,6 +38,6 @@ You can download a sample CSV from the upload dialog.
 
 ## Your data
 
-Everything is saved in this browser's `localStorage`. Nothing is sent to a server. Use **Settings → Export everything** for a backup and **Import a backup** to restore it.
+Planner data is saved in this browser's `localStorage`, and uploaded book PDFs are saved in this browser's IndexedDB so large files fit. Nothing is sent to a server. Use **Settings → Export everything** for a backup and **Import a backup** to restore it. Exported backups do not include the PDF files themselves; they stay on this device.
 
 The first visit loads a sample week so you can explore. Choose **Start fresh** to begin with a blank planner, or **Restore sample week** at any time.
