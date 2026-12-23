@@ -88,13 +88,22 @@ body.reader-open { overflow: hidden; }
 
 /* Book stage */
 .reader-stage {
-  position: relative; flex: 1; min-height: 0; display: flex; overflow: auto;
-  padding: 6px 68px 10px; scrollbar-gutter: stable;
+  position: relative; flex: 1; min-height: 0; overflow: hidden;
 }
-.reader-page-wrap { margin: auto; display: flex; align-items: center; justify-content: center; min-width: 0; }
-.reader-canvas {
-  display: block; background: #fff; border-radius: 3px;
+.reader-scroll {
+  position: absolute; inset: 0; overflow: auto; padding: 8px 68px 16px;
+  scrollbar-gutter: stable; overscroll-behavior: contain; overflow-anchor: none; -webkit-overflow-scrolling: touch;
+}
+.reader-pages {
+  display: flex; flex-direction: column; align-items: center; gap: 16px;
+  width: fit-content; min-width: 100%; margin: 0 auto;
+}
+.reader-page {
+  position: relative; flex: 0 0 auto; overflow: hidden; background: #fff; border-radius: 3px;
   box-shadow: 0 32px 70px -24px rgba(0, 0, 0, .75), 0 3px 12px rgba(0, 0, 0, .3);
+}
+.reader-canvas {
+  display: block; background: #fff;
   opacity: 0; transition: opacity .18s ease;
 }
 .reader-canvas.is-ready { opacity: 1; }
@@ -221,7 +230,7 @@ body.reader-open { overflow: hidden; }
 .book-pdf-row .text-btn.danger { color: var(--rose, #b5443a); }
 
 @media (max-width: 900px) {
-  .reader-stage { padding: 4px 46px 8px; }
+  .reader-scroll { padding: 4px 46px 8px; }
   .reader-side { width: 36px; height: 56px; border-radius: 13px; }
   .reader-side.prev { left: 6px; }
   .reader-side.next { right: 6px; }
@@ -233,7 +242,7 @@ body.reader-open { overflow: hidden; }
   .reader-close span { display: none; }
   .reader-title strong { font-size: 16px; }
   .reader-title span { display: none; }
-  .reader-stage { padding: 6px 10px 8px; }
+  .reader-scroll { padding: 6px 10px 8px; }
   .reader-side { display: none; }
   .reader-bottom { gap: 8px; padding: 6px 12px calc(8px + env(safe-area-inset-bottom, 0px)); min-height: 50px; }
   .reader-zoom .reader-zoom-label { min-width: 36px; padding: 0 2px; }

@@ -303,6 +303,11 @@ function detectSubject(text, strict = false) {
 function durationsOf(t) {
   return { focus: 25, deep: 50, break: 5, custom: 30, ...((t && t.durations) || {}) };
 }
+function elapsedOf(t) {
+  if (!t) return 0;
+  if (t.running && t.sessionStart) return Math.max(0, Math.floor((Date.now() - t.sessionStart) / 1000));
+  return Math.max(0, Number(t.elapsedSec) || 0);
+}
 function fmtClockText(totalSec) {
   const s = Math.max(0, Math.floor(totalSec));
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
@@ -752,6 +757,11 @@ function handleTimerCommand(text, state, api) {
   const t = state.focusTimer || {};
   if (/^(?:pause|stop|hold)\s+(?:the\s+|my\s+)?(?:focus\s+|study\s+)?timer\b/i.test(text) || /^(?:pause|stop)\s+(?:the\s+)?(?:focus|deep\s*work|break)\b/i.test(text)) {
     if (!t.running) return result("The timer isn't running right now.", {});
+    if (t.countUp) {
+      const elapsed = elapsedOf(t);
+      api.perform((s) => { s.focusTimer.elapsedSec = elapsed; s.focusTimer.running = false; s.focusTimer.endsAt = null; s.focusTimer.sessionStart = null; });
+      return result(`Timer paused at ${fmtClockText(elapsed)}. Say “resume timer” when you're ready.`, { changed: true });
+    }
     const remain = Math.max(0, Math.ceil(((t.endsAt || 0) - Date.now()) / 1000));
     api.perform((s) => { s.focusTimer.remainingSec = remain; s.focusTimer.running = false; s.focusTimer.endsAt = null; });
     return result(`Timer paused at ${fmtClockText(remain)}. Say “resume timer” when you're ready.`, { changed: true });
@@ -759,6 +769,10 @@ function handleTimerCommand(text, state, api) {
   if (/^(?:reset|restart|clear)\s+(?:the\s+|my\s+)?(?:focus\s+|study\s+)?timer\b/i.test(text)) {
     const d = durationsOf(t);
     const mins = d[t.mode] || 25;
+    if (t.countUp) {
+      api.perform((s) => { s.focusTimer.running = false; s.focusTimer.endsAt = null; s.focusTimer.sessionStart = null; s.focusTimer.elapsedSec = 0; s.focusTimer.remainingSec = 0; });
+      return result('Count up timer reset to 00:00.', { changed: true });
+    }
     api.perform((s) => { s.focusTimer.running = false; s.focusTimer.endsAt = null; s.focusTimer.sessionStart = null; s.focusTimer.remainingSec = mins * 60; });
     return result(`Timer reset to ${mins} minute${mins === 1 ? '' : 's'}.`, { changed: true });
   }
@@ -779,17 +793,34 @@ function handleTimerCommand(text, state, api) {
     const mode = /^break/.test(raw) ? 'break' : /^deep/.test(raw) ? 'deep' : /^custom/.test(raw) ? 'custom' : 'focus';
     const d = durationsOf(t);
     const mins = d[mode] || 25;
-    api.perform((s) => { const ft = s.focusTimer; ft.mode = mode; ft.running = false; ft.endsAt = null; ft.sessionStart = null; ft.remainingSec = mins * 60; });
+    api.perform((s) => { const ft = s.focusTimer; ft.mode = mode; ft.countUp = false; ft.elapsedSec = 0; ft.running = false; ft.endsAt = null; ft.sessionStart = null; ft.remainingSec = mins * 60; });
     const labels = { focus: 'Focus', deep: 'Deep work', break: 'Break', custom: 'Custom' };
     return result(`Timer mode set to ${labels[mode]} — ${mins} minute${mins === 1 ? '' : 's'}. Say “start timer” when ready.`, { changed: true });
   }
   if (/^(?:what(?:'s| is) (?:left|remaining) (?:on|in) (?:the\s+)?(?:focus\s+|study\s+)?timer|how (?:long|much time) (?:is )?left (?:on|in) (?:the\s+)?(?:focus\s+|study\s+)?timer|timer (?:status|remaining|left)|(?:how long|how much time) (?:is )?(?:left|remaining) on (?:the\s+)?timer)\??$/i.test(text)) {
+    if (t.countUp) {
+      const elapsed = elapsedOf(t);
+      if (!t.running && elapsed <= 0) return result('The timer is not running.');
+      return result(`${t.running ? 'The timer is running' : 'The timer is paused'} — ${fmtClockText(elapsed)} counted up${t.subject ? ` (${t.subject})` : ''}.`);
+    }
     const remain = t.running && t.endsAt ? Math.max(0, Math.ceil((t.endsAt - Date.now()) / 1000)) : Math.max(0, Number(t.remainingSec) || 0);
     const names = { focus: 'Focus', deep: 'Deep work', break: 'Break', custom: 'Custom' };
     if (!t.running && remain <= 0) return result('The timer is not running.');
     return result(`${t.running ? 'The timer is running' : 'The timer is paused'} — ${fmtClockText(remain)} left on ${names[t.mode] || 'Focus'}${t.mode !== 'break' && t.subject ? ` (${t.subject})` : ''}.`);
   }
   if (/^(?:finish|complete|end|wrap up|stop and log)\s+(?:the\s+|my\s+)?(?:focus\s+|study\s+)?(?:timer|session)\b/i.test(text) || /^(?:finish|complete)\s+(?:focus|deep\s*work)$/i.test(text)) {
+    if (t.countUp) {
+      const secs = elapsedOf(t);
+      if (!t.running && secs <= 0) return result('The timer has not started yet. Say “start count up” to begin.');
+      if (secs < 60) return result('Count up for at least 1 minute to log a session.');
+      const mins = Math.max(1, Math.round(secs / 60));
+      const subject = detectSubject(text, true) || t.subject || 'Biology';
+      const mode = t.mode === 'deep' ? 'deep' : 'focus';
+      api.perform((s) => { const ft = s.focusTimer; ft.running = false; ft.endsAt = null; ft.sessionStart = null; ft.elapsedSec = 0; ft.remainingSec = 0; });
+      const session = { id: uid('s'), date: todayKey(), minutes: mins, subject, mode, completedAt: Date.now() };
+      const res = api.perform((s) => { s.studySessions.push(session); }, { active: true, xp: 80, key: `study:${session.id}` });
+      return result(`Timer finished. Logged ${mins} minute${mins === 1 ? '' : 's'} of ${subject} study.${xpNote(res)}`, { changed: true });
+    }
     const d = durationsOf(t);
     const total = (d[t.mode] || 25) * 60;
     const remain = t.running && t.endsAt ? Math.max(0, Math.ceil((t.endsAt - Date.now()) / 1000)) : Math.max(0, Number(t.remainingSec) || 0);
@@ -813,12 +844,24 @@ function handleTimerCommand(text, state, api) {
     api.perform((s) => {
       const ft = s.focusTimer;
       ft.durations = durationsOf(ft); ft.durations.custom = mins;
-      ft.mode = 'custom'; ft.running = false; ft.endsAt = null; ft.sessionStart = null; ft.remainingSec = mins * 60;
+      ft.mode = 'custom'; ft.countUp = false; ft.elapsedSec = 0; ft.running = false; ft.endsAt = null; ft.sessionStart = null; ft.remainingSec = mins * 60;
     });
     return result(`Timer set to ${mins} minute${mins === 1 ? '' : 's'}. Say “start focus” when you're ready.`, { changed: true });
   }
+  if (/^(?:start|begin|use|switch to|set)\s+(?:a\s+|the\s+)?count[\s-]?up(?:\s+(?:timer|mode|study timer))?\b/i.test(text)) {
+    const subject = detectSubject(text, true) || t.subject || 'Biology';
+    api.perform((s) => { const ft = s.focusTimer; ft.countUp = true; ft.running = true; ft.endsAt = null; ft.remainingSec = 0; ft.elapsedSec = 0; ft.sessionStart = Date.now(); ft.subject = subject; });
+    if (api.getView && api.getView() !== 'study') api.navigate('study');
+    return result(`Count up timer started on ${subject}. I'll keep counting until you finish.`, { changed: true });
+  }
   if (/^(?:resume|continue|unpause)\b/i.test(text) && (/\btimer\b|\bfocus\b|\bsession\b|^resume$/i.test(text))) {
     if (t.running) return result('The timer is already running.', {});
+    if (t.countUp) {
+      const elapsed = Math.max(0, Number(t.elapsedSec) || 0);
+      api.perform((s) => { s.focusTimer.running = true; s.focusTimer.endsAt = null; s.focusTimer.remainingSec = 0; s.focusTimer.sessionStart = Date.now() - elapsed * 1000; });
+      if (api.getView && api.getView() !== 'study') api.navigate('study');
+      return result(`Resumed — counting up from ${fmtClockText(elapsed)}.`, { changed: true });
+    }
     let remain = Math.max(0, Number(t.remainingSec) || 0);
     if (!remain) remain = (durationsOf(t)[t.mode] || 25) * 60;
     api.perform((s) => { s.focusTimer.running = true; s.focusTimer.endsAt = Date.now() + remain * 1000; s.focusTimer.sessionStart = s.focusTimer.sessionStart || Date.now(); });
@@ -844,7 +887,7 @@ function handleTimerCommand(text, state, api) {
   const subjectNow = detectSubject(text, true) || t.subject || 'Biology';
   api.perform((s) => {
     const ft = s.focusTimer;
-    ft.durations = durNext; ft.mode = mode; ft.subject = subjectNow;
+    ft.durations = durNext; ft.mode = mode; ft.subject = subjectNow; ft.countUp = false; ft.elapsedSec = 0;
     ft.running = true; ft.endsAt = Date.now() + mins * 60 * 1000; ft.sessionStart = Date.now(); ft.remainingSec = mins * 60;
   });
   if (api.getView && api.getView() !== 'study') api.navigate('study');

@@ -655,7 +655,9 @@ function openBookForReading(bookId) {
       get: focusTimerSnapshot,
       toggle: focusTimerToggle,
       reset: focusTimerReset,
-      setMinutes: focusTimerSetMinutes
+      setMinutes: focusTimerSetMinutes,
+      setCountUp: focusTimerSetCountUp,
+      finish: focusTimerFinish
     }
   });
 }
@@ -761,13 +763,21 @@ function timerRemaining(t) {
 function focusDurations(t = state.focusTimer) {
   return { focus: 25, deep: 50, break: 5, custom: 30, ...(t?.durations || {}) };
 }
+function focusTimerElapsed(t = state.focusTimer) {
+  if (!t) return 0;
+  if (t.running && t.sessionStart) return Math.max(0, Math.floor((Date.now() - t.sessionStart) / 1000));
+  return Math.max(0, Number(t.elapsedSec) || 0);
+}
 function focusTimerSnapshot() {
   const t = state.focusTimer || {};
   const durations = focusDurations(t);
   const mode = ['focus', 'deep', 'break', 'custom'].includes(t.mode) ? t.mode : 'focus';
+  const countUp = !!t.countUp;
   return {
     running: !!t.running,
-    remainingSec: timerRemaining(t),
+    countUp,
+    remainingSec: countUp ? 0 : timerRemaining(t),
+    elapsedSec: countUp ? focusTimerElapsed(t) : 0,
     minutes: Math.max(1, Number(durations[mode]) || 25),
     mode,
     subject: t.subject || ''
@@ -776,12 +786,26 @@ function focusTimerSnapshot() {
 function focusTimerToggle() {
   const t = state.focusTimer;
   if (t.running) {
-    t.remainingSec = Math.max(0, Math.ceil(((t.endsAt || 0) - Date.now()) / 1000));
-    t.running = false; t.endsAt = null;
+    if (t.countUp) {
+      t.elapsedSec = focusTimerElapsed(t);
+      t.sessionStart = null;
+    } else {
+      t.remainingSec = Math.max(0, Math.ceil(((t.endsAt || 0) - Date.now()) / 1000));
+      t.endsAt = null;
+    }
+    t.running = false;
   } else {
-    const durations = focusDurations(t);
-    if (!t.remainingSec || t.remainingSec <= 0) t.remainingSec = (durations[t.mode] || 25) * 60;
-    t.running = true; t.endsAt = Date.now() + t.remainingSec * 1000; t.sessionStart = Date.now();
+    if (t.countUp) {
+      t.sessionStart = Date.now() - Math.max(0, Number(t.elapsedSec) || 0) * 1000;
+      t.endsAt = null;
+      t.remainingSec = 0;
+    } else {
+      const durations = focusDurations(t);
+      if (!t.remainingSec || t.remainingSec <= 0) t.remainingSec = (durations[t.mode] || 25) * 60;
+      t.endsAt = Date.now() + t.remainingSec * 1000;
+      t.sessionStart = Date.now();
+    }
+    t.running = true;
   }
   saveState(state);
   return focusTimerSnapshot();
@@ -790,7 +814,9 @@ function focusTimerReset() {
   const t = state.focusTimer;
   const durations = focusDurations(t);
   t.running = false; t.endsAt = null; t.sessionStart = null;
-  t.remainingSec = (durations[t.mode] || (t.mode === 'custom' ? durations.custom : 25)) * 60;
+  t.elapsedSec = 0;
+  if (t.countUp) t.remainingSec = 0;
+  else t.remainingSec = (durations[t.mode] || (t.mode === 'custom' ? durations.custom : 25)) * 60;
   saveState(state);
   return focusTimerSnapshot();
 }
@@ -799,47 +825,27 @@ function focusTimerSetMinutes(raw) {
   const t = state.focusTimer;
   t.durations = focusDurations(t);
   t.durations.custom = minutes;
-  t.mode = 'custom'; t.running = false; t.endsAt = null; t.sessionStart = null; t.remainingSec = minutes * 60;
+  t.mode = 'custom'; t.countUp = false; t.elapsedSec = 0;
+  t.running = false; t.endsAt = null; t.sessionStart = null; t.remainingSec = minutes * 60;
   saveState(state);
   return focusTimerSnapshot();
 }
-function updateTimerDom() {
+function focusTimerSetCountUp(on = true) {
   const t = state.focusTimer;
-  if (!t || !t.running) return;
-  const remain = timerRemaining(t);
-  const display = document.getElementById('timer-display');
-  if (display) display.textContent = formatClock(remain);
-  const fill = document.getElementById('timer-ring-fill');
-  if (fill) {
+  const next = !!on;
+  if (!!t.countUp === next) return focusTimerSnapshot();
+  t.running = false; t.endsAt = null; t.sessionStart = null;
+  t.countUp = next;
+  t.elapsedSec = 0;
+  if (next) t.remainingSec = 0;
+  else {
     const durations = focusDurations(t);
-    const total = (durations[t.mode] || 25) * 60;
-    const p = total ? 1 - remain / total : 0;
-    fill.setAttribute('stroke-dashoffset', (TIMER_C * (1 - clamp(p, 0, 1))).toFixed(2));
+    t.remainingSec = (durations[t.mode] || 25) * 60;
   }
+  saveState(state);
+  return focusTimerSnapshot();
 }
-
-function tickTimer() {
-  const t = state.focusTimer;
-  if (!t || !t.running || !t.endsAt) return;
-  if (t.endsAt - Date.now() > 0) { updateTimerDom(); return; }
-  completeTimerSession();
-}
-
-function completeTimerSession() {
-  const t = state.focusTimer;
-  if (!t || !t.running) return;
-  const mode = t.mode || 'focus';
-  const durations = focusDurations(t);
-  const minutes = durations[mode] || 25;
-  const subject = t.subject || 'Biology';
-  t.running = false; t.endsAt = null; t.remainingSec = minutes * 60; t.sessionStart = null;
-  if (mode === 'break') {
-    t.mode = 'focus'; t.remainingSec = (durations.focus || 25) * 60;
-    saveState(state);
-    renderApp({ preserveScroll: true });
-    toast('Break is over — come back when you are ready.', 'sunrise');
-    return;
-  }
+function logFocusSession({ minutes, subject, mode }) {
   const session = { id: uid('s'), date: todayKey(), minutes, subject, mode, completedAt: Date.now() };
   const res = perform((s) => { s.studySessions.push(session); }, { active: true, xp: 80, key: `study:${session.id}`, deferLevelUp: true });
   ui.pendingLevelUp = null;
@@ -852,10 +858,65 @@ function completeTimerSession() {
   // Never cover a dialog or the book reader; show the celebration when they close.
   if (ui.modal || isReaderOpen()) {
     ui.pendingFocusDone = info;
-    toast(`${minutes} minutes complete · +80 XP`, 'sparkle');
+    toast(`${minutes} minute${minutes === 1 ? '' : 's'} complete · +80 XP`, 'sparkle');
   } else {
     showFocusDone(info);
   }
+  return info;
+}
+function focusTimerFinish() {
+  const t = state.focusTimer;
+  if (!t.countUp) return { minutes: 0 };
+  const elapsed = focusTimerElapsed(t);
+  if (elapsed < 60) { toast('Count up for at least 1 minute to log a session.', 'info'); return { minutes: 0 }; }
+  const minutes = Math.max(1, Math.round(elapsed / 60));
+  const subject = t.subject || 'Biology';
+  const mode = t.mode === 'deep' ? 'deep' : 'focus';
+  t.running = false; t.endsAt = null; t.sessionStart = null; t.elapsedSec = 0; t.remainingSec = 0;
+  logFocusSession({ minutes, subject, mode });
+  return { minutes, subject, mode };
+}
+function updateTimerDom() {
+  const t = state.focusTimer;
+  if (!t || !t.running) return;
+  const remain = t.countUp ? focusTimerElapsed(t) : timerRemaining(t);
+  const display = document.getElementById('timer-display');
+  if (display) display.textContent = formatClock(remain);
+  const fill = document.getElementById('timer-ring-fill');
+  if (fill) {
+    if (t.countUp) { fill.setAttribute('stroke-dashoffset', TIMER_C.toFixed(2)); return; }
+    const durations = focusDurations(t);
+    const total = (durations[t.mode] || 25) * 60;
+    const p = total ? 1 - remain / total : 0;
+    fill.setAttribute('stroke-dashoffset', (TIMER_C * (1 - clamp(p, 0, 1))).toFixed(2));
+  }
+}
+
+function tickTimer() {
+  const t = state.focusTimer;
+  if (!t || !t.running) return;
+  if (t.countUp) { updateTimerDom(); return; }
+  if (!t.endsAt) return;
+  if (t.endsAt - Date.now() > 0) { updateTimerDom(); return; }
+  completeTimerSession();
+}
+
+function completeTimerSession() {
+  const t = state.focusTimer;
+  if (!t || !t.running || t.countUp) return;
+  const mode = t.mode || 'focus';
+  const durations = focusDurations(t);
+  const minutes = durations[mode] || 25;
+  const subject = t.subject || 'Biology';
+  t.running = false; t.endsAt = null; t.remainingSec = minutes * 60; t.sessionStart = null;
+  if (mode === 'break') {
+    t.mode = 'focus'; t.remainingSec = (durations.focus || 25) * 60;
+    saveState(state);
+    renderApp({ preserveScroll: true });
+    toast('Break is over — come back when you are ready.', 'sunrise');
+    return;
+  }
+  logFocusSession({ minutes, subject, mode });
 }
 
 function showFocusDone(info = {}) {
@@ -865,8 +926,8 @@ function showFocusDone(info = {}) {
     html: modalShell(`<div class="focus-done-card">
       <div class="focus-done-burst">${icon('sparkle')}</div>
       <span class="eyebrow">${mode === 'deep' ? 'Deep work complete' : 'Focus session complete'}</span>
-      <h2 id="modal-title" class="serif">${minutes} minutes, fully yours.</h2>
-      <p>You stayed with <strong>${esc(subject)}</strong> for ${minutes} minutes. That kind of attention adds up.</p>
+      <h2 id="modal-title" class="serif">${minutes} minute${minutes === 1 ? '' : 's'}, fully yours.</h2>
+      <p>You stayed with <strong>${esc(subject)}</strong> for ${minutes} minute${minutes === 1 ? '' : 's'}. That kind of attention adds up.</p>
       <div class="focus-reward-row"><span class="focus-reward">${icon('sparkle', 'ic-sm')} +80 XP</span><span class="focus-reward ghost">${esc(subject)} · ${minutes} min</span></div>
       ${leveled ? `<p class="focus-levelup">${icon('flower', 'ic-sm')} A new bloom — you reached <strong>Level ${levelNumber} · ${esc(levelName)}</strong>.</p>` : ''}
       <div class="modal-actions center"><button class="btn btn-soft" data-action="focus-take-break">${icon('wind', 'ic-sm')} Take a 5-minute break</button><button class="btn btn-primary" data-action="close-modal">Lovely, I'm done</button></div>
@@ -1086,17 +1147,17 @@ const actions = {
   'w-photo-remove': () => { syncWorkoutDraftFromDom(); ui.workoutDraft.photo = ''; renderModal(); },
   'focus-take-break': () => {
     const t = state.focusTimer;
-    const durations = { focus: 25, deep: 50, break: 5, custom: 30, ...(t.durations || {}) };
-    t.mode = 'break'; t.running = false; t.endsAt = null; t.remainingSec = (durations.break || 5) * 60;
+    const durations = focusDurations(t);
+    t.mode = 'break'; t.countUp = false; t.elapsedSec = 0; t.running = false; t.endsAt = null; t.remainingSec = (durations.break || 5) * 60;
     dismissModal(); saveState(state); navigate('study');
   },
 
   /* study */
   'study-mode': (d) => {
     const t = state.focusTimer;
-    const durations = { focus: 25, deep: 50, break: 5, custom: 30, ...(t.durations || {}) };
+    const durations = focusDurations(t);
     const mode = ['focus', 'deep', 'break', 'custom'].includes(d.mode) ? d.mode : 'focus';
-    t.mode = mode; t.running = false; t.endsAt = null; t.remainingSec = (durations[mode] || 25) * 60; t.sessionStart = null;
+    t.mode = mode; t.countUp = false; t.elapsedSec = 0; t.running = false; t.endsAt = null; t.remainingSec = (durations[mode] || 25) * 60; t.sessionStart = null;
     saveState(state); renderApp({ preserveScroll: true });
   },
   'timer-toggle': () => {
@@ -1108,6 +1169,14 @@ const actions = {
     renderApp({ preserveScroll: true });
   },
   'timer-custom': () => openModal({ type: 'timer-custom' }),
+  'timer-countup-toggle': () => {
+    focusTimerSetCountUp(!state.focusTimer.countUp);
+    renderApp({ preserveScroll: true });
+  },
+  'timer-finish': () => {
+    focusTimerFinish();
+    renderApp({ preserveScroll: true });
+  },
   'log-study': () => openModal({ type: 'study' }),
 
   /* decks + review */

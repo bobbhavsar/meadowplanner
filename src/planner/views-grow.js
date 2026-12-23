@@ -231,7 +231,12 @@ function requireWeekStart(now) {
 /* ============================================================
    STUDY
    ============================================================ */
+function timerElapsed(t) {
+  if (t?.running && t.sessionStart) return Math.max(0, Math.floor((Date.now() - t.sessionStart) / 1000));
+  return Math.max(0, Number(t?.elapsedSec) || 0);
+}
 function timerRemaining(t) {
+  if (t.countUp) return timerElapsed(t);
   if (t.running && t.endsAt) return Math.max(0, Math.ceil((t.endsAt - Date.now()) / 1000));
   return Math.max(0, Number(t.remainingSec) || 0);
 }
@@ -246,9 +251,11 @@ export function renderStudy(state, ui) {
   const t = state.focusTimer || {};
   const durations = { focus: 25, deep: 50, break: 5, custom: 30, ...(t.durations || {}) };
   const mode = t.mode || 'focus';
-  const totalSec = (durations[mode] || 25) * 60;
+  const countUp = !!t.countUp;
+  const totalSec = countUp ? 0 : (durations[mode] || 25) * 60;
   const remain = timerRemaining(t);
-  const progress = totalSec ? 1 - remain / totalSec : 0;
+  const elapsed = timerElapsed(t);
+  const progress = countUp || !totalSec ? 0 : 1 - remain / totalSec;
   const R = 108, C = 2 * Math.PI * R;
   const sessions = state.studySessions || [];
   const weekMin = weekStudyMinutes(sessions, now);
@@ -258,7 +265,13 @@ export function renderStudy(state, ui) {
   const totalHours = sessions.reduce((n, s) => n + (Number(s.minutes) || 0), 0) / 60;
   const recent = [...sessions].sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0) || (b.date || '').localeCompare(a.date || '')).slice(0, 4);
   const modeLabels = { focus: 'Focus', deep: 'Deep work', break: 'Short break', custom: 'My time' };
-  const isBreak = mode === 'break';
+  const isBreak = mode === 'break' && !countUp;
+  const timerLabel = countUp ? 'Count up' : modeLabels[mode];
+  const timerSub = t.running
+    ? (countUp ? 'Counting up — stay as long as you like.' : 'In session — you’re doing it.')
+    : countUp
+      ? (elapsed > 0 ? 'Paused — finish and log when ready.' : 'No finish line. Stop when you like.')
+      : isBreak ? 'Breathe, stretch, look away.' : 'Small block, full attention.';
 
   const deckCards = (state.decks || []).map((d) => {
     const cards = d.cards || [];
@@ -283,10 +296,10 @@ export function renderStudy(state, ui) {
         <div class="timer-head">
           <div><div class="eyebrow">Focus room</div><h2 class="serif">${isBreak ? 'A little pause.' : 'What deserves your attention?'}</h2></div>
           <div class="seg-control sm" role="tablist" aria-label="Timer mode">
-            <button class="${mode === 'focus' ? 'active' : ''}" data-action="study-mode" data-mode="focus">Focus · ${durations.focus}m</button>
-            <button class="${mode === 'deep' ? 'active' : ''}" data-action="study-mode" data-mode="deep">Deep · ${durations.deep}m</button>
-            <button class="${mode === 'break' ? 'active' : ''}" data-action="study-mode" data-mode="break">Break · ${durations.break}m</button>
-            <button class="${mode === 'custom' ? 'active' : ''}" data-action="study-mode" data-mode="custom">Custom · ${durations.custom}m</button>
+            <button class="${!countUp && mode === 'focus' ? 'active' : ''}" data-action="study-mode" data-mode="focus">Focus · ${durations.focus}m</button>
+            <button class="${!countUp && mode === 'deep' ? 'active' : ''}" data-action="study-mode" data-mode="deep">Deep · ${durations.deep}m</button>
+            <button class="${!countUp && mode === 'break' ? 'active' : ''}" data-action="study-mode" data-mode="break">Break · ${durations.break}m</button>
+            <button class="${!countUp && mode === 'custom' ? 'active' : ''}" data-action="study-mode" data-mode="custom">Custom · ${durations.custom}m</button>
           </div>
         </div>
         <div class="timer-stage">
@@ -295,16 +308,18 @@ export function renderStudy(state, ui) {
               <circle class="timer-track" cx="120" cy="120" r="${R}" stroke-width="9" fill="none"/>
               <circle id="timer-ring-fill" class="timer-fill" cx="120" cy="120" r="${R}" stroke-width="9" fill="none" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C * (1 - Math.max(0, Math.min(1, t.running ? progress : 0)))).toFixed(2)}" transform="rotate(-90 120 120)"/>
             </svg>
-            <div class="timer-center"><span class="eyebrow" id="timer-mode-label">${modeLabels[mode]}</span><strong id="timer-display" class="timer-digits">${formatClock(remain)}</strong><span class="timer-sub" id="timer-sub">${t.running ? 'In session — you’re doing it.' : isBreak ? 'Breathe, stretch, look away.' : 'Small block, full attention.'}</span></div>
+            <div class="timer-center"><span class="eyebrow" id="timer-mode-label">${timerLabel}</span><strong id="timer-display" class="timer-digits">${formatClock(remain)}</strong><span class="timer-sub" id="timer-sub">${timerSub}</span></div>
           </div>
         </div>
         <div class="timer-controls">
           <button class="btn btn-ghost icon-text" data-action="timer-reset" aria-label="Reset timer">${icon('restart', 'ic-sm')} Reset</button>
-          <button class="btn btn-primary btn-lg" id="timer-toggle-btn" data-action="timer-toggle">${t.running ? `${icon('pause', 'ic-sm')} Pause` : `${icon('play', 'ic-sm')} ${isBreak ? 'Start break' : 'Begin focus'}`}</button>
+          <button class="btn btn-primary btn-lg" id="timer-toggle-btn" data-action="timer-toggle">${t.running ? `${icon('pause', 'ic-sm')} Pause` : `${icon('play', 'ic-sm')} ${countUp ? (elapsed > 0 ? 'Resume' : 'Start counting') : isBreak ? 'Start break' : 'Begin focus'}`}</button>
+          <button class="btn btn-ghost icon-text" data-action="timer-countup-toggle" aria-pressed="${countUp ? 'true' : 'false'}">${icon('timer', 'ic-sm')} ${countUp ? 'Countdown' : 'Count up'}</button>
+          ${countUp ? `<button class="btn btn-soft icon-text" data-action="timer-finish">${icon('check', 'ic-sm')} Finish &amp; log</button>` : ''}
           <button class="btn btn-ghost icon-text" data-action="timer-custom">${icon('timer', 'ic-sm')} Set my time</button>
           <label class="timer-subject"><span class="sr-only">Subject</span>${icon('study', 'ic-xs')}<select id="focus-subject" aria-label="Subject for this focus session">${STUDY_SUBJECTS.map((s) => `<option ${s === (t.subject || 'Biology') ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
         </div>
-        <p class="timer-note">${isBreak ? 'Breaks do not earn XP — they are their own reward.' : `Finish a focus or deep-work session to earn <strong>+80 XP</strong>. Your timer keeps going while you wander.`}</p>
+        <p class="timer-note">${countUp ? 'Count up as long as you like. Pause, then choose <strong>Finish &amp; log</strong> to save your session (+80 XP) after at least 1 minute.' : isBreak ? 'Breaks do not earn XP — they are their own reward.' : `Finish a focus or deep-work session to earn <strong>+80 XP</strong>. Your timer keeps going while you wander.`}</p>
       </section>
 
       <section class="card study-stats-card">

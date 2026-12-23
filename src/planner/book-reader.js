@@ -1,10 +1,13 @@
 // Meadow Planner — in-app PDF book reader.
-// Uploads are inspected with PDF.js (bundled in assets/pdfjs) and rendered
-// one page at a time, so large books stay light on memory.
+// Uploads are inspected with PDF.js (bundled in assets/pdfjs). Pages are
+// rendered lazily in a continuous scroll, like a normal PDF viewer, so large
+// books stay light on memory while you scroll, pan and zoom.
 import { icon, esc, clamp } from './core.js';
 import { getBookPdf } from './book-storage.js';
 
-const ZOOM_STEPS = [1, 1.25, 1.5, 1.75, 2, 2.5, 3];
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 5;
+const ZOOM_STEP = 1.25;
 const TIMER_PRESETS = [10, 15, 25, 45, 60];
 const DEFAULT_TIMER_MIN = 25;
 const MAX_CANVAS_PIXELS = 20_000_000;
@@ -117,13 +120,14 @@ export function openBookReader(book, hooks = {}) {
   overlay.setAttribute('aria-modal', 'true');
   overlay.setAttribute('aria-label', `Reading ${book.title || 'your book'}`);
   const initialTimer = hooks.timer?.get?.() || { running: false, remainingSec: DEFAULT_TIMER_MIN * 60, minutes: DEFAULT_TIMER_MIN };
+  const initialTimerText = formatTimer(initialTimer.countUp ? initialTimer.elapsedSec : initialTimer.remainingSec);
   overlay.innerHTML = `
     <header class="reader-top">
       <button type="button" class="reader-close" data-reader="close" aria-label="Close reader and return to books" title="Back to books (Esc)">${icon('chevronLeft', 'ic-sm')}<span>Books</span></button>
       <div class="reader-title"><strong>${esc(book.title || 'Untitled')}</strong>${book.author ? `<span>${esc(book.author)}</span>` : ''}</div>
       <div class="reader-timer" aria-label="Study timer">
         <button type="button" class="reader-timer-btn ${initialTimer.running ? 'is-running' : ''}" data-reader="timer-toggle" aria-label="${initialTimer.running ? 'Pause study timer' : 'Start study timer'}" title="Start or pause your Study timer">${icon(initialTimer.running ? 'pause' : 'play', 'ic-sm')}</button>
-        <button type="button" class="reader-timer-time ${initialTimer.running ? 'is-running' : ''}" data-reader="timer-menu" aria-haspopup="true" aria-expanded="false" title="Study timer">${formatTimer(initialTimer.remainingSec)}</button>
+        <button type="button" class="reader-timer-time ${initialTimer.running ? 'is-running' : ''}" data-reader="timer-menu" aria-haspopup="true" aria-expanded="false" title="Study timer">${initialTimerText}</button>
         <div class="reader-timer-pop" role="menu" hidden>
           <div class="rtp-label">Study timer length</div>
           <div class="rtp-grid">
@@ -136,27 +140,29 @@ export function openBookReader(book, hooks = {}) {
               <button type="submit">Set</button>
             </div>
           </form>
+          <button type="button" role="menuitem" data-reader="timer-countup">Count up</button>
+          <button type="button" role="menuitem" data-reader="timer-finish" hidden>Finish &amp; log</button>
           <button type="button" role="menuitem" data-reader="timer-reset">Restart timer</button>
         </div>
       </div>
     </header>
     <main class="reader-stage" id="reader-stage" aria-label="Book pages">
-      <button type="button" class="reader-side prev" data-reader="prev" aria-label="Previous page" title="Previous page (←)">${icon('chevronLeft')}</button>
-      <div class="reader-page-wrap">
-        <canvas id="reader-canvas" class="reader-canvas" aria-label="Book page"></canvas>
+      <div class="reader-scroll" id="reader-scroll">
+        <div class="reader-pages" id="reader-pages"></div>
       </div>
       <div class="reader-loading" id="reader-loading">
         <span class="reader-spinner" aria-hidden="true"></span>
         <span id="reader-loading-text">Opening your book…</span>
       </div>
       <div class="reader-error" id="reader-error" hidden></div>
+      <button type="button" class="reader-side prev" data-reader="prev" aria-label="Previous page" title="Previous page (←)">${icon('chevronLeft')}</button>
       <button type="button" class="reader-side next" data-reader="next" aria-label="Next page" title="Next page (→)">${icon('chevronRight')}</button>
     </main>
     <footer class="reader-bottom">
       <div class="reader-progress" aria-hidden="true"><span id="reader-progress-bar"></span></div>
       <div class="reader-zoom" role="group" aria-label="Zoom">
         <button type="button" data-reader="zoom-out" aria-label="Zoom out" title="Zoom out (−)">${icon('minus', 'ic-xs')}</button>
-        <button type="button" class="reader-zoom-label" data-reader="zoom-reset" title="Fit page to the screen">Fit</button>
+        <button type="button" class="reader-zoom-label" data-reader="zoom-reset" title="Fit page width">Fit</button>
         <button type="button" data-reader="zoom-in" aria-label="Zoom in" title="Zoom in (+)">${icon('plus', 'ic-xs')}</button>
       </div>
       <input type="range" id="reader-slider" class="reader-slider" min="1" max="1" value="1" step="1" aria-label="Page slider" disabled>
@@ -175,7 +181,8 @@ export function openBookReader(book, hooks = {}) {
 
   const els = {
     stage: overlay.querySelector('#reader-stage'),
-    canvas: overlay.querySelector('#reader-canvas'),
+    scroll: overlay.querySelector('#reader-scroll'),
+    pages: overlay.querySelector('#reader-pages'),
     loading: overlay.querySelector('#reader-loading'),
     loadingText: overlay.querySelector('#reader-loading-text'),
     error: overlay.querySelector('#reader-error'),
@@ -187,6 +194,8 @@ export function openBookReader(book, hooks = {}) {
     timerTime: overlay.querySelector('.reader-timer-time'),
     timerPop: overlay.querySelector('.reader-timer-pop'),
     timerCustom: overlay.querySelector('#reader-timer-custom'),
+    timerCountUp: overlay.querySelector('[data-reader="timer-countup"]'),
+    timerFinish: overlay.querySelector('[data-reader="timer-finish"]'),
     zoomLabel: overlay.querySelector('.reader-zoom-label')
   };
 
@@ -199,16 +208,22 @@ export function openBookReader(book, hooks = {}) {
     page: 1,
     startPage: 1,
     furthest: 0,
-    renderedPage: 0,
-    renderTask: null,
-    renderToken: 0,
     zoom: 1,
-    error: null
+    baseW: 600,
+    baseH: 800,
+    pageStates: new Map(),
+    observer: null,
+    firstRendered: false,
+    error: null,
+    scrollRaf: 0,
+    visibleTimer: null,
+    relayoutTimer: null,
+    programmaticScrollUntil: 0
   };
 
   const cleanups = [];
-  let resizeTimer = null;
 
+  /* ---------------- Study timer (shared) ---------------- */
   function timerSnapshot() {
     return hooks.timer?.get?.() || { running: false, remainingSec: DEFAULT_TIMER_MIN * 60, minutes: DEFAULT_TIMER_MIN };
   }
@@ -217,15 +232,22 @@ export function openBookReader(book, hooks = {}) {
     if (state.closed) return;
     const snap = timerSnapshot();
     const running = !!snap.running;
+    const countUp = !!snap.countUp;
     els.timerToggle.innerHTML = icon(running ? 'pause' : 'play', 'ic-sm');
     els.timerToggle.setAttribute('aria-label', running ? 'Pause study timer' : 'Start study timer');
     els.timerToggle.classList.toggle('is-running', running);
-    els.timerTime.textContent = formatTimer(snap.remainingSec);
+    els.timerTime.textContent = formatTimer(countUp ? snap.elapsedSec : snap.remainingSec);
     els.timerTime.classList.toggle('is-running', running);
+    els.timerTime.classList.toggle('is-counting-up', countUp);
     const minutes = Math.max(1, Number(snap.minutes) || 0);
     overlay.querySelectorAll('[data-reader="timer-preset"]').forEach((b) => {
-      b.classList.toggle('active', Number(b.dataset.min) === minutes);
+      b.classList.toggle('active', !countUp && Number(b.dataset.min) === minutes);
     });
+    if (els.timerCountUp) {
+      els.timerCountUp.classList.toggle('active', countUp);
+      els.timerCountUp.textContent = countUp ? 'Counting up' : 'Count up';
+    }
+    if (els.timerFinish) els.timerFinish.hidden = !countUp;
   }
 
   function closeTimerMenu() {
@@ -244,7 +266,6 @@ export function openBookReader(book, hooks = {}) {
       updateTimerUi();
     }
   }
-
   function setTimerMinutes(value) {
     const minutes = Math.round(Number(value) || 0);
     if (!Number.isFinite(minutes) || minutes < 1 || minutes > 600) return;
@@ -253,10 +274,90 @@ export function openBookReader(book, hooks = {}) {
     updateTimerUi();
   }
 
+  /* ---------------- Zoom + continuous page layout ---------------- */
+  function scrollPadding() {
+    const cs = getComputedStyle(els.scroll);
+    return {
+      left: parseFloat(cs.paddingLeft) || 0,
+      right: parseFloat(cs.paddingRight) || 0,
+      top: parseFloat(cs.paddingTop) || 0,
+      bottom: parseFloat(cs.paddingBottom) || 0
+    };
+  }
+  function fitWidth() {
+    const pad = scrollPadding();
+    return Math.max(160, els.scroll.clientWidth - pad.left - pad.right);
+  }
+  function applyPageSize(ps) {
+    const avail = fitWidth();
+    ps.cssW = Math.max(1, Math.round(avail * state.zoom));
+    ps.cssH = Math.max(1, Math.round(ps.cssW * (ps.baseH / ps.baseW)));
+    ps.el.style.width = `${ps.cssW}px`;
+    ps.el.style.height = `${ps.cssH}px`;
+    if (ps.canvas) {
+      ps.canvas.style.width = `${ps.cssW}px`;
+      ps.canvas.style.height = `${ps.cssH}px`;
+    }
+  }
+  function refreshTops() {
+    const scrollRect = els.scroll.getBoundingClientRect();
+    const origin = scrollRect.top - els.scroll.scrollTop;
+    for (const ps of state.pageStates.values()) {
+      const r = ps.el.getBoundingClientRect();
+      ps.contentTop = r.top - origin;
+      ps.contentBottom = ps.contentTop + r.height;
+    }
+  }
+  function layoutAll() {
+    for (const ps of state.pageStates.values()) applyPageSize(ps);
+    refreshTops();
+  }
   function updateZoomUi() {
-    els.zoomLabel.textContent = state.zoom === 1 ? 'Fit' : `${Math.round(state.zoom * 100)}%`;
+    els.zoomLabel.textContent = Math.abs(state.zoom - 1) < 0.005 ? 'Fit' : `${Math.round(state.zoom * 100)}%`;
+  }
+  function invalidateRenderedPages() {
+    for (const ps of state.pageStates.values()) {
+      if (ps.task) { try { ps.task.cancel(); } catch { /* ignore */ } ps.task = null; }
+      ps.token = (ps.token || 0) + 1;
+      ps.rendering = false;
+      if (ps.rendered) ps.rendered = false;
+    }
+  }
+  function applyZoom(nextZoom, anchor = null) {
+    const target = clamp(Number(nextZoom) || 1, ZOOM_MIN, ZOOM_MAX);
+    const newZoom = Math.round(target * 1000) / 1000;
+    if (Math.abs(newZoom - state.zoom) < 0.001) { updateZoomUi(); return; }
+    if (!state.doc) { state.zoom = newZoom; updateZoomUi(); return; }
+    const scrollRect = els.scroll.getBoundingClientRect();
+    const hasAnchor = anchor && Number.isFinite(anchor.clientX) && Number.isFinite(anchor.clientY);
+    const ax = hasAnchor ? anchor.clientX : scrollRect.left + scrollRect.width / 2;
+    const ay = hasAnchor ? anchor.clientY : scrollRect.top + scrollRect.height / 2;
+    const pagesRectBefore = els.pages.getBoundingClientRect();
+    const ratio = newZoom / state.zoom;
+    const cx = ax - pagesRectBefore.left;
+    const cy = ay - pagesRectBefore.top;
+    invalidateRenderedPages();
+    state.zoom = newZoom;
+    layoutAll();
+    const pagesRectAfter = els.pages.getBoundingClientRect();
+    const dx = pagesRectAfter.left - (ax - cx * ratio);
+    const dy = pagesRectAfter.top - (ay - cy * ratio);
+    els.scroll.scrollLeft += dx;
+    els.scroll.scrollTop += dy;
+    updateZoomUi();
+    scheduleVisibleRender();
+    onScroll();
+  }
+  function zoomBy(direction) {
+    const next = direction > 0 ? state.zoom * ZOOM_STEP : state.zoom / ZOOM_STEP;
+    applyZoom(next, null);
+  }
+  function zoomReset() {
+    if (Math.abs(state.zoom - 1) < 0.001) return;
+    applyZoom(1, null);
   }
 
+  /* ---------------- Page rendering ---------------- */
   function updatePageUi() {
     const total = state.total || 0;
     const page = clamp(state.page || 1, 1, Math.max(1, total));
@@ -279,123 +380,229 @@ export function openBookReader(book, hooks = {}) {
   function showError(message) {
     state.error = message;
     els.loading.hidden = true;
-    els.canvas.classList.remove('is-ready');
     els.error.hidden = false;
     els.error.innerHTML = `<span class="reader-error-ico">${icon('info')}</span><strong>Couldn’t open this book</strong><p>${esc(message)}</p><button type="button" class="btn btn-soft btn-sm" data-reader="close">Back to books</button>`;
     hooks.onError?.(message);
   }
 
-  async function renderCurrent() {
-    if (state.closed || !state.doc) return;
-    const token = ++state.renderToken;
-    const pageNum = state.page;
-    if (state.renderTask) {
-      try { state.renderTask.cancel(); } catch { /* ignore */ }
-      state.renderTask = null;
+  function pageAtScroll() {
+    const marker = els.scroll.scrollTop + 40;
+    let chosen = 1;
+    for (const [num, ps] of state.pageStates) {
+      if (ps.contentTop <= marker) chosen = num;
+      else break;
     }
-    let page;
-    try {
-      page = await state.doc.getPage(pageNum);
-    } catch (err) {
-      if (!state.closed && token === state.renderToken && err?.name !== 'RenderingCancelledException') {
-        console.warn('Could not load page:', err);
+    return chosen;
+  }
+
+  function scrollToPage(num) {
+    const ps = state.pageStates.get(num);
+    if (!ps) return;
+    const padTop = scrollPadding().top;
+    const top = Math.max(0, ps.contentTop - padTop);
+    state.programmaticScrollUntil = Date.now() + 200;
+    els.scroll.scrollLeft = 0;
+    els.scroll.scrollTop = top;
+  }
+
+  function onScroll() {
+    if (state.closed || !state.doc || state.scrollRaf) return;
+    state.scrollRaf = requestAnimationFrame(() => {
+      state.scrollRaf = 0;
+      if (state.closed || !state.doc) return;
+      if (Date.now() < state.programmaticScrollUntil) return;
+      const page = pageAtScroll();
+      if (page === state.page) return;
+      state.page = page;
+      updatePageUi();
+      if (page > state.furthest) {
+        state.furthest = page;
+        hooks.onPage?.(page, state.total);
       }
-      return;
-    }
-    if (state.closed || token !== state.renderToken) return;
-
-    const baseVp = page.getViewport({ scale: 1 });
-    const cs = getComputedStyle(els.stage);
-    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
-    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-    const availW = Math.max(160, els.stage.clientWidth - padX);
-    const availH = Math.max(160, els.stage.clientHeight - padY);
-    const fitScale = Math.min(availW / baseVp.width, availH / baseVp.height);
-    const scale = fitScale * state.zoom;
-    const cssW = Math.max(1, Math.floor(baseVp.width * scale));
-    const cssH = Math.max(1, Math.floor(baseVp.height * scale));
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    let pixelScale = scale * dpr;
-    const pixels = baseVp.width * pixelScale * baseVp.height * pixelScale;
-    if (pixels > MAX_CANVAS_PIXELS) pixelScale *= Math.sqrt(MAX_CANVAS_PIXELS / pixels);
-    const vp = page.getViewport({ scale: pixelScale });
-
-    const canvas = els.canvas;
-    canvas.width = Math.max(1, Math.floor(vp.width));
-    canvas.height = Math.max(1, Math.floor(vp.height));
-    canvas.style.width = `${cssW}px`;
-    canvas.style.height = `${cssH}px`;
-    const ctx = canvas.getContext('2d', { alpha: false });
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    const task = page.render({ canvasContext: ctx, viewport: vp });
-    state.renderTask = task;
-    try {
-      await task.promise;
-    } catch (err) {
-      if (err?.name !== 'RenderingCancelledException' && !state.closed && token === state.renderToken) {
-        console.warn('Could not draw page:', err);
-      }
-      return;
-    }
-    if (state.closed || token !== state.renderToken) return;
-    state.renderTask = null;
-    state.renderedPage = pageNum;
-    try { page.cleanup(); } catch { /* ignore */ }
-    els.loading.hidden = true;
-    els.error.hidden = true;
-    canvas.classList.add('is-ready');
-    els.stage.classList.add('is-ready');
+    });
   }
 
   function goTo(next) {
     if (!state.doc || state.error) return;
     const target = clamp(Math.round(Number(next) || 1), 1, state.total);
-    const same = target === state.page && state.renderedPage === target;
     state.page = target;
-    state.furthest = Math.max(state.furthest || 0, target);
-    updatePageUi();
-    if (!same) {
+    if (target > state.furthest) {
+      state.furthest = target;
       hooks.onPage?.(target, state.total);
-      renderCurrent();
     }
+    updatePageUi();
+    scrollToPage(target);
+    renderAround(target);
   }
 
   function stepPage(delta) {
     if (!state.doc || state.error) return;
-    const target = state.page + delta;
-    if (target < 1 || target > state.total) return;
+    const target = clamp((state.page || 1) + delta, 1, state.total);
+    if (target === state.page) return;
     goTo(target);
   }
 
-  function zoomBy(direction) {
-    const idx = ZOOM_STEPS.findIndex((z) => Math.abs(z - state.zoom) < 0.001);
-    const cur = idx === -1 ? 0 : idx;
-    const next = ZOOM_STEPS[clamp(cur + direction, 0, ZOOM_STEPS.length - 1)];
-    if (next === state.zoom) return;
-    state.zoom = next;
-    updateZoomUi();
-    renderCurrent();
-  }
-  function zoomReset() {
-    if (state.zoom === 1) return;
-    state.zoom = 1;
-    updateZoomUi();
-    renderCurrent();
+  function scrollByScreen(direction) {
+    if (!state.doc || state.error) return;
+    els.scroll.scrollBy({ top: direction * els.scroll.clientHeight * 0.85, behavior: 'smooth' });
   }
 
-  function scheduleRerender() {
+  function scheduleVisibleRender() {
     if (state.closed || !state.doc) return;
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => {
-      if (!state.closed && state.doc) renderCurrent();
-    }, 90);
+    clearTimeout(state.visibleTimer);
+    state.visibleTimer = setTimeout(() => {
+      state.visibleTimer = null;
+      if (!state.closed && state.doc) renderNearby();
+    }, 50);
+  }
+
+  function renderNearby() {
+    if (state.closed || !state.doc) return;
+    const margin = els.scroll.clientHeight * 0.9;
+    const top = els.scroll.scrollTop - margin;
+    const bottom = els.scroll.scrollTop + els.scroll.clientHeight + margin;
+    for (const [num, ps] of state.pageStates) {
+      if (ps.contentBottom >= top && ps.contentTop <= bottom) renderPage(num);
+    }
+  }
+
+  function renderAround(num) {
+    for (let i = Math.max(1, num - 1); i <= Math.min(state.total, num + 1); i++) renderPage(i);
+  }
+
+  function releasePage(ps) {
+    if (ps.task) { try { ps.task.cancel(); } catch { /* ignore */ } ps.task = null; }
+    ps.token = (ps.token || 0) + 1;
+    ps.rendering = false;
+    if (ps.canvas) { ps.canvas.remove(); ps.canvas = null; }
+    ps.rendered = false;
+    ps.el.classList.remove('is-rendered');
+  }
+
+  async function renderPage(num) {
+    const doc = state.doc;
+    const ps = state.pageStates.get(num);
+    if (!doc || !ps || state.closed || ps.rendered || ps.rendering) return;
+    ps.rendering = true;
+    const token = (ps.token || 0) + 1;
+    ps.token = token;
+    let page = null;
+    try {
+      page = await doc.getPage(num);
+      if (state.closed || state.doc !== doc || ps.token !== token) return;
+      const baseVp = page.getViewport({ scale: 1 });
+      if (Math.abs(baseVp.width - ps.baseW) > 0.5 || Math.abs(baseVp.height - ps.baseH) > 0.5) {
+        ps.baseW = baseVp.width;
+        ps.baseH = baseVp.height;
+        applyPageSize(ps);
+        refreshTops();
+      }
+      if (!ps.canvas) {
+        const c = document.createElement('canvas');
+        c.className = 'reader-canvas';
+        c.setAttribute('aria-label', `Page ${num}`);
+        ps.el.appendChild(c);
+        ps.canvas = c;
+      }
+      const cssW = ps.cssW;
+      const cssH = ps.cssH;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let pixelScale = (cssW / baseVp.width) * dpr;
+      let pxW = Math.max(1, Math.floor(baseVp.width * pixelScale));
+      let pxH = Math.max(1, Math.floor(baseVp.height * pixelScale));
+      if (pxW * pxH > MAX_CANVAS_PIXELS) pixelScale *= Math.sqrt(MAX_CANVAS_PIXELS / (pxW * pxH));
+      const vp = page.getViewport({ scale: pixelScale });
+      const canvas = ps.canvas;
+      canvas.width = Math.max(1, Math.floor(vp.width));
+      canvas.height = Math.max(1, Math.floor(vp.height));
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+      const ctx = canvas.getContext('2d', { alpha: false });
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const task = page.render({ canvasContext: ctx, viewport: vp });
+      ps.task = task;
+      try {
+        await task.promise;
+      } catch (err) {
+        if (err?.name !== 'RenderingCancelledException') console.warn('Could not draw page:', err);
+        if (ps.token === token) { ps.rendering = false; ps.task = null; }
+        return;
+      }
+      if (state.closed || state.doc !== doc || ps.token !== token) return;
+      ps.task = null;
+      ps.rendering = false;
+      ps.rendered = true;
+      canvas.classList.add('is-ready');
+      ps.el.classList.add('is-rendered');
+      if (!state.firstRendered) {
+        state.firstRendered = true;
+        els.loading.hidden = true;
+        els.error.hidden = true;
+      }
+    } catch (err) {
+      if (ps.token === token) { ps.rendering = false; ps.task = null; }
+      if (err?.name !== 'RenderingCancelledException') console.warn('Could not draw page:', err);
+    } finally {
+      if (page) { try { page.cleanup(); } catch { /* ignore */ } }
+    }
+  }
+
+  function setupObserver() {
+    if (typeof IntersectionObserver === 'undefined') return;
+    state.observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const num = Number(entry.target.dataset.page);
+        const ps = state.pageStates.get(num);
+        if (!ps) continue;
+        if (entry.isIntersecting) {
+          ps.visible = true;
+          clearTimeout(ps.releaseTimer);
+          ps.releaseTimer = null;
+          if (!ps.rendered && !ps.rendering) renderPage(num);
+        } else {
+          ps.visible = false;
+          clearTimeout(ps.releaseTimer);
+          ps.releaseTimer = setTimeout(() => {
+            ps.releaseTimer = null;
+            if (!state.closed && !ps.visible) releasePage(ps);
+          }, 900);
+        }
+      }
+    }, { root: els.scroll, rootMargin: '80% 0px', threshold: 0.01 });
+    for (const ps of state.pageStates.values()) state.observer.observe(ps.el);
+  }
+
+  function buildPages() {
+    state.pageStates.clear();
+    els.pages.innerHTML = '';
+    const frag = document.createDocumentFragment();
+    for (let num = 1; num <= state.total; num++) {
+      const el = document.createElement('div');
+      el.className = 'reader-page';
+      el.dataset.page = String(num);
+      const ps = {
+        num, el, canvas: null, rendered: false, rendering: false, task: null, token: 0,
+        visible: false, releaseTimer: null, baseW: state.baseW, baseH: state.baseH,
+        cssW: 0, cssH: 0, contentTop: 0, contentBottom: 0
+      };
+      state.pageStates.set(num, ps);
+      frag.appendChild(el);
+    }
+    els.pages.appendChild(frag);
+    layoutAll();
   }
 
   function destroyDoc() {
-    state.renderToken += 1;
-    if (state.renderTask) { try { state.renderTask.cancel(); } catch { /* ignore */ } state.renderTask = null; }
+    if (state.observer) { state.observer.disconnect(); state.observer = null; }
+    clearTimeout(state.visibleTimer);
+    state.visibleTimer = null;
+    for (const ps of state.pageStates.values()) {
+      clearTimeout(ps.releaseTimer);
+      if (ps.task) { try { ps.task.cancel(); } catch { /* ignore */ } ps.task = null; }
+      ps.token = (ps.token || 0) + 1;
+    }
+    state.pageStates.clear();
     if (state.loadingTask) {
       try { state.loadingTask.destroy(); } catch { /* ignore */ }
       state.loadingTask = null;
@@ -409,11 +616,32 @@ export function openBookReader(book, hooks = {}) {
     }
   }
 
+  function scheduleRelayout() {
+    if (state.closed || !state.doc) return;
+    clearTimeout(state.relayoutTimer);
+    state.relayoutTimer = setTimeout(() => {
+      state.relayoutTimer = null;
+      if (state.closed || !state.doc) return;
+      const sc = els.scroll;
+      const maxBefore = sc.scrollHeight - sc.clientHeight;
+      const ratio = maxBefore > 0 ? sc.scrollTop / maxBefore : 0;
+      invalidateRenderedPages();
+      layoutAll();
+      const maxAfter = sc.scrollHeight - sc.clientHeight;
+      sc.scrollTop = ratio * Math.max(0, maxAfter);
+      state.page = pageAtScroll();
+      updatePageUi();
+      scheduleVisibleRender();
+    }, 100);
+  }
+
+  /* ---------------- Close + actions ---------------- */
   function close() {
     if (state.closed) return;
     state.closed = true;
     closeTimerMenu();
-    clearTimeout(resizeTimer);
+    clearTimeout(state.relayoutTimer);
+    if (state.scrollRaf) { cancelAnimationFrame(state.scrollRaf); state.scrollRaf = 0; }
     window.removeEventListener('keydown', onKey, true);
     cleanups.forEach((fn) => { try { fn(); } catch { /* ignore */ } });
     destroyDoc();
@@ -442,6 +670,8 @@ export function openBookReader(book, hooks = {}) {
       case 'timer-toggle': hooks.timer?.toggle?.(); updateTimerUi(); break;
       case 'timer-menu': openTimerMenu(); break;
       case 'timer-preset': hooks.timer?.setMinutes?.(Number(btn?.dataset?.min)); closeTimerMenu(); updateTimerUi(); break;
+      case 'timer-countup': hooks.timer?.setCountUp?.(true); closeTimerMenu(); updateTimerUi(); break;
+      case 'timer-finish': hooks.timer?.finish?.(); closeTimerMenu(); updateTimerUi(); break;
       case 'timer-reset': hooks.timer?.reset?.(); closeTimerMenu(); updateTimerUi(); break;
       default: break;
     }
@@ -472,14 +702,30 @@ export function openBookReader(book, hooks = {}) {
       return;
     }
     if (inField) return;
-    if (e.key === 'ArrowRight' || e.key === 'PageDown' || (e.key === ' ' && tag !== 'button')) {
+    if (e.key === 'ArrowRight') {
       e.preventDefault();
       e.stopImmediatePropagation();
       stepPage(1);
-    } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+    } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
       e.stopImmediatePropagation();
       stepPage(-1);
+    } else if (e.key === 'PageDown' || (e.key === ' ' && !e.shiftKey && tag !== 'button')) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      scrollByScreen(1);
+    } else if (e.key === 'PageUp' || (e.key === ' ' && e.shiftKey)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      scrollByScreen(-1);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      els.scroll.scrollBy({ top: 120, behavior: 'smooth' });
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      els.scroll.scrollBy({ top: -120, behavior: 'smooth' });
     } else if (e.key === 'Home' && state.doc) {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -516,6 +762,23 @@ export function openBookReader(book, hooks = {}) {
     setTimerMinutes(val);
   });
 
+  // Trackpad pinch (Chrome/Firefox send ctrl+wheel; Safari sends gesture events).
+  const onWheel = (e) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.04 : 0.004));
+    applyZoom(state.zoom * factor, { clientX: e.clientX, clientY: e.clientY });
+  };
+  els.scroll.addEventListener('wheel', onWheel, { passive: false });
+  let gestureStartZoom = 1;
+  const onGestureStart = (e) => { e.preventDefault(); gestureStartZoom = state.zoom; };
+  const onGestureChange = (e) => { e.preventDefault(); applyZoom(gestureStartZoom * (Number(e.scale) || 1), { clientX: e.clientX, clientY: e.clientY }); };
+  const onGestureEnd = (e) => { e.preventDefault(); };
+  overlay.addEventListener('gesturestart', onGestureStart, { passive: false });
+  overlay.addEventListener('gesturechange', onGestureChange, { passive: false });
+  overlay.addEventListener('gestureend', onGestureEnd, { passive: false });
+
+  els.scroll.addEventListener('scroll', onScroll, { passive: true });
   els.slider.addEventListener('input', () => { els.pageInput.value = els.slider.value; });
   els.slider.addEventListener('change', () => { if (state.doc) goTo(Number(els.slider.value)); });
   els.pageInput.addEventListener('change', () => { if (state.doc) goTo(Number(els.pageInput.value) || state.page); });
@@ -528,32 +791,13 @@ export function openBookReader(book, hooks = {}) {
   });
   els.pageInput.addEventListener('focus', () => { try { els.pageInput.select(); } catch { /* ignore */ } });
 
-  // Touch swipe to turn pages when the page fits the screen.
-  let touchX = 0;
-  let touchY = 0;
-  els.stage.addEventListener('touchstart', (e) => {
-    if (e.touches.length !== 1) return;
-    touchX = e.touches[0].clientX;
-    touchY = e.touches[0].clientY;
-  }, { passive: true });
-  els.stage.addEventListener('touchend', (e) => {
-    if (state.zoom > 1.01 || !state.doc || state.error) return;
-    const t = e.changedTouches?.[0];
-    if (!t) return;
-    const dx = t.clientX - touchX;
-    const dy = t.clientY - touchY;
-    if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-    if (dx < 0) stepPage(1);
-    else stepPage(-1);
-  }, { passive: true });
-
   window.addEventListener('keydown', onKey, true);
   cleanups.push(() => window.removeEventListener('keydown', onKey, true));
-  window.addEventListener('resize', scheduleRerender);
-  cleanups.push(() => window.removeEventListener('resize', scheduleRerender));
+  window.addEventListener('resize', scheduleRelayout);
+  cleanups.push(() => window.removeEventListener('resize', scheduleRelayout));
   if (typeof ResizeObserver !== 'undefined') {
-    const ro = new ResizeObserver(scheduleRerender);
-    ro.observe(els.stage);
+    const ro = new ResizeObserver(scheduleRelayout);
+    ro.observe(els.scroll);
     cleanups.push(() => ro.disconnect());
   }
 
@@ -566,7 +810,7 @@ export function openBookReader(book, hooks = {}) {
   active = { close, bookId: book.id };
   try { overlay.focus({ preventScroll: true }); } catch { /* ignore */ }
 
-  // Load the PDF and its first page.
+  // Load the PDF, build the scrolling page stack and draw nearby pages.
   (async () => {
     try {
       let rec;
@@ -613,19 +857,39 @@ export function openBookReader(book, hooks = {}) {
         }
         return;
       }
+      state.loadingTask = null;
       if (state.closed) { try { doc.destroy(); } catch { /* ignore */ } return; }
       state.doc = doc;
       state.total = Math.max(1, Number(doc.numPages) || 0);
       state.startPage = clamp(Math.round(Number(book.currentPage) || 1), 1, state.total);
       state.page = state.startPage;
       state.furthest = state.startPage;
+
+      let baseW = 600, baseH = 800;
+      try {
+        const first = await doc.getPage(1);
+        const vp1 = first.getViewport({ scale: 1 });
+        if (vp1.width > 0) baseW = vp1.width;
+        if (vp1.height > 0) baseH = vp1.height;
+        try { first.cleanup(); } catch { /* ignore */ }
+      } catch { /* keep default aspect */ }
+      if (state.closed) return;
+      state.baseW = baseW;
+      state.baseH = baseH;
+
       hooks.onLoad?.({ totalPages: state.total });
+      els.scroll.scrollLeft = 0;
+      els.scroll.scrollTop = 0;
+      buildPages();
       els.slider.disabled = false;
       els.pageInput.disabled = false;
       updatePageUi();
       hooks.onPage?.(state.page, state.total);
-      await renderCurrent();
-      scheduleRerender();
+      scrollToPage(state.page);
+      setupObserver();
+      renderPage(state.page);
+      renderAround(state.page);
+      renderNearby();
     } catch (err) {
       if (!state.closed) {
         console.error('Book reader error:', err);

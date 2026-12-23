@@ -1,5 +1,5 @@
 // Meadow Planner Service Worker — network first, with an offline fallback.
-const CACHE_NAME = 'meadow-planner-v10';
+const CACHE_NAME = 'meadow-planner-v11';
 const ASSETS_TO_CACHE = [
   './',
   './manifest.json',

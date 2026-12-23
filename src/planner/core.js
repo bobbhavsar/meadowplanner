@@ -616,7 +616,7 @@ export function createBlankState(profileOverrides = {}) {
     tasks: [], events: [], habits: [], workouts: [], studySessions: [], decks: [], goals: [],
     journal: [], books: [], booksPagesLog: {}, expenses: [], notes: [], resets: [],
     wellness: { water: {}, sleep: {}, breathing: {} },
-    focusTimer: { mode: 'focus', durations: { focus: 25, deep: 50, break: 5, custom: 30 }, running: false, endsAt: null, remainingSec: 25 * 60, subject: 'Biology', sessionStart: null, timerId: null },
+    focusTimer: { mode: 'focus', durations: { focus: 25, deep: 50, break: 5, custom: 30 }, running: false, endsAt: null, remainingSec: 25 * 60, subject: 'Biology', sessionStart: null, timerId: null, countUp: false, elapsedSec: 0 },
     lastBackupAt: null
   };
 }
