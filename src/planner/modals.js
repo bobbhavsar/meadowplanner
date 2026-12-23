@@ -188,6 +188,17 @@ export function modalStudy() {
     </form>`, { size: 'md' });
 }
 
+/* ---------- Custom timer length ---------- */
+export function modalTimerCustom(durations = {}) {
+  const current = Number(durations.custom) || 30;
+  return modalShell(`
+    ${mHead('Your own pace', 'Set your timer', 'Pick how many minutes you want to focus for. You can change this any time.')}
+    <form data-form="timer-custom-form" class="modal-form" autocomplete="off">
+      <label class="field"><span>Minutes <small>1 to 600</small></span><input name="minutes" type="number" min="1" max="600" step="1" value="${current}" required></label>
+      <div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="close-modal">Cancel</button><button type="submit" class="btn btn-primary">Set timer</button></div>
+    </form>`, { size: 'sm' });
+}
+
 /* ---------- Flashcard review ---------- */
 export function modalReview(state, review) {
   const deck = (state.decks || []).find((d) => d.id === review.deckId);

@@ -10,7 +10,7 @@ import { parseQuickCapture, parseWorkoutFile, sampleWorkoutCsv } from './parsers
 import { renderShell, catPill, MOODS, VIEW_TITLES, moodMeta } from './views-core.js';
 import { renderView } from './views.js';
 import {
-  modalShell, modalQuickAdd, modalTask, modalEvent, modalHabit, modalWorkout, modalImport, modalDeck, modalStudy,
+  modalShell, modalQuickAdd, modalTask, modalEvent, modalHabit, modalWorkout, modalImport, modalDeck, modalStudy, modalTimerCustom,
   modalReview, modalGoal, modalGoalProgress, modalBook, modalExpense, modalBudget, modalNote, modalTrophies,
   modalReset, modalConfirm, modalPhoto
 } from './modals.js';
@@ -168,6 +168,7 @@ function renderModal() {
       case 'import': html = modalImport(ui.importState); break;
       case 'deck': html = modalDeck(ui.deckDraft || { name: '', color: '#6c86a3', cards: [] }, !!ui.deckEditing); break;
       case 'study': html = modalStudy(); break;
+      case 'timer-custom': html = modalTimerCustom(state.focusTimer.durations || {}); break;
       case 'review': html = ui.review ? modalReview(state, ui.review) : ''; break;
       case 'goal': html = modalGoal(payload.id ? state.goals.find((g) => g.id === payload.id) : null); break;
       case 'goal-progress': html = modalGoalProgress(state.goals.find((g) => g.id === payload.id), state.profile.currency); break;
@@ -605,7 +606,7 @@ function updateTimerDom() {
   if (display) display.textContent = formatClock(remain);
   const fill = document.getElementById('timer-ring-fill');
   if (fill) {
-    const durations = t.durations || { focus: 25, deep: 50, break: 5 };
+    const durations = { focus: 25, deep: 50, break: 5, custom: 30, ...(t.durations || {}) };
     const total = (durations[t.mode] || 25) * 60;
     const p = total ? 1 - remain / total : 0;
     fill.setAttribute('stroke-dashoffset', (TIMER_C * (1 - clamp(p, 0, 1))).toFixed(2));
@@ -623,7 +624,7 @@ function completeTimerSession() {
   const t = state.focusTimer;
   if (!t || !t.running) return;
   const mode = t.mode || 'focus';
-  const durations = t.durations || { focus: 25, deep: 50, break: 5 };
+  const durations = { focus: 25, deep: 50, break: 5, custom: 30, ...(t.durations || {}) };
   const minutes = durations[mode] || 25;
   const subject = t.subject || 'Biology';
   t.running = false; t.endsAt = null; t.remainingSec = minutes * 60; t.sessionStart = null;
@@ -880,7 +881,7 @@ const actions = {
   'w-photo-remove': () => { syncWorkoutDraftFromDom(); ui.workoutDraft.photo = ''; renderModal(); },
   'focus-take-break': () => {
     const t = state.focusTimer;
-    const durations = t.durations || { focus: 25, deep: 50, break: 5 };
+    const durations = { focus: 25, deep: 50, break: 5, custom: 30, ...(t.durations || {}) };
     t.mode = 'break'; t.running = false; t.endsAt = null; t.remainingSec = (durations.break || 5) * 60;
     dismissModal(); saveState(state); navigate('study');
   },
@@ -888,8 +889,8 @@ const actions = {
   /* study */
   'study-mode': (d) => {
     const t = state.focusTimer;
-    const durations = t.durations || { focus: 25, deep: 50, break: 5 };
-    const mode = ['focus', 'deep', 'break'].includes(d.mode) ? d.mode : 'focus';
+    const durations = { focus: 25, deep: 50, break: 5, custom: 30, ...(t.durations || {}) };
+    const mode = ['focus', 'deep', 'break', 'custom'].includes(d.mode) ? d.mode : 'focus';
     t.mode = mode; t.running = false; t.endsAt = null; t.remainingSec = (durations[mode] || 25) * 60; t.sessionStart = null;
     saveState(state); renderApp({ preserveScroll: true });
   },
@@ -906,9 +907,10 @@ const actions = {
   },
   'timer-reset': () => {
     const t = state.focusTimer;
-    t.running = false; t.endsAt = null; t.sessionStart = null; t.remainingSec = (t.durations?.[t.mode] || 25) * 60;
+    t.running = false; t.endsAt = null; t.sessionStart = null; t.remainingSec = (t.durations?.[t.mode] || (t.mode === 'custom' ? 30 : 25)) * 60;
     saveState(state); renderApp({ preserveScroll: true });
   },
+  'timer-custom': () => openModal({ type: 'timer-custom' }),
   'log-study': () => openModal({ type: 'study' }),
 
   /* decks + review */
@@ -1296,6 +1298,17 @@ const forms = {
     dismissModal();
     perform((s) => { s.studySessions.push(session); }, { active: date === todayKey(), xp: 25, key: `study:${session.id}`, anchor: anchorRect(document.getElementById('topbar-xp')) });
     toast(`Study session logged · ${minutes} min of ${subject}`, 'study');
+  },
+  'timer-custom-form': (form) => {
+    const fd = new FormData(form);
+    const minutes = Math.round(Number(fd.get('minutes')) || 0);
+    if (!Number.isFinite(minutes) || minutes < 1 || minutes > 600) { toast('Choose between 1 and 600 minutes.', 'info'); return; }
+    const t = state.focusTimer;
+    t.durations = { focus: 25, deep: 50, break: 5, custom: 30, ...(t.durations || {}) };
+    t.durations.custom = minutes;
+    t.mode = 'custom'; t.running = false; t.endsAt = null; t.sessionStart = null; t.remainingSec = minutes * 60;
+    dismissModal(); saveState(state); renderApp({ preserveScroll: true });
+    toast(`Timer set to ${minutes} minute${minutes === 1 ? '' : 's'}.`, 'timer');
   },
   'goal-form': (form) => {
     const fd = new FormData(form);
