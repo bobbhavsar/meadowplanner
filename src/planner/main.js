@@ -1628,6 +1628,10 @@ function init() {
     navigate,
     startBreathing,
     openModal,
+    toast,
+    exportData: () => actions['export-data'](),
+    startReview: (id) => actions['start-review']({ id }),
+    openReset: () => actions['open-reset'](),
     saveState: () => saveState(state),
     renderApp,
     replaceState: (next) => {

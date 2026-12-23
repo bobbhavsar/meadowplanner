@@ -20,7 +20,7 @@ function fingerprint(value) {
   return `${str.length}:${(h >>> 0).toString(16)}`;
 }
 
-const WELCOME = 'At your service. Tell me what to add or log, and I will do it. You can type, or tap the mic to talk.\nTry “add task study biology tomorrow at 5pm”, “log 30 minutes of biology study” or “spent $12 on lunch”. Ask “help” to see everything I can do.';
+const WELCOME = 'At your service. Tell me what to add, change, log or ask, and I will do it.\nTip: tap the glowing logo to talk straight away. Tap “Jarvis” to open this chat. Type below anytime.\nTry “add task study biology tomorrow at 5pm”, “log 30 minutes of biology study” or “spent $12 on lunch”. Ask “help” to see everything I can do.';
 
 export function createJarvis(ctx) {
   const doc = document;
@@ -42,9 +42,13 @@ export function createJarvis(ctx) {
 
   root.innerHTML = `
     <div class="jarvis-layer">
-      <button class="jarvis-fab" type="button" data-jarvis="toggle" aria-label="Open Jarvis, your Meadow assistant" aria-expanded="false">
-        <span class="jarvis-fab-orb">${icon('sparkle', 'ic-sm')}</span><span>Jarvis</span>
-      </button>
+      <div class="jarvis-fab" role="group" aria-label="Jarvis assistant">
+        <button class="jarvis-fab-logo" type="button" data-jarvis="talk" aria-label="Talk to Jarvis with your voice" title="Tap the logo to talk to Jarvis">
+          <span class="jarvis-fab-orb">${icon('sparkle', 'ic-sm')}</span>
+        </button>
+        <button class="jarvis-fab-text" type="button" data-jarvis="toggle" aria-label="Open Jarvis chat" aria-expanded="false" title="Open Jarvis chat">Jarvis</button>
+        <span class="jarvis-fab-status" role="status" aria-live="polite">Listening…</span>
+      </div>
       <section class="jarvis-panel" role="dialog" aria-label="Jarvis assistant" aria-modal="false">
         <header class="jarvis-head">
           <span class="jarvis-orb">${icon('sparkle')}</span>
@@ -67,7 +71,7 @@ export function createJarvis(ctx) {
     </div>`;
 
   const layer = root.querySelector('.jarvis-layer');
-  const fabEl = root.querySelector('.jarvis-fab');
+  const fabText = root.querySelector('.jarvis-fab-text');
   const logEl = root.querySelector('.jarvis-log');
   const inputEl = root.querySelector('.jarvis-input');
   const formEl = root.querySelector('.jarvis-form');
@@ -145,19 +149,25 @@ export function createJarvis(ctx) {
     if (!opts.silent) speak(entry.text);
     return entry;
   }
+  // Tell the user even when the chat is closed: a toast plus the spoken reply.
+  function notify(text, opts = {}) {
+    const entry = pushJarvis(text, opts);
+    if (!isOpen && typeof ctx.toast === 'function') ctx.toast(entry.text, 'mic');
+    return entry;
+  }
 
   function setOpen(open) {
     const wasOpen = isOpen;
     isOpen = !!open;
     layer.classList.toggle('is-open', isOpen);
-    fabEl.setAttribute('aria-expanded', String(isOpen));
+    fabText.setAttribute('aria-expanded', String(isOpen));
     if (isOpen) {
       if (!messages.length) { messages.push({ role: 'jarvis', text: WELCOME, intro: true }); renderLog(); }
       setTimeout(() => { try { inputEl.focus({ preventScroll: true }); } catch { inputEl.focus(); } }, 60);
     } else {
       stopListening();
       stopSpeaking();
-      if (wasOpen) setTimeout(() => { try { fabEl.focus({ preventScroll: true }); } catch { fabEl.focus(); } }, 0);
+      if (wasOpen) setTimeout(() => { try { fabText.focus({ preventScroll: true }); } catch { fabText.focus(); } }, 0);
     }
   }
 
@@ -213,7 +223,10 @@ export function createJarvis(ctx) {
       navigate: (view) => ctx.navigate(view),
       getView: () => (ctx.getUi ? ctx.getUi().view : null),
       startBreathing: () => ctx.startBreathing(),
-      openTrophies: () => ctx.openModal({ type: 'trophies' })
+      openTrophies: () => ctx.openModal({ type: 'trophies' }),
+      startReview: (id) => { if (ctx.startReview) ctx.startReview(id); },
+      exportData: () => { if (ctx.exportData) ctx.exportData(); },
+      openReset: () => { if (ctx.openReset) ctx.openReset(); }
     };
     let entry;
     try {
@@ -236,17 +249,22 @@ export function createJarvis(ctx) {
     messages.push(entry);
     renderLog();
     speak(entry.text);
+    // Voice commands can arrive while the chat is closed: show the reply as a toast too.
+    if (!isOpen && typeof ctx.toast === 'function') {
+      const brief = entry.text.length > 140 ? `${entry.text.slice(0, 140)}…` : entry.text;
+      ctx.toast(brief, 'mic');
+    }
   }
 
   function handleVoiceError(code) {
     const map = {
       'not-allowed': 'Microphone access is blocked. Allow the microphone in your browser settings to talk to me.',
       'service-not-allowed': 'Microphone access is blocked. Allow the microphone in your browser settings to talk to me.',
-      'no-speech': 'I did not hear anything. Tap the mic and try again.',
+      'no-speech': 'I did not hear anything. Tap the logo and try again.',
       'audio-capture': 'I could not find a microphone.',
       'network': 'Voice input needs a network connection in this browser. You can type instead.'
     };
-    pushJarvis(map[code] || 'Voice input stopped. Please try again or type instead.');
+    notify(map[code] || 'Voice input stopped. Please try again or type instead.');
   }
   function stopListening() {
     recognizeToken += 1;
@@ -261,20 +279,20 @@ export function createJarvis(ctx) {
     const b = String(base || '').trim(), e = String(extra || '').trim();
     return b && e ? `${b} ${e}` : (e || b);
   }
-  function startListening() {
-    if (!SR) { pushJarvis('Voice input is not available in this browser. Chrome, Edge or Safari support it. You can type instead.'); return; }
+  function startListening({ fresh = false } = {}) {
+    if (!SR) { notify('Voice input is not available in this browser. Chrome, Edge or Safari support it. You can type instead.'); return; }
     if (listening) { stopListening(); return; }
     stopSpeaking();
     const token = ++recognizeToken;
     let recognition;
-    try { recognition = new SR(); } catch { pushJarvis('Voice input could not start in this browser. You can type instead.'); return; }
+    try { recognition = new SR(); } catch { notify('Voice input could not start in this browser. You can type instead.'); return; }
     recognition.lang = 'en-US';
     recognition.interimResults = true;
     recognition.continuous = false;
     recognition.maxAlternatives = 1;
     rec = recognition;
     listening = true;
-    micBase = inputEl.value.trim();
+    micBase = fresh ? '' : inputEl.value.trim();
     let finalText = '';
     let errorCode = null;
     updateListeningUi();
@@ -299,12 +317,22 @@ export function createJarvis(ctx) {
       inputEl.value = micBase;
       if (errorCode) { handleVoiceError(errorCode); return; }
       if (combined) submitText(combined);
-      else if (!micBase) pushJarvis('I did not catch that. Tap the mic and try again.');
+      else if (!micBase) notify('I did not catch that. Tap the logo and try again.');
     };
     try { recognition.start(); } catch {
       rec = null; listening = false; updateListeningUi();
-      pushJarvis('Voice input could not start right now. Please try again or type instead.');
+      notify('Voice input could not start right now. Please try again or type instead.');
     }
+  }
+  // The logo starts voice input straight away. The chat stays closed unless voice cannot work.
+  function talkFromLogo() {
+    if (!SR) {
+      setOpen(true);
+      pushJarvis('Voice input is not available in this browser. Chrome, Edge or Safari support it. You can type instead.');
+      return;
+    }
+    if (listening) { stopListening(); return; }
+    startListening({ fresh: !isOpen });
   }
   function toggleVoice() {
     if (!speechSupported) { pushJarvis('Spoken replies are not available in this browser. You can still chat by text.'); return; }
@@ -320,6 +348,7 @@ export function createJarvis(ctx) {
     const act = el.dataset.jarvis;
     e.preventDefault();
     if (act === 'toggle') setOpen(!isOpen);
+    else if (act === 'talk') talkFromLogo();
     else if (act === 'close') setOpen(false);
     else if (act === 'mic') { if (isOpen) startListening(); }
     else if (act === 'voice') toggleVoice();
@@ -327,9 +356,13 @@ export function createJarvis(ctx) {
     else if (act === 'chip') submitText(el.dataset.text || '');
   });
   formEl.addEventListener('submit', (e) => { e.preventDefault(); submitText(inputEl.value); });
+  // Capture phase: if a modal is open, Escape belongs to the modal. The chat stays open.
   doc.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && isOpen && !doc.querySelector('.modal-overlay')) setOpen(false);
-  });
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
+    if (doc.querySelector('.modal-overlay')) return;
+    if (isOpen) setOpen(false);
+    else if (listening) stopListening();
+  }, true);
 
   renderVoiceBtn();
   updateListeningUi();
@@ -339,8 +372,10 @@ export function createJarvis(ctx) {
     open: () => setOpen(true),
     close: () => setOpen(false),
     toggle: () => setOpen(!isOpen),
+    talk: () => talkFromLogo(),
     submit: submitText,
     clearHistory: () => { messages = []; pending = null; renderLog(); },
-    get isOpen() { return isOpen; }
+    get isOpen() { return isOpen; },
+    get isListening() { return listening; }
   };
 }
