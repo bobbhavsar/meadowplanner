@@ -1,0 +1,393 @@
+// Meadow Planner — shared UI helpers, app shell and Today view.
+import {
+  icon, esc, fmtLongDate, fmtDate, relativeDay, timeLabel, timeRange, todayKey, greeting,
+  getLevelInfo, computeStreak, pct, fmtNum, fmtMoney, weekKeys, weekWorkouts,
+  weekStudyMinutes, buildWeekBarData, habitDone, habitStreak, habitWeekCount, workoutVolume,
+  kgToDisplay, weightText, fmtMonthYear, THEMES, CATEGORY_META, TASK_CATEGORIES
+} from './core.js';
+
+export const NAV_GROUPS = [
+  { label: '', items: [{ view: 'today', label: 'Today', icon: 'today' }] },
+  { label: 'Plan', items: [
+    { view: 'calendar', label: 'Calendar', icon: 'calendar' },
+    { view: 'todos', label: 'To-dos', icon: 'todo' },
+    { view: 'goals', label: 'Goals', icon: 'target' },
+    { action: 'open-reset', label: 'Weekly reset', icon: 'reset' }
+  ] },
+  { label: 'Grow', items: [
+    { view: 'habits', label: 'Habits & wellness', icon: 'habits' },
+    { view: 'gym', label: 'Gym', icon: 'gym' },
+    { view: 'study', label: 'Study', icon: 'study' }
+  ] },
+  { label: 'Life', items: [
+    { view: 'journal', label: 'Journal', icon: 'journal' },
+    { view: 'books', label: 'Books', icon: 'books' },
+    { view: 'money', label: 'Money', icon: 'money' },
+    { view: 'notes', label: 'Notes', icon: 'notes' },
+    { view: 'settings', label: 'Settings', icon: 'settings' }
+  ] }
+];
+
+export const VIEW_TITLES = {
+  today: 'Today', calendar: 'Calendar', todos: 'To-dos', goals: 'Goals', habits: 'Habits & wellness',
+  gym: 'Gym', study: 'Study', journal: 'Journal', books: 'Books', money: 'Money', notes: 'Notes', settings: 'Settings'
+};
+
+export function ring(percent, innerHtml = '', size = 96, stroke = 8, cls = '') {
+  const p = Math.max(0, Math.min(100, Number(percent) || 0));
+  const r = (size - stroke) / 2;
+  const c = 2 * Math.PI * r;
+  return `<div class="ring ${cls}" style="width:${size}px;height:${size}px">
+    <svg viewBox="0 0 ${size} ${size}" aria-hidden="true">
+      <circle class="ring-track" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-width="${stroke}" fill="none"/>
+      <circle class="ring-fill" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-width="${stroke}" fill="none"
+        stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="${(c * (1 - p / 100)).toFixed(2)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>
+    </svg>
+    <div class="ring-inner">${innerHtml}</div>
+  </div>`;
+}
+
+export const MOODS = [
+  { value: 1, label: 'Low', color: '#8d8aa8' },
+  { value: 2, label: 'Tender', color: '#7e9ab0' },
+  { value: 3, label: 'Okay', color: '#c2a36b' },
+  { value: 4, label: 'Good', color: '#83a07a' },
+  { value: 5, label: 'Bright', color: '#d08c5c' }
+];
+
+export function moodFace(level, size = 22) {
+  const l = Math.max(1, Math.min(5, Number(level) || 3));
+  const mouths = { 1: 'M8.3 16.2 Q12 12.4 15.7 16.2', 2: 'M8.8 15.6 Q12 13.8 15.2 15.6', 3: 'M9 15.2 H15', 4: 'M8.8 14.2 Q12 17.8 15.2 14.2', 5: 'M8.2 13.8 Q12 18.8 15.8 13.8' };
+  const eyes = l === 5
+    ? '<path d="M8.2 10.2q1.4-1.6 2.8 0M13 10.2q1.4-1.6 2.8 0"/>'
+    : l === 1
+      ? '<circle cx="9.4" cy="10.2" r=".9" fill="currentColor" stroke="none"/><circle cx="14.6" cy="10.2" r=".9" fill="currentColor" stroke="none"/><path d="M7.8 8.2l2.4.8M16.2 8.2l-2.4.8"/>'
+      : '<circle cx="9.4" cy="10.2" r=".95" fill="currentColor" stroke="none"/><circle cx="14.6" cy="10.2" r=".95" fill="currentColor" stroke="none"/>';
+  return `<svg class="mood-face" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><g>${eyes}</g><path d="${mouths[l]}"/></svg>`;
+}
+
+export function moodMeta(value) {
+  return MOODS.find((m) => m.value === Number(value)) || MOODS[2];
+}
+
+export function catPill(key, map = CATEGORY_META, extra = '') {
+  const meta = map[key] || { label: key || 'Other', color: '#9a8d82', icon: 'more' };
+  return `<span class="cat-pill ${extra}" style="--cat:${meta.color}">${icon(meta.icon, 'ic-xs')}<span>${esc(meta.label)}</span></span>`;
+}
+
+export function emptyState(iconName, title, text, btnLabel = '', action = '', actionView = '') {
+  return `<div class="empty-state">
+    <div class="empty-icon">${icon(iconName)}</div>
+    <h3>${esc(title)}</h3>
+    <p>${esc(text)}</p>
+    ${btnLabel ? `<button class="btn btn-soft btn-sm" data-action="${esc(action)}" ${actionView ? `data-view="${esc(actionView)}"` : ''}>${esc(btnLabel)}</button>` : ''}
+  </div>`;
+}
+
+/* ============================================================
+   SHELL
+   ============================================================ */
+export function renderShell(state, ui, contentHtml = '') {
+  const view = ui.view || 'today';
+  const profile = state.profile;
+  const level = getLevelInfo(state.xp);
+  const streak = computeStreak(state);
+  const initial = (profile.name || 'M').trim().charAt(0).toUpperCase() || 'M';
+
+  const sideNav = NAV_GROUPS.map((group) => `
+    <div class="nav-group">
+      ${group.label ? `<div class="nav-label">${esc(group.label)}</div>` : ''}
+      ${group.items.map((item) => {
+        if (item.action) {
+          return `<button class="nav-item" data-action="${item.action}">${icon(item.icon)}<span>${esc(item.label)}</span></button>`;
+        }
+        const active = view === item.view;
+        const badge = item.view === 'todos' ? (state.tasks || []).filter((t) => !t.done).length : 0;
+        return `<button class="nav-item ${active ? 'active' : ''}" data-action="nav" data-view="${item.view}" ${active ? 'aria-current="page"' : ''}>
+          ${icon(item.icon)}<span>${esc(item.label)}</span>${badge ? `<span class="nav-badge">${badge}</span>` : ''}
+        </button>`;
+      }).join('')}
+    </div>`).join('');
+
+  const mobileTabs = [
+    { view: 'today', label: 'Today', icon: 'today' },
+    { view: 'habits', label: 'Habits', icon: 'habits' },
+    { view: 'gym', label: 'Gym', icon: 'gym' },
+    { view: 'study', label: 'Study', icon: 'study' }
+  ];
+  const moreActive = ['calendar', 'todos', 'goals', 'journal', 'books', 'money', 'notes', 'settings'].includes(view);
+
+  const moreSheet = ui.moreOpen ? `
+    <div class="sheet-backdrop" data-action="close-more"></div>
+    <div class="more-sheet" role="dialog" aria-label="More sections">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head"><h3>More of your space</h3><button class="icon-btn" data-action="close-more" aria-label="Close">${icon('close')}</button></div>
+      <div class="more-grid">
+        ${[
+          ['calendar', 'Calendar', 'calendar'], ['todos', 'To-dos', 'todo'], ['goals', 'Goals', 'target'],
+          ['journal', 'Journal', 'journal'], ['books', 'Books', 'books'], ['money', 'Money', 'money'],
+          ['notes', 'Notes', 'notes'], ['settings', 'Settings', 'settings']
+        ].map(([v, l, ic]) => `<button class="more-item ${view === v ? 'active' : ''}" data-action="nav" data-view="${v}"><span class="more-ico">${icon(ic)}</span><span>${l}</span></button>`).join('')}
+        <button class="more-item" data-action="open-reset"><span class="more-ico">${icon('reset')}</span><span>Weekly reset</span></button>
+        <button class="more-item" data-action="open-trophies"><span class="more-ico">${icon('trophy')}</span><span>Garden & trophies</span></button>
+      </div>
+    </div>` : '';
+
+  return `
+    <aside class="sidebar" aria-label="Main navigation">
+      <button class="brand" data-action="nav" data-view="today" aria-label="Meadow home">
+        <span class="brand-mark">${icon('logo')}</span>
+        <span class="brand-text"><span class="brand-name">Meadow</span><span class="brand-sub">life, gently tended</span></span>
+      </button>
+      <nav class="side-nav">${sideNav}</nav>
+      <button class="side-level" data-action="open-trophies" aria-label="Open your garden and trophies">
+        <div class="side-level-top">
+          <span class="level-badge">${icon(level.icon)}</span>
+          <span class="side-level-text"><span class="eyebrow">Your garden</span><strong>Level ${level.number} · ${esc(level.name)}</strong></span>
+          <span class="side-level-xp">${icon('sparkle', 'ic-xs')} ${fmtNum(level.xp)}</span>
+        </div>
+        <div class="progress-bar sm"><span style="width:${level.progress}%"></span></div>
+        <span class="side-level-next">${level.next ? `${fmtNum(level.toNext)} XP to ${esc(level.next.name)}` : 'In full bloom — keep tending.'}</span>
+      </button>
+    </aside>
+
+    <div class="app-main">
+      <header class="topbar">
+        <button class="mobile-brand" data-action="nav" data-view="today" aria-label="Meadow home">
+          <span class="brand-mark sm">${icon('logo')}</span><span class="brand-name">Meadow</span>
+        </button>
+        <div class="topbar-date">${icon('sunrise', 'ic-sm')}<span>${esc(fmtLongDate(todayKey()))}</span></div>
+        <div class="topbar-actions">
+          <button class="top-pill theme-pill" data-action="cycle-theme" title="Switch theme" aria-label="Switch colour theme">${icon('palette', 'ic-sm')}<span class="hide-sm">${esc(THEMES.find((t) => t.id === profile.theme)?.name || 'Cream')}</span></button>
+          <button class="top-pill streak-pill" data-action="open-trophies" title="Your soft streak">${icon('flame', 'ic-sm')}<span>${streak} ${streak === 1 ? 'day' : 'days'}</span></button>
+          <button class="top-pill xp-pill" data-action="open-trophies" title="Experience points and level">${icon('sparkle', 'ic-sm')}<span id="topbar-xp">${fmtNum(state.xp)} XP</span></button>
+          <button class="top-add" data-action="open-quick-add" aria-label="Quick add">${icon('plus', 'ic-sm')}<span class="hide-sm">Quick add</span></button>
+          <button class="avatar" data-action="nav" data-view="settings" aria-label="Profile and settings">${esc(initial)}</button>
+        </div>
+      </header>
+      <main id="main-content" class="view-root" data-view="${esc(view)}" tabindex="-1">
+        ${contentHtml || renderToday(state, ui)}
+      </main>
+    </div>
+
+    <nav class="mobile-nav" aria-label="Mobile navigation">
+      ${mobileTabs.map((t) => `<button class="mobile-tab ${view === t.view ? 'active' : ''}" data-action="nav" data-view="${t.view}">${icon(t.icon)}<span>${t.label}</span></button>`).join('')}
+      <button class="mobile-tab ${moreActive ? 'active' : ''}" data-action="open-more">${icon('more')}<span>More</span></button>
+    </nav>
+    ${moreSheet}
+  `;
+}
+
+function pageHead(eyebrow, title, subtitle, actionsHtml = '') {
+  return `<div class="page-head">
+    <div class="page-head-copy"><div class="eyebrow">${esc(eyebrow)}</div><h1>${title}</h1><p>${esc(subtitle)}</p></div>
+    ${actionsHtml ? `<div class="page-actions">${actionsHtml}</div>` : ''}
+  </div>`;
+}
+export { pageHead };
+
+/* ============================================================
+   TODAY
+   ============================================================ */
+export function renderToday(state, ui) {
+  const today = todayKey();
+  const profile = state.profile;
+  const level = getLevelInfo(state.xp);
+  const streak = computeStreak(state);
+  const now = new Date();
+  const nameHtml = profile.name ? esc(profile.name) : 'friend';
+  const tasksToday = (state.tasks || []).filter((t) => t.due === today);
+  const eventsToday = (state.events || []).filter((e) => e.date === today).sort((a, b) => (a.start || '99').localeCompare(b.start || '99'));
+  const habits = state.habits || [];
+  const habitsDone = habits.filter((h) => habitDone(h, today)).length;
+  const workoutToday = (state.workouts || []).some((w) => w.date === today);
+  const journalToday = (state.journal || []).some((j) => j.date === today);
+  const doneToday = tasksToday.filter((t) => t.done).length + habitsDone + (workoutToday ? 1 : 0) + (journalToday ? 1 : 0);
+  const totalToday = tasksToday.length + habits.length + 2;
+  const rhythmPct = pct(doneToday, totalToday);
+  const week = weekKeys(now);
+
+  // Unified schedule: events and timed tasks together.
+  const schedule = [
+    ...eventsToday.map((e) => ({ kind: 'event', time: e.start || '99:99', item: e })),
+    ...tasksToday.map((t) => ({ kind: 'task', time: t.time || '99:98', item: t }))
+  ].sort((a, b) => a.time.localeCompare(b.time));
+
+  const scheduleHtml = schedule.length ? schedule.map((row) => {
+    const it = row.item;
+    if (row.kind === 'event') {
+      const meta = CATEGORY_META[it.category] || CATEGORY_META.personal;
+      return `<button class="timeline-row event-row" data-action="edit-event" data-id="${esc(it.id)}" style="--cat:${meta.color}">
+        <span class="tl-time">${esc(timeLabel(it.start) || 'Anytime')}</span>
+        <span class="tl-rail"><span class="tl-dot"></span></span>
+        <span class="tl-body"><span class="tl-title">${esc(it.title)}</span><span class="tl-sub">${esc([meta.label, it.location].filter(Boolean).join(' · '))}</span></span>
+        ${icon('chevronRight', 'ic-xs tl-arrow')}
+      </button>`;
+    }
+    const meta = TASK_CATEGORIES[it.category] || { label: it.category, color: '#b96f52' };
+    return `<div class="timeline-row task-row-mini ${it.done ? 'done' : ''}" style="--cat:${meta.color}">
+      <span class="tl-time">${it.time ? esc(timeLabel(it.time)) : 'Anytime'}</span>
+      <span class="tl-rail"><span class="tl-dot square"></span></span>
+      <span class="tl-body"><span class="tl-title">${esc(it.title)}</span><span class="tl-sub">To-do · ${esc(meta.label)}</span></span>
+      <button class="todo-check sm ${it.done ? 'done' : ''}" data-action="toggle-task" data-id="${esc(it.id)}" aria-label="${it.done ? 'Mark not done' : 'Mark done'}: ${esc(it.title)}">${it.done ? icon('check', 'ic-xs') : ''}</button>
+    </div>`;
+  }).join('') : emptyState('calendar', 'A little room today', 'Nothing is scheduled yet. Leave it spacious, or add one thing that matters.');
+
+  const ritualsHtml = habits.length ? habits.map((h) => {
+    const done = habitDone(h, today);
+    const hs = habitStreak(h);
+    const wc = habitWeekCount(h, weekKeys(now));
+    return `<div class="ritual-row ${done ? 'done' : ''}">
+      <span class="ritual-ico" style="--hc:${h.color}">${icon(h.icon)}</span>
+      <span class="ritual-body"><span class="ritual-name">${esc(h.name)}</span><span class="ritual-sub">${hs > 0 ? `${hs}-day streak` : 'A fresh start'} · ${wc}/${h.targetPerWeek} this week</span></span>
+      <button class="habit-check ${done ? 'done' : ''}" data-action="toggle-habit" data-id="${esc(h.id)}" data-date="${today}" aria-label="${done ? 'Undo' : 'Complete'} ${esc(h.name)}">${done ? icon('check', 'ic-sm') : ''}</button>
+    </div>`;
+  }).join('') : emptyState('habits', 'Plant a small ritual', 'Habits are the tiny things you come back to. Start with one.', 'Add a ritual', 'add-habit');
+
+  // Gym snapshot
+  const ww = weekWorkouts(state.workouts || [], now);
+  const gymGoal = profile.weeklyGymGoal || 4;
+  const gymPct = pct(ww.length, gymGoal);
+  const lastWorkout = [...(state.workouts || [])].sort((a, b) => b.date.localeCompare(a.date))[0];
+  const workoutDays = new Set(ww.map((w) => w.date));
+  const gymDots = weekKeys(now).map((k, i) => `<span class="week-dot ${workoutDays.has(k) ? 'on' : ''} ${k === today ? 'today' : ''}" title="${fmtDate(k, { weekday: 'long' })}"><i></i><small>${'MTWTFSS'[i]}</small></span>`).join('');
+
+  // Study snapshot
+  const studyMin = weekStudyMinutes(state.studySessions || [], now);
+  const studyGoal = profile.weeklyStudyGoal || 300;
+  const studyPct = pct(studyMin, studyGoal);
+  const bars = buildWeekBarData(state.studySessions || [], now);
+  const barsHtml = bars.map((b) => `<span class="mini-bar-col ${b.today ? 'today' : ''}" title="${b.value} min"><i style="height:${b.value ? Math.max(12, b.height) : 6}%"></i><small>${b.label}</small></span>`).join('');
+
+  // To-dos
+  const openTasks = (state.tasks || []).filter((t) => !t.done).sort((a, b) => {
+    const ad = a.due || '9999', bd = b.due || '9999';
+    if (ad !== bd) return ad.localeCompare(bd);
+    return (a.time || '99').localeCompare(b.time || '99');
+  });
+  const topTasks = openTasks.slice(0, 4);
+  const tasksHtml = topTasks.length ? topTasks.map((t) => {
+    const meta = { study: ['Study', '#6c86a3'], gym: ['Gym', '#71875f'], health: ['Health', '#5d9284'], personal: ['Personal', '#b96f52'], admin: ['Admin', '#8c8177'] }[t.category] || ['Personal', '#b96f52'];
+    const overdue = t.due && t.due < today;
+    return `<div class="todo-row" style="--cat:${meta[1]}">
+      <button class="todo-check" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="Complete ${esc(t.title)}">${icon('check', 'ic-xs')}</button>
+      <div class="todo-main"><span class="todo-title">${esc(t.title)}</span><span class="todo-meta"><i class="dot"></i>${meta[0]}${t.due ? ` · <span class="${overdue ? 'text-danger' : ''}">${overdue ? 'Overdue' : relativeDay(t.due)}</span>` : ''}</span></div>
+      ${t.priority === 'high' ? '<span class="prio-pill high">High</span>' : ''}
+      <button class="icon-btn xs" data-action="edit-task" data-id="${esc(t.id)}" aria-label="Edit task">${icon('edit', 'ic-xs')}</button>
+    </div>`;
+  }).join('') : emptyState('todo', 'All clear', 'Nothing waiting on you right now. Enjoy the open space.');
+
+  const todayEntry = (state.journal || []).find((j) => j.date === today);
+  const promptList = ['What made today feel lighter?', 'What is one thing you want to remember?', 'Where did you give yourself grace today?', 'What are you looking forward to?'];
+  const prompt = promptList[now.getDate() % promptList.length];
+  const moodButtons = MOODS.map((m) => `<button class="mood-btn ${todayEntry && todayEntry.mood === m.value ? 'selected' : ''}" data-action="quick-mood" data-mood="${m.value}" aria-label="Mood: ${m.label}" style="--mood:${m.color}">${moodFace(m.value, 26)}<span>${m.label}</span></button>`).join('');
+
+  return `
+    <div class="view-wrap today-view">
+      ${!profile.welcomeDismissed ? `<div class="welcome-banner">
+        <span class="wb-ico">${icon('leaf')}</span>
+        <p><strong>Welcome to Meadow.</strong> This planner is filled with a sample week so you can look around. Keep it as a demo, or start with a blank page.</p>
+        <div class="wb-actions"><button class="btn btn-soft btn-xs" data-action="start-fresh-prompt">Start fresh</button><button class="icon-btn xs" data-action="dismiss-welcome" aria-label="Dismiss welcome">${icon('close', 'ic-xs')}</button></div>
+      </div>` : ''}
+
+      <section class="hero">
+        <div class="hero-copy">
+          <div class="eyebrow">${esc(fmtLongDate(today))}</div>
+          <h1>${esc(greeting(now))}, <em>${nameHtml}</em>.</h1>
+          <p class="hero-lead">A little progress is still progress. Here is the shape of your day — take what helps and leave the rest.</p>
+          <div class="hero-actions">
+            <button class="btn btn-primary" data-action="go-focus">${icon('play', 'ic-sm')} Start focusing</button>
+            <button class="btn btn-soft" data-action="open-quick-add">${icon('plus', 'ic-sm')} Add something</button>
+          </div>
+          <div class="hero-rhythm">
+            <div class="hero-rhythm-copy"><span class="eyebrow">Today's rhythm</span><strong>${doneToday} of ${totalToday} little things</strong></div>
+            <div class="progress-bar w-32"><span style="width:${rhythmPct}%"></span></div>
+            <span class="hero-rhythm-pct">${rhythmPct}%</span>
+          </div>
+        </div>
+        <div class="hero-art">
+          <img src="./assets/planner-hero.jpg" alt="A sunlit desk with an open journal, coffee, books and a light dumbbell" loading="eager">
+          <div class="hero-note">${icon('feather', 'ic-xs')} <span>“Almost everything will work again if you unplug it for a few minutes, including you.”</span></div>
+        </div>
+      </section>
+
+      <div class="grid grid-12 gap-lg">
+        <section class="card span-7 schedule-card">
+          <div class="card-head">
+            <div><div class="eyebrow">On your plate</div><h2>Today's rhythm</h2></div>
+            <button class="link-btn" data-action="nav" data-view="calendar">Open calendar ${icon('arrowRight', 'ic-xs')}</button>
+          </div>
+          <div class="timeline">${scheduleHtml}</div>
+          <form class="inline-add" data-form="home-task" autocomplete="off">
+            <span class="inline-add-ico">${icon('plus', 'ic-sm')}</span>
+            <input name="title" type="text" placeholder="Add a to-do — try “read tomorrow at 8pm #study”" aria-label="Quick add a to-do" maxlength="140">
+            <button class="btn btn-soft btn-xs" type="submit">Add</button>
+          </form>
+        </section>
+
+        <section class="card span-5 rituals-card">
+          <div class="card-head">
+            <div><div class="eyebrow">Daily rituals</div><h2>Small things, kept</h2></div>
+            <span class="soft-count">${habitsDone} / ${habits.length}</span>
+          </div>
+          <div class="ritual-list">${ritualsHtml}</div>
+          <div class="card-foot-row">
+            <button class="link-btn" data-action="nav" data-view="habits">All habits ${icon('arrowRight', 'ic-xs')}</button>
+            <button class="link-btn" data-action="add-habit">${icon('plus', 'ic-xs')} Add ritual</button>
+          </div>
+        </section>
+      </div>
+
+      <div class="grid grid-3 gap-lg">
+        <section class="card garden-card">
+          <div class="card-head compact"><div><div class="eyebrow">Your garden</div><h2>${esc(level.name)}</h2></div><span class="level-num">Lv ${level.number}</span></div>
+          <div class="garden-main">
+            ${ring(level.progress, `${icon(level.icon, 'ic-lg')}`, 92, 8, 'ring-accent')}
+            <div class="garden-copy">
+              <p>${esc(level.blurb)}</p>
+              <span class="garden-xp">${level.next ? `<strong>${fmtNum(level.toNext)} XP</strong> to ${esc(level.next.name)}` : 'In full bloom'}</span>
+            </div>
+          </div>
+          <div class="garden-stats">
+            <span class="stat-chip">${icon('flame', 'ic-xs')} ${streak}-day streak</span>
+            <span class="stat-chip">${icon('moon', 'ic-xs')} ${state.freeDays || 0} ${state.freeDays === 1 ? 'day' : 'days'} off saved</span>
+          </div>
+          <button class="link-btn" data-action="open-trophies">Visit your garden & trophies ${icon('arrowRight', 'ic-xs')}</button>
+        </section>
+
+        <section class="card snap-card">
+          <div class="card-head compact"><div><div class="eyebrow">Movement</div><h2>Gym</h2></div><button class="icon-btn sm" data-action="nav" data-view="gym" aria-label="Open gym">${icon('arrowUpRight', 'ic-sm')}</button></div>
+          <div class="snap-big"><strong>${ww.length}</strong><span>/ ${gymGoal} sessions this week</span></div>
+          <div class="week-dots">${gymDots}</div>
+          <p class="snap-note">${lastWorkout ? `Last time: <strong>${esc(lastWorkout.name)}</strong>${workoutVolume(lastWorkout) ? ` · ${fmtNum(kgToDisplay(workoutVolume(lastWorkout), profile.weightUnit))} ${profile.weightUnit} lifted` : ''}` : 'No workouts logged yet. Your first one counts.'}</p>
+          <div class="snap-actions"><button class="btn btn-soft btn-xs" data-action="log-workout">${icon('plus', 'ic-xs')} Log workout</button><button class="link-btn" data-action="nav" data-view="gym">Open gym ${icon('arrowRight', 'ic-xs')}</button></div>
+        </section>
+
+        <section class="card snap-card">
+          <div class="card-head compact"><div><div class="eyebrow">Study & focus</div><h2>Focus</h2></div><button class="icon-btn sm" data-action="nav" data-view="study" aria-label="Open study">${icon('arrowUpRight', 'ic-sm')}</button></div>
+          <div class="snap-big"><strong>${fmtNum(studyMin)}</strong><span>of ${studyGoal} min this week</span></div>
+          <div class="progress-bar"><span style="width:${studyPct}%"></span></div>
+          <div class="mini-bars">${barsHtml}</div>
+          <div class="snap-actions"><button class="btn btn-soft btn-xs" data-action="go-focus">${icon('play', 'ic-xs')} Focus room</button><span class="snap-extra">${(state.decks || []).reduce((n, d) => n + (d.cards || []).length, 0)} cards in your decks</span></div>
+        </section>
+      </div>
+
+      <div class="grid grid-12 gap-lg">
+        <section class="card span-7">
+          <div class="card-head">
+            <div><div class="eyebrow">To-dos</div><h2>Next small steps</h2></div>
+            <button class="link-btn" data-action="nav" data-view="todos">All to-dos ${icon('arrowRight', 'ic-xs')}</button>
+          </div>
+          <div class="todo-list">${tasksHtml}</div>
+          ${openTasks.length > 4 ? `<div class="card-foot-row"><span class="muted">+ ${openTasks.length - 4} more waiting gently</span></div>` : ''}
+        </section>
+
+        <section class="card span-5 mood-card">
+          <div class="card-head compact"><div><div class="eyebrow">A line for today</div><h2>How are you arriving?</h2></div></div>
+          ${todayEntry ? `<p class="mood-today">Today you felt <strong>${esc(moodMeta(todayEntry.mood).label.toLowerCase())}</strong>. ${todayEntry.text ? 'Your page is written — you can always add more.' : 'Your page is waiting for a line or two.'}</p>` : `<p class="mood-prompt">${esc(prompt)}</p>`}
+          <div class="mood-row">${moodButtons}</div>
+          <button class="link-btn" data-action="nav" data-view="journal">${todayEntry ? 'Open today’s page' : 'Write a line in your journal'} ${icon('arrowRight', 'ic-xs')}</button>
+        </section>
+      </div>
+    </div>`;
+}

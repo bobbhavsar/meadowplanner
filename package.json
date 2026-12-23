@@ -1,0 +1,9 @@
+{
+  "name": "meadow-planner",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Meadow — a calm, all-in-one planner for habits, gym, study, calendar, to-dos, goals, journal, books and money.",
+  "scripts": {
+    "start": "python3 server.py 3456"
+  }
+}

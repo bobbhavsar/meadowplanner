@@ -1,1 +1,41 @@
-# meadowplanner
+# Meadow — life, gently tended
+
+A calm, aesthetic, all-in-one planner that runs entirely in your browser.
+
+## What's inside
+
+- **Today** — a gentle overview of your schedule, rituals, to-dos, mood, movement and focus.
+- **Calendar** — month and week views. Add, edit and drag events between days.
+- **To-dos** — natural quick capture: `Organic chem review tomorrow at 5pm #study !high`.
+- **Goals** — track progress toward the things you are growing toward.
+- **Habits & wellness** — weekly habit grid, soft streaks with saved days off, water, sleep and a 60-second breathing reset.
+- **Gym** — log workouts, attach photos, upload workout history (CSV, JSON or TXT), see PRs and an 8-week volume chart.
+- **Study** — focus timer, manual study logs and flashcard decks with spaced repetition.
+- **Journal, Books, Money, Notes** — mood journal, reading shelves and page logging, monthly budget and expenses, sticky notes.
+- **Garden & trophies** — XP, levels and 17 trophies that grow as you show up.
+- **Settings** — five themes, custom accent, optional background photo, rhythm targets, backup export/import and sample data.
+
+## Run it
+
+```bash
+python3 server.py 3456
+```
+
+Open `http://localhost:3456`. No build step or install is needed.
+
+## Workout upload
+
+In **Gym → Upload workouts**, drop a file or browse:
+
+- **Hevy / Strong CSV exports** — grouped into workouts automatically; `lbs` is converted to `kg`.
+- **Spreadsheet CSV** — columns such as `Date, Workout Name, Exercise Name, Set Order, Weight, Reps, Notes`.
+- **JSON** — an array of workouts, or `{ "workouts": [...] }`.
+- **Plain text** — lines like `Bench Press 3x8 60kg`, grouped under a title such as `Push Day - 2026-12-20`.
+
+You can download a sample CSV from the upload dialog.
+
+## Your data
+
+Everything is saved in this browser's `localStorage`. Nothing is sent to a server. Use **Settings → Export everything** for a backup and **Import a backup** to restore it.
+
+The first visit loads a sample week so you can explore. Choose **Start fresh** to begin with a blank planner, or **Restore sample week** at any time.

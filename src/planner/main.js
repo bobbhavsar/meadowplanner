@@ -1,0 +1,1618 @@
+// Meadow Planner — application logic, interactions and modal control.
+import {
+  icon, esc, STORAGE_KEY, APP_NAME, LEVELS, THEMES, TROPHIES, CATEGORY_META, TASK_CATEGORIES, GOAL_AREAS, EXPENSE_CATEGORIES, NOTE_COLORS,
+  loadState, saveState, createSeedState, createBlankState, importStateFromBackup, reconcileStreak, touchActiveDay,
+  getLevelInfo, computeStreak, unlockedTrophies, todayKey, dateKey, parseDateKey, addDays, startOfWeek, weekKeys,
+  fmtDate, fmtLongDate, relativeDay, timeLabel, timeRange, timeToMinutes, minutesToTime, weekWorkouts, workoutVolume,
+  pct, fmtNum, fmtMoney, clamp, round, uid, kgToDisplay, displayToKg, dueFlashcards
+} from './core.js';
+import { parseQuickCapture, parseWorkoutFile, sampleWorkoutCsv } from './parsers.js';
+import { renderShell, catPill, MOODS, VIEW_TITLES, moodMeta } from './views-core.js';
+import { renderView } from './views.js';
+import {
+  modalShell, modalQuickAdd, modalTask, modalEvent, modalHabit, modalWorkout, modalImport, modalDeck, modalStudy,
+  modalReview, modalGoal, modalGoalProgress, modalBook, modalExpense, modalBudget, modalNote, modalTrophies,
+  modalReset, modalConfirm, modalPhoto
+} from './modals.js';
+import { formatClock } from './views-grow.js';
+
+/* ============================================================
+   STATE + UI
+   ============================================================ */
+let state = loadState();
+reconcileStreak(state);
+saveState(state);
+
+const freshUi = () => ({
+  view: 'today',
+  moreOpen: false,
+  calMode: 'month', calCursor: todayKey(), calSelected: todayKey(),
+  taskFilter: 'all',
+  moneyMonth: todayKey().slice(0, 7),
+  journalDraft: null, journalMoodPreset: null,
+  breathRunning: false, breathInterval: null, breathStartAt: 0, breathEndAt: 0,
+  workoutDraft: null, workoutEditing: false, workoutOriginal: null,
+  importState: null,
+  deckDraft: null, deckEditing: false,
+  resetDraft: { step: 0, wentWell: '', canWait: '', next: '' },
+  review: null, pendingLevelUp: null, pendingFocusDone: null, newPRs: null, modalTrigger: null,
+  modal: null
+});
+let ui = freshUi();
+
+const appEl = document.getElementById('app');
+const modalRoot = document.getElementById('modal-root');
+const toastRoot = document.getElementById('toast-root');
+const confettiCanvas = document.getElementById('confetti-canvas');
+
+/* ============================================================
+   THEME + RENDER
+   ============================================================ */
+function applyTheme() {
+  const p = state.profile || {};
+  const theme = THEMES.find((t) => t.id === p.theme) || THEMES[0];
+  document.documentElement.dataset.theme = theme.id;
+  const rootStyle = document.documentElement.style;
+  if (p.accent) {
+    rootStyle.setProperty('--accent', p.accent);
+    rootStyle.setProperty('--accent-ink', isLightHex(p.accent) ? '#2b211b' : '#fffaf4');
+  } else {
+    rootStyle.removeProperty('--accent');
+    rootStyle.removeProperty('--accent-ink');
+  }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', theme.hex);
+  if (p.background) {
+    document.body.classList.add('has-bg-photo');
+    document.body.style.setProperty('--bg-photo', `url("${p.background}")`);
+  } else {
+    document.body.classList.remove('has-bg-photo');
+    document.body.style.removeProperty('--bg-photo');
+  }
+}
+function isLightHex(hex) {
+  const h = String(hex || '').replace('#', '');
+  if (h.length !== 6) return false;
+  const r = parseInt(h.slice(0, 2), 16), g = parseInt(h.slice(2, 4), 16), b = parseInt(h.slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 165;
+}
+
+function renderApp(opts = {}) {
+  const preserveScroll = opts.preserveScroll && !opts.scrollTop;
+  const y = window.scrollY;
+  const content = renderView(state, ui);
+  appEl.innerHTML = renderShell(state, ui, content);
+  applyTheme();
+  document.title = `${VIEW_TITLES[ui.view] || 'Today'} · ${APP_NAME}`;
+  if (opts.scrollTop) window.scrollTo(0, 0);
+  else if (preserveScroll) window.scrollTo(0, y);
+  updateTimerDom();
+}
+
+function navigate(view, opts = {}) {
+  if (!VIEW_TITLES[view]) view = 'today';
+  stopBreathingRuntime(false);
+  const pendingFocus = ui.pendingFocusDone;
+  ui.pendingFocusDone = null;
+  ui.view = view;
+  ui.moreOpen = false;
+  ui.newPRs = null;
+  if (view === 'journal') {
+    if (opts.mood) ui.journalMoodPreset = Number(opts.mood);
+    ensureJournalDraft();
+  }
+  if (view === 'calendar' && opts.date) { ui.calSelected = opts.date; ui.calCursor = opts.date; }
+  if (view === 'money' && opts.month) ui.moneyMonth = opts.month;
+  ui.modal = null;
+  ui.review = null;
+  renderModal();
+  renderApp({ scrollTop: true });
+  if (pendingFocus) setTimeout(() => showFocusDone(pendingFocus), 320);
+}
+
+/* ============================================================
+   MODALS
+   ============================================================ */
+function openModal(config) {
+  if (!ui.modal && document.activeElement && document.activeElement !== document.body) ui.modalTrigger = document.activeElement;
+  ui.modal = config;
+  renderModal();
+  const focusTarget = modalRoot.querySelector('[data-autofocus], .modal-card input:not([type="hidden"]):not([type="file"]):not([type="radio"]):not([type="checkbox"]), .modal-card textarea, .modal-card select, .modal-card .review-card, .modal-card .import-dropzone');
+  if (focusTarget) setTimeout(() => { try { focusTarget.focus({ preventScroll: true }); } catch { /* noop */ } }, 40);
+}
+function restoreModalTrigger(trigger) {
+  if (trigger && document.contains(trigger)) setTimeout(() => { try { trigger.focus({ preventScroll: true }); } catch { /* noop */ } }, 30);
+}
+function dismissModal() {
+  const trigger = ui.modalTrigger;
+  ui.modalTrigger = null;
+  ui.modal = null;
+  ui.review = null;
+  renderModal();
+  restoreModalTrigger(trigger);
+}
+function closeModal() {
+  const pendingFocus = ui.pendingFocusDone;
+  ui.pendingFocusDone = null;
+  const pending = ui.pendingLevelUp;
+  ui.pendingLevelUp = null;
+  const wasReview = ui.modal?.type === 'review';
+  const trigger = ui.modalTrigger;
+  ui.modalTrigger = null;
+  ui.modal = null;
+  ui.review = null;
+  renderModal();
+  if (wasReview) renderApp({ preserveScroll: true });
+  if (pendingFocus) setTimeout(() => showFocusDone(pendingFocus), 280);
+  else if (pending) setTimeout(() => showLevelUp(pending), 280);
+  else restoreModalTrigger(trigger);
+}
+function renderModal() {
+  if (!ui.modal) {
+    modalRoot.innerHTML = '';
+    document.body.classList.remove('modal-open');
+    return;
+  }
+  document.body.classList.add('modal-open');
+  let html = '';
+  const m = ui.modal;
+  const payload = m.payload || {};
+  try {
+    switch (m.type) {
+      case 'custom': html = m.html; break;
+      case 'quickadd': html = modalQuickAdd(); break;
+      case 'task': html = modalTask(payload.id ? state.tasks.find((t) => t.id === payload.id) : null, payload.defaults || {}); break;
+      case 'event': html = modalEvent(payload.id ? state.events.find((e) => e.id === payload.id) : null, payload.defaults || {}); break;
+      case 'habit': html = modalHabit(payload.id ? state.habits.find((h) => h.id === payload.id) : null); break;
+      case 'workout': html = modalWorkout(ui.workoutDraft || {}, state.profile.weightUnit || 'kg', !!ui.workoutEditing); break;
+      case 'import': html = modalImport(ui.importState); break;
+      case 'deck': html = modalDeck(ui.deckDraft || { name: '', color: '#6c86a3', cards: [] }, !!ui.deckEditing); break;
+      case 'study': html = modalStudy(); break;
+      case 'review': html = ui.review ? modalReview(state, ui.review) : ''; break;
+      case 'goal': html = modalGoal(payload.id ? state.goals.find((g) => g.id === payload.id) : null); break;
+      case 'goal-progress': html = modalGoalProgress(state.goals.find((g) => g.id === payload.id), state.profile.currency); break;
+      case 'book': html = modalBook(payload.id ? state.books.find((b) => b.id === payload.id) : null); break;
+      case 'expense': html = modalExpense(payload.date || todayKey(), state.profile.currency); break;
+      case 'budget': html = modalBudget(state.profile.currency); break;
+      case 'note': html = modalNote(payload.id ? state.notes.find((n) => n.id === payload.id) : null); break;
+      case 'trophies': html = modalTrophies(state); break;
+      case 'reset': html = modalReset(ui.resetDraft); break;
+      case 'confirm': html = modalConfirm(m); break;
+      case 'photo': {
+        const w = state.workouts.find((x) => x.id === payload.id);
+        if (w) html = modalPhoto(w);
+        break;
+      }
+      default: html = '';
+    }
+  } catch (err) {
+    console.error('Meadow modal error', err);
+    html = modalShell(`<div class="confirm-modal"><h2 id="modal-title" class="serif">Something went wrong</h2><p>The dialog could not be opened. Please close it and try again.</p><div class="modal-actions center"><button class="btn btn-primary" data-action="close-modal">Close</button></div></div>`);
+  }
+  if (!html) { ui.modal = null; modalRoot.innerHTML = ''; document.body.classList.remove('modal-open'); return; }
+  modalRoot.innerHTML = html;
+  bindModalDom();
+}
+
+function bindModalDom() {
+  const dz = modalRoot.querySelector('#import-dropzone');
+  if (dz) {
+    const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
+    ['dragenter', 'dragover'].forEach((ev) => dz.addEventListener(ev, (e) => { stop(e); dz.classList.add('dragging'); }));
+    ['dragleave', 'dragend'].forEach((ev) => dz.addEventListener(ev, (e) => { stop(e); dz.classList.remove('dragging'); }));
+    dz.addEventListener('drop', (e) => {
+      stop(e); dz.classList.remove('dragging');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) handleImportFile(file);
+    });
+  }
+}
+
+/* ============================================================
+   FEEDBACK: TOASTS, FLOATING XP, CONFETTI, LEVEL UP
+   ============================================================ */
+function toast(message, iconName = 'sparkle', tone = '') {
+  if (!toastRoot) return;
+  while (toastRoot.children.length >= 4) toastRoot.firstElementChild.remove();
+  const el = document.createElement('div');
+  el.className = `toast ${tone}`;
+  el.innerHTML = `<span class="toast-ico">${icon(iconName, 'ic-sm')}</span><span>${esc(message)}</span>`;
+  el.addEventListener('click', () => el.remove());
+  toastRoot.appendChild(el);
+  setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 320); }, 3600);
+}
+
+function anchorRect(el) {
+  if (el && el.getBoundingClientRect) {
+    const r = el.getBoundingClientRect();
+    if (r.width || r.height) return { left: r.left + r.width / 2, top: r.top, right: r.right, bottom: r.bottom };
+  }
+  return null;
+}
+function floatXp(amount, anchor) {
+  if (!amount) return;
+  const el = document.createElement('div');
+  el.className = 'xp-float';
+  el.textContent = `+${amount} XP`;
+  let x = window.innerWidth / 2, y = 80;
+  if (anchor) { x = clamp(anchor.left, 50, window.innerWidth - 50); y = Math.max(30, anchor.top - 6); }
+  else {
+    const xpEl = document.getElementById('topbar-xp');
+    if (xpEl) { const r = xpEl.getBoundingClientRect(); x = r.left + r.width / 2; y = r.bottom; }
+  }
+  el.style.left = `${x}px`; el.style.top = `${y}px`;
+  el.style.transform = 'translate(-50%, 0)';
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 1350);
+}
+
+function confetti() {
+  if (!confettiCanvas || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const ctx = confettiCanvas.getContext('2d');
+  if (!ctx) return;
+  const dpr = window.devicePixelRatio || 1;
+  const W = window.innerWidth, H = window.innerHeight;
+  confettiCanvas.width = W * dpr; confettiCanvas.height = H * dpr;
+  confettiCanvas.style.width = `${W}px`; confettiCanvas.style.height = `${H}px`;
+  ctx.scale(dpr, dpr);
+  const colors = ['#b6603b', '#71875f', '#c1914c', '#8c76a3', '#6c86a3', '#d98f76', '#e8d5b5'];
+  const pieces = Array.from({ length: 140 }, () => ({
+    x: W / 2 + (Math.random() - 0.5) * W * 0.35, y: H * 0.36 + (Math.random() - 0.5) * 60,
+    vx: (Math.random() - 0.5) * 12, vy: -Math.random() * 13 - 4,
+    g: 0.32 + Math.random() * 0.16, size: 5 + Math.random() * 7, color: colors[Math.floor(Math.random() * colors.length)],
+    rot: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.28, shape: Math.random() > 0.45 ? 'rect' : 'circle', life: 1
+  }));
+  const start = performance.now();
+  const draw = (now) => {
+    const t = now - start;
+    ctx.clearRect(0, 0, W, H);
+    let alive = 0;
+    for (const p of pieces) {
+      p.vy += p.g; p.x += p.vx; p.y += p.vy; p.vx *= 0.992; p.rot += p.vr;
+      if (t > 1500) p.life -= 0.022;
+      if (p.life <= 0 || p.y > H + 40) continue;
+      alive++;
+      ctx.save(); ctx.globalAlpha = Math.max(0, Math.min(1, p.life)); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillStyle = p.color;
+      if (p.shape === 'rect') ctx.fillRect(-p.size / 2, -p.size / 3, p.size, p.size * 0.62);
+      else { ctx.beginPath(); ctx.arc(0, 0, p.size * 0.38, 0, Math.PI * 2); ctx.fill(); }
+      ctx.restore();
+    }
+    if (alive > 0 && t < 3200) requestAnimationFrame(draw);
+    else ctx.clearRect(0, 0, W, H);
+  };
+  requestAnimationFrame(draw);
+}
+
+function showLevelUp(index) {
+  const lv = LEVELS[index];
+  if (!lv) return;
+  if (ui.modal) { ui.pendingLevelUp = index; return; }
+  confetti();
+  openModal({
+    type: 'custom',
+    html: modalShell(`<div class="levelup-card">
+      <div class="levelup-burst">${icon(lv.icon)}</div>
+      <span class="eyebrow">A new bloom · Level ${index + 1}</span>
+      <h2 id="modal-title" class="serif">${esc(lv.name)}</h2>
+      <p>${esc(lv.blurb)} You reached level ${index + 1} by showing up for the little things.</p>
+      <div class="levelup-xp">${icon('sparkle', 'ic-sm')} ${fmtNum(state.xp)} XP and growing</div>
+      <button class="btn btn-primary btn-block" data-action="close-modal">Keep tending</button>
+    </div>`, { size: 'sm' })
+  });
+}
+
+/* ============================================================
+   XP + ACTION ENGINE
+   ============================================================ */
+function perform(mutator, opts = {}) {
+  const prevTrophies = new Set(unlockedTrophies(state));
+  const prevLevel = getLevelInfo(state.xp).index;
+  if (typeof mutator === 'function') mutator(state);
+  let tokenEarned = false;
+  if (opts.active) tokenEarned = touchActiveDay(state).tokenEarned;
+  let awarded = 0;
+  if (opts.xp && opts.xp > 0 && opts.key && !state.xpLog[opts.key]) {
+    state.xpLog[opts.key] = opts.xp;
+    state.xp = Math.max(0, Number(state.xp) || 0) + opts.xp;
+    awarded = opts.xp;
+  }
+  reconcileStreak(state);
+  const saved = saveState(state);
+  if (!saved) toast('Storage is full — try removing a background photo or workout image.', 'info');
+  if (opts.render !== false) renderApp({ preserveScroll: true });
+  if (awarded) floatXp(awarded, opts.anchor || null);
+  const newLevel = getLevelInfo(state.xp).index;
+  if (newLevel > prevLevel) {
+    confetti();
+    if (opts.deferLevelUp) ui.pendingLevelUp = newLevel;
+    else setTimeout(() => showLevelUp(newLevel), 420);
+  }
+  if (tokenEarned && !opts.silent) setTimeout(() => toast(`You earned a day off — ${state.freeDays} saved for a softer day.`, 'moon'), 520);
+  if (!opts.noTrophies) {
+    const newTrophies = unlockedTrophies(state).filter((id) => !prevTrophies.has(id));
+    newTrophies.forEach((id, i) => {
+      const t = TROPHIES.find((x) => x.id === id);
+      if (t) setTimeout(() => toast(`Trophy unlocked · ${t.title}`, 'trophy'), 780 + i * 900);
+    });
+  }
+  return { awarded, newLevel, prevLevel, tokenEarned };
+}
+
+/* ============================================================
+   QUICK PREVIEW + JOURNAL
+   ============================================================ */
+function updateQuickPreview(input) {
+  const preview = input.closest('form')?.querySelector('.quick-preview') || document.getElementById('quick-preview');
+  if (!preview) return;
+  const text = input.value.trim();
+  if (!text) { preview.hidden = true; preview.innerHTML = ''; return; }
+  const p = parseQuickCapture(text);
+  const dueChip = p.due ? `<span class="qp-chip">${icon('calendar', 'ic-xs')} ${esc(relativeDay(p.due))}${p.due !== todayKey() && relativeDay(p.due).length <= 6 ? '' : `, ${esc(fmtDate(p.due, { month: 'short', day: 'numeric' }))}`}</span>` : `<span class="qp-chip">${icon('leaf', 'ic-xs')} Someday</span>`;
+  const timeChip = p.time ? `<span class="qp-chip">${icon('clock', 'ic-xs')} ${esc(timeLabel(p.time))}</span>` : '';
+  const prioChip = p.priority === 'high' ? `<span class="qp-chip prio high">${icon('flame', 'ic-xs')} High priority</span>` : p.priority === 'low' ? `<span class="qp-chip">Low priority</span>` : '';
+  preview.hidden = false;
+  preview.innerHTML = `<span class="qp-label">Meadow hears</span>${dueChip}${timeChip}${catPill(p.category, TASK_CATEGORIES)}${prioChip}<span class="qp-title">“${esc(p.title)}”</span>`;
+}
+
+function journalPromptForToday() {
+  const prompts = ['What made today feel lighter?', 'What is one thing you want to remember?', 'Where did you give yourself grace today?', 'What are you looking forward to?', 'What is taking up space in your head?', 'What was a quiet, good moment today?'];
+  return prompts[new Date().getDate() % prompts.length];
+}
+function ensureJournalDraft() {
+  const today = todayKey();
+  const existing = (state.journal || []).find((j) => j.date === today);
+  if (!ui.journalDraft || ui.journalDraft.date !== today) {
+    ui.journalDraft = {
+      date: today,
+      mood: existing?.mood || ui.journalMoodPreset || 3,
+      energy: existing?.energy || 3,
+      text: existing?.text || '',
+      gratitude: existing?.gratitude || '',
+      prompt: existing?.prompt || journalPromptForToday()
+    };
+  } else if (ui.journalMoodPreset && !existing) {
+    ui.journalDraft.mood = ui.journalMoodPreset;
+  }
+  ui.journalMoodPreset = null;
+}
+
+/* ============================================================
+   TASKS / EVENTS / CALENDAR
+   ============================================================ */
+function addParsedTask(text, anchor) {
+  const parsed = parseQuickCapture(text);
+  if (!parsed.title) return null;
+  const task = { id: uid('t'), title: parsed.title, due: parsed.due, time: parsed.time, category: parsed.category, priority: parsed.priority, notes: '', done: false, createdAt: Date.now() };
+  perform((s) => { s.tasks.push(task); }, { anchor });
+  toast(`Added: ${task.title}${task.due ? ` · ${relativeDay(task.due)}` : ''}`, 'todo');
+  return task;
+}
+
+function shiftCalendar(delta) {
+  const cursor = parseDateKey(ui.calCursor || todayKey());
+  if ((ui.calMode || 'month') === 'month') ui.calCursor = dateKey(new Date(cursor.getFullYear(), cursor.getMonth() + delta, 1, 12));
+  else ui.calCursor = dateKey(addDays(cursor, delta * 7));
+  renderApp({ preserveScroll: true });
+}
+
+function handleDragStart(e) {
+  const chip = e.target.closest?.('.event-chip');
+  if (!chip) return;
+  e.dataTransfer.setData('text/plain', chip.dataset.eventId);
+  e.dataTransfer.effectAllowed = 'move';
+  setTimeout(() => chip.classList.add('dragging'), 0);
+}
+function handleDragOver(e) {
+  const cell = e.target.closest?.('[data-drop-date]');
+  if (!cell) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  appEl.querySelectorAll('[data-drop-date].drag-over').forEach((c) => { if (c !== cell) c.classList.remove('drag-over'); });
+  cell.classList.add('drag-over');
+}
+function handleDrop(e) {
+  const cell = e.target.closest?.('[data-drop-date]');
+  if (!cell) return;
+  e.preventDefault();
+  const id = e.dataTransfer.getData('text/plain');
+  const ev = state.events.find((x) => x.id === id);
+  document.querySelectorAll('.drag-over').forEach((c) => c.classList.remove('drag-over'));
+  document.querySelectorAll('.event-chip.dragging').forEach((c) => c.classList.remove('dragging'));
+  if (!ev || !id || ev.date === cell.dataset.dropDate) return;
+  const oldDate = ev.date;
+  const newDate = cell.dataset.dropDate;
+  perform(() => { ev.date = newDate; ui.calSelected = newDate; });
+  toast(`Moved “${ev.title}” to ${fmtDate(newDate, { month: 'short', day: 'numeric' })}`, 'calendar');
+}
+
+/* ============================================================
+   FILES: WORKOUT IMPORT, PHOTOS, BACKGROUND, BACKUP
+   ============================================================ */
+function handleImportFile(file) {
+  if (!file) return;
+  const name = file.name || 'workout';
+  if (file.size > 2_000_000) {
+    ui.importState = { fileName: name, error: 'This file is larger than 2 MB. Please choose a smaller file.' };
+    renderModal(); return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const res = parseWorkoutFile(name, String(reader.result || ''));
+      ui.importState = { fileName: name, format: res.format, workouts: res.workouts };
+    } catch (err) {
+      ui.importState = { fileName: name, error: err.message || 'We could not read this file.' };
+    }
+    if (ui.modal?.type === 'import') { renderModal(); }
+  };
+  reader.onerror = () => {
+    ui.importState = { fileName: name, error: 'This file could not be opened. Please try again.' };
+    renderModal();
+  };
+  reader.readAsText(file);
+}
+
+function compressImage(file, maxSize = 1000, quality = 0.72) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type || !file.type.startsWith('image/')) { reject(new Error('Please choose an image file.')); return; }
+    if (file.size > 15 * 1024 * 1024) { reject(new Error('That image is larger than 15 MB. Please choose a smaller one.')); return; }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, maxSize / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round((img.width || 1) * scale)), h = Math.max(1, Math.round((img.height || 1) * scale));
+          const canvas = document.createElement('canvas'); canvas.width = w; canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#f6efe6'; ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/jpeg', quality));
+        } catch (err) { reject(new Error('That image could not be prepared.')); }
+      };
+      img.onerror = () => reject(new Error('That image could not be read.'));
+      img.src = String(reader.result || '');
+    };
+    reader.onerror = () => reject(new Error('That file could not be opened.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function handleWorkoutPhoto(file) {
+  if (!file) return;
+  syncWorkoutDraftFromDom();
+  compressImage(file, 1000, 0.72).then((dataUrl) => {
+    if (ui.workoutDraft) ui.workoutDraft.photo = dataUrl;
+    renderModal();
+    toast('Photo attached to this workout.', 'camera');
+  }).catch((err) => toast(err.message || 'Could not attach that image.', 'info'));
+}
+
+function handleBgFile(file) {
+  if (!file) return;
+  compressImage(file, 1800, 0.76).then((dataUrl) => {
+    state.profile.background = dataUrl;
+    const ok = saveState(state);
+    if (!ok) { state.profile.background = ''; toast('That photo is too large to save. Try a smaller image.', 'info'); }
+    else toast('Background photo added.', 'image');
+    renderApp({ preserveScroll: true });
+  }).catch((err) => toast(err.message || 'Could not add that photo.', 'info'));
+}
+
+function handleBackupFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const parsed = JSON.parse(String(reader.result || ''));
+      const next = importStateFromBackup(parsed);
+      if (!next) { toast('That file does not look like a Meadow backup.', 'info'); return; }
+      state = next;
+      saveState(state);
+      const keepProfile = state.profile;
+      ui = freshUi();
+      ui.journalDraft = null;
+      renderApp({ scrollTop: true });
+      toast('Backup restored. Welcome back.', 'check');
+    } catch { toast('That backup could not be read. Please check the file.', 'info'); }
+  };
+  reader.onerror = () => toast('That backup file could not be opened.', 'info');
+  reader.readAsText(file);
+}
+
+function downloadBlob(content, type, filename) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/* ============================================================
+   WORKOUT DRAFT SYNC
+   ============================================================ */
+function syncWorkoutDraftFromDom() {
+  if (!ui.workoutDraft) return;
+  const get = (name) => modalRoot.querySelector(`[name="${name}"]`);
+  const nameEl = get('name'); if (nameEl) ui.workoutDraft.name = nameEl.value;
+  const typeEl = get('type'); if (typeEl) ui.workoutDraft.type = typeEl.value;
+  const dateEl = get('date'); if (dateEl) ui.workoutDraft.date = dateEl.value;
+  const durEl = get('durationMin'); if (durEl) ui.workoutDraft.durationMin = durEl.value;
+  const notesEl = get('notes'); if (notesEl) ui.workoutDraft.notes = notesEl.value;
+  const rows = [...modalRoot.querySelectorAll('.exercise-edit-row')];
+  if (rows.length) {
+    ui.workoutDraft.exercises = rows.map((row, i) => {
+      const old = ui.workoutDraft.exercises[i] || {};
+      const val = (f) => row.querySelector(`[data-ex-field="${f}"]`)?.value ?? '';
+      return { ...old, name: val('name'), sets: val('sets'), reps: val('reps'), weight: val('weight') };
+    });
+  } else { ui.workoutDraft.exercises = []; }
+}
+
+function openWorkoutModal(workout) {
+  ui.workoutEditing = !!workout;
+  if (workout) {
+    const unit = state.profile.weightUnit || 'kg';
+    ui.workoutDraft = {
+      id: workout.id, name: workout.name, type: workout.type || 'Strength', date: workout.date, durationMin: workout.durationMin || 45,
+      notes: workout.notes || '', photo: workout.photo || '',
+      exercises: (workout.exercises || []).map((ex) => {
+        const sets = ex.sets || [];
+        const first = sets[0];
+        const firstWeight = first && first.weight ? round(kgToDisplay(first.weight, unit), 1) : '';
+        return {
+          name: ex.name, sets: sets.length || 1, reps: first ? first.reps : '', weight: firstWeight, detail: ex.detail || '',
+          origSets: sets.length ? sets.map((s) => ({ reps: Number(s.reps) || 0, weight: s.weight ? round(kgToDisplay(s.weight, unit), 1) : 0 })) : null,
+          origCount: sets.length, origReps: first ? first.reps : '', origWeight: firstWeight
+        };
+      })
+    };
+  } else {
+    ui.workoutDraft = { id: null, name: '', type: 'Strength', date: todayKey(), durationMin: 45, notes: '', photo: '', exercises: [{ name: '', sets: 3, reps: 8, weight: '', detail: '' }] };
+  }
+  openModal({ type: 'workout' });
+}
+
+function syncDeckDraftFromDom() {
+  if (!ui.deckDraft) return;
+  const nameEl = modalRoot.querySelector('input[name="name"]');
+  if (nameEl) ui.deckDraft.name = nameEl.value;
+  const colorEl = modalRoot.querySelector('input[name="color"]:checked');
+  if (colorEl) ui.deckDraft.color = colorEl.value;
+  const rows = [...modalRoot.querySelectorAll('.deck-edit-row')];
+  ui.deckDraft.cards = rows.map((row, i) => {
+    const old = ui.deckDraft.cards[i] || {};
+    return { ...old, front: row.querySelector('[data-card-field="front"]')?.value || '', back: row.querySelector('[data-card-field="back"]')?.value || '' };
+  });
+}
+
+/* ============================================================
+   TIMER + BREATHING
+   ============================================================ */
+const TIMER_R = 108;
+const TIMER_C = 2 * Math.PI * TIMER_R;
+
+function timerRemaining(t) {
+  if (!t) return 0;
+  if (t.running && t.endsAt) return Math.max(0, Math.ceil((t.endsAt - Date.now()) / 1000));
+  return Math.max(0, Number(t.remainingSec) || 0);
+}
+function updateTimerDom() {
+  const t = state.focusTimer;
+  if (!t || !t.running) return;
+  const remain = timerRemaining(t);
+  const display = document.getElementById('timer-display');
+  if (display) display.textContent = formatClock(remain);
+  const fill = document.getElementById('timer-ring-fill');
+  if (fill) {
+    const durations = t.durations || { focus: 25, deep: 50, break: 5 };
+    const total = (durations[t.mode] || 25) * 60;
+    const p = total ? 1 - remain / total : 0;
+    fill.setAttribute('stroke-dashoffset', (TIMER_C * (1 - clamp(p, 0, 1))).toFixed(2));
+  }
+}
+
+function tickTimer() {
+  const t = state.focusTimer;
+  if (!t || !t.running || !t.endsAt) return;
+  if (t.endsAt - Date.now() > 0) { updateTimerDom(); return; }
+  completeTimerSession();
+}
+
+function completeTimerSession() {
+  const t = state.focusTimer;
+  if (!t || !t.running) return;
+  const mode = t.mode || 'focus';
+  const durations = t.durations || { focus: 25, deep: 50, break: 5 };
+  const minutes = durations[mode] || 25;
+  const subject = t.subject || 'Biology';
+  t.running = false; t.endsAt = null; t.remainingSec = minutes * 60; t.sessionStart = null;
+  if (mode === 'break') {
+    t.mode = 'focus'; t.remainingSec = (durations.focus || 25) * 60;
+    saveState(state);
+    renderApp({ preserveScroll: true });
+    toast('Break is over — come back when you are ready.', 'sunrise');
+    return;
+  }
+  const session = { id: uid('s'), date: todayKey(), minutes, subject, mode, completedAt: Date.now() };
+  const res = perform((s) => { s.studySessions.push(session); }, { active: true, xp: 80, key: `study:${session.id}`, deferLevelUp: true });
+  ui.pendingLevelUp = null;
+  const info = {
+    minutes, subject, mode,
+    leveled: res.newLevel > res.prevLevel,
+    levelNumber: res.newLevel + 1,
+    levelName: LEVELS[res.newLevel]?.name || ''
+  };
+  // Never replace a dialog the user is filling in; show the celebration after it closes.
+  if (ui.modal) {
+    ui.pendingFocusDone = info;
+    toast(`${minutes} minutes complete · +80 XP`, 'sparkle');
+  } else {
+    showFocusDone(info);
+  }
+}
+
+function showFocusDone(info = {}) {
+  const { minutes = 25, subject = 'Biology', mode = 'focus', leveled = false, levelNumber = '', levelName = '' } = info;
+  openModal({
+    type: 'custom',
+    html: modalShell(`<div class="focus-done-card">
+      <div class="focus-done-burst">${icon('sparkle')}</div>
+      <span class="eyebrow">${mode === 'deep' ? 'Deep work complete' : 'Focus session complete'}</span>
+      <h2 id="modal-title" class="serif">${minutes} minutes, fully yours.</h2>
+      <p>You stayed with <strong>${esc(subject)}</strong> for ${minutes} minutes. That kind of attention adds up.</p>
+      <div class="focus-reward-row"><span class="focus-reward">${icon('sparkle', 'ic-sm')} +80 XP</span><span class="focus-reward ghost">${esc(subject)} · ${minutes} min</span></div>
+      ${leveled ? `<p class="focus-levelup">${icon('flower', 'ic-sm')} A new bloom — you reached <strong>Level ${levelNumber} · ${esc(levelName)}</strong>.</p>` : ''}
+      <div class="modal-actions center"><button class="btn btn-soft" data-action="focus-take-break">${icon('wind', 'ic-sm')} Take a 5-minute break</button><button class="btn btn-primary" data-action="close-modal">Lovely, I'm done</button></div>
+    </div>`, { size: 'sm' })
+  });
+}
+
+function stopBreathingRuntime(rerender = true) {
+  if (ui.breathInterval) { clearInterval(ui.breathInterval); ui.breathInterval = null; }
+  const was = ui.breathRunning;
+  ui.breathRunning = false;
+  if (rerender && was) renderApp({ preserveScroll: true });
+}
+function startBreathing() {
+  stopBreathingRuntime(false);
+  ui.breathRunning = true;
+  ui.breathStartAt = Date.now();
+  ui.breathEndAt = Date.now() + 64 * 1000;
+  renderApp({ preserveScroll: true });
+  ui.breathInterval = setInterval(tickBreathing, 120);
+  tickBreathing();
+}
+function tickBreathing() {
+  if (!ui.breathRunning) return;
+  const elapsed = (Date.now() - ui.breathStartAt) / 1000;
+  if (elapsed >= 64) { finishBreathing(); return; }
+  const labels = ['Breathe in', 'Hold softly', 'Breathe out', 'Hold softly'];
+  const phases = ['in', 'hold', 'out', 'hold2'];
+  const idx = Math.floor(elapsed / 4) % 4;
+  const remaining = Math.max(1, 4 - Math.floor(elapsed) % 4);
+  const orb = document.getElementById('breath-orb');
+  if (orb) {
+    orb.dataset.phase = phases[idx];
+    const ph = document.getElementById('breath-phase'); if (ph) ph.textContent = labels[idx];
+    const ct = document.getElementById('breath-count'); if (ct) ct.textContent = String(remaining);
+  }
+}
+function finishBreathing() {
+  const btn = document.getElementById('breathe-btn');
+  const anchor = anchorRect(btn);
+  stopBreathingRuntime(false);
+  const today = todayKey();
+  perform((s) => { s.wellness.breathing[today] = (Number(s.wellness.breathing[today]) || 0) + 1; }, { active: true, xp: 15, key: `breathe:${today}`, anchor });
+  toast('Four rounds complete. A little more spacious.', 'wind');
+}
+
+/* ============================================================
+   ACTIONS
+   ============================================================ */
+const actions = {
+  nav: (d) => navigate(d.view),
+  'close-modal': () => closeModal(),
+  'open-more': () => { ui.moreOpen = true; renderApp({ preserveScroll: true }); },
+  'close-more': () => { ui.moreOpen = false; renderApp({ preserveScroll: true }); },
+  'open-quick-add': () => openModal({ type: 'quickadd' }),
+  'fill-example': (d) => {
+    const input = document.getElementById('quick-add-modal-input');
+    if (input) { input.value = d.text || ''; input.focus(); updateQuickPreview(input); }
+  },
+  'dismiss-welcome': () => { state.profile.welcomeDismissed = true; saveState(state); renderApp({ preserveScroll: true }); },
+  'cycle-theme': () => {
+    const i = THEMES.findIndex((t) => t.id === state.profile.theme);
+    const next = THEMES[(i + 1) % THEMES.length];
+    state.profile.theme = next.id; state.profile.accent = '';
+    saveState(state); renderApp({ preserveScroll: true });
+    toast(`Theme changed to ${next.name}.`, 'palette');
+  },
+  'open-trophies': () => openModal({ type: 'trophies' }),
+  'open-reset': () => { ui.resetDraft = { step: 0, wentWell: '', canWait: '', next: '' }; openModal({ type: 'reset' }); },
+  'go-focus': () => navigate('study'),
+  'start-fresh-prompt': () => confirmStartFresh(),
+  'confirm-ok': () => {
+    const fn = ui.modal?.onConfirm;
+    dismissModal();
+    if (typeof fn === 'function') fn();
+  },
+
+  /* tasks */
+  'toggle-task': (d, el) => {
+    const t = state.tasks.find((x) => x.id === d.id);
+    if (!t) return;
+    const anchor = anchorRect(el);
+    if (!t.done) {
+      perform((s) => { t.done = true; t.completedAt = Date.now(); }, { active: true, xp: 15, key: `task:${t.id}`, anchor });
+    } else {
+      perform(() => { t.done = false; t.completedAt = null; }, { anchor });
+    }
+  },
+  'edit-task': (d) => openModal({ type: 'task', payload: { id: d.id } }),
+  'delete-task': (d) => {
+    dismissModal();
+    perform((s) => { s.tasks = s.tasks.filter((t) => t.id !== d.id); });
+    toast('To-do removed.', 'trash');
+  },
+  'task-filter': (d) => { ui.taskFilter = d.filter || 'all'; renderApp({ preserveScroll: true }); },
+  'quick-mood': (d) => navigate('journal', { mood: Number(d.mood) }),
+
+  /* calendar */
+  'cal-prev': () => shiftCalendar(-1),
+  'cal-next': () => shiftCalendar(1),
+  'cal-today': () => { ui.calCursor = todayKey(); ui.calSelected = todayKey(); renderApp({ preserveScroll: true }); },
+  'cal-mode': (d) => {
+    ui.calMode = d.mode === 'week' ? 'week' : 'month';
+    if (ui.calCursor && ui.calSelected) {
+      if (ui.calMode === 'week') ui.calCursor = ui.calSelected;
+      else if (ui.calCursor.slice(0, 7) !== ui.calSelected.slice(0, 7)) ui.calCursor = ui.calSelected;
+    }
+    renderApp({ preserveScroll: true });
+  },
+  'cal-select': (d) => {
+    if (!d.date) return;
+    ui.calSelected = d.date;
+    if ((ui.calMode || 'month') === 'month' && String(ui.calCursor || '').slice(0, 7) !== d.date.slice(0, 7)) ui.calCursor = d.date;
+    renderApp({ preserveScroll: true });
+  },
+  'cal-new-event': (d) => openModal({ type: 'event', payload: { defaults: { date: d.date || ui.calSelected || todayKey() } } }),
+  'week-slot-new': (d, el, e) => {
+    const rect = el.getBoundingClientRect();
+    const y = clamp(e.clientY - rect.top, 0, rect.height - 1);
+    const mins = 7 * 60 + Math.floor(y / 26) * 30;
+    const start = minutesToTime(mins);
+    const end = minutesToTime(Math.min(23 * 60 + 30, mins + 60));
+    openModal({ type: 'event', payload: { defaults: { date: d.date, start, end } } });
+  },
+  'edit-event': (d) => openModal({ type: 'event', payload: { id: d.id } }),
+  'delete-event': (d) => {
+    dismissModal();
+    perform((s) => { s.events = s.events.filter((e) => e.id !== d.id); });
+    toast('Event removed.', 'calendar');
+  },
+
+  /* habits + wellness */
+  'toggle-habit': (d, el) => {
+    const h = state.habits.find((x) => x.id === d.id);
+    if (!h) return;
+    const key = d.date || todayKey();
+    if (key > todayKey()) return;
+    if (!h.completions) h.completions = {};
+    const anchor = anchorRect(el);
+    if (!h.completions[key]) {
+      perform(() => { h.completions[key] = true; }, { active: key === todayKey(), xp: 10, key: `habit:${h.id}:${key}`, anchor });
+    } else {
+      perform(() => { delete h.completions[key]; }, { anchor });
+    }
+  },
+  'add-habit': () => openModal({ type: 'habit' }),
+  'edit-habit': (d) => openModal({ type: 'habit', payload: { id: d.id } }),
+  'delete-habit': (d) => {
+    dismissModal();
+    perform((s) => { s.habits = s.habits.filter((h) => h.id !== d.id); });
+    toast('Habit removed.', 'habits');
+  },
+  'water-set': (d, el) => {
+    const today = todayKey();
+    const current = Number(state.wellness.water[today]) || 0;
+    const count = Number(d.count) || 1;
+    const next = current === count ? count - 1 : count;
+    const anchor = anchorRect(el);
+    perform((s) => { s.wellness.water[today] = Math.max(0, next); }, { active: next > 0, xp: next >= 8 ? 10 : 0, key: `water:${today}`, anchor });
+    if (next === 8 && current < 8) toast('Eight glasses — beautifully hydrated.', 'droplet');
+  },
+  'sleep-step': (d, el) => {
+    const today = todayKey();
+    const prev = Number(state.wellness.sleep[today]) || 0;
+    const next = clamp(round(prev + (Number(d.delta) || 0), 1), 0, 14);
+    if (next === prev) return;
+    perform((s) => { s.wellness.sleep[today] = next; }, { active: next > 0, xp: 5, key: `sleep:${today}`, anchor: anchorRect(el) });
+  },
+  'breathe-toggle': () => {
+    if (ui.breathRunning) stopBreathingRuntime(true);
+    else startBreathing();
+  },
+
+  /* gym */
+  'open-import': () => { ui.importState = {}; openModal({ type: 'import' }); },
+  'import-pick': () => { const input = document.getElementById('import-file-input'); if (input) input.click(); },
+  'import-reset': () => { ui.importState = {}; renderModal(); bindModalDom(); const dz = modalRoot.querySelector('#import-dropzone'); if (dz) dz.focus(); },
+  'download-sample-csv': () => {
+    downloadBlob(sampleWorkoutCsv(), 'text/csv;charset=utf-8', 'meadow-sample-workouts.csv');
+    toast('Sample CSV downloaded — open it to see the format.', 'download');
+  },
+  'confirm-import': () => {
+    const st = ui.importState;
+    if (!st || !st.workouts?.length) return;
+    const imported = st.workouts;
+    const n = imported.length;
+    const anchor = anchorRect(document.getElementById('topbar-xp'));
+    ui.modal = null; ui.importState = null; ui.view = 'gym'; renderModal();
+    perform((s) => { s.workouts.unshift(...imported); }, { active: true, xp: Math.min(60, n * 15), key: `import:${uid('imp')}`, anchor });
+    toast(`${n} workout${n === 1 ? '' : 's'} added to your log.`, 'gym');
+  },
+  'log-workout': () => openWorkoutModal(null),
+  'edit-workout': (d) => {
+    const w = state.workouts.find((x) => x.id === d.id);
+    if (w) openWorkoutModal(w);
+  },
+  'delete-workout': (d) => {
+    dismissModal();
+    perform((s) => { s.workouts = s.workouts.filter((w) => w.id !== d.id); });
+    toast('Workout removed.', 'gym');
+  },
+  'view-photo': (d) => openModal({ type: 'photo', payload: { id: d.id } }),
+  'w-add-exercise': () => {
+    syncWorkoutDraftFromDom();
+    ui.workoutDraft.exercises.push({ name: '', sets: 3, reps: 8, weight: '', detail: '' });
+    renderModal();
+    const rows = modalRoot.querySelectorAll('.exercise-edit-row');
+    const last = rows[rows.length - 1]?.querySelector('input[data-ex-field="name"]');
+    if (last) last.focus();
+  },
+  'w-remove-exercise': (d) => {
+    syncWorkoutDraftFromDom();
+    ui.workoutDraft.exercises.splice(Number(d.index), 1);
+    renderModal();
+  },
+  'w-photo-pick': () => { syncWorkoutDraftFromDom(); document.getElementById('workout-photo-input')?.click(); },
+  'w-photo-remove': () => { syncWorkoutDraftFromDom(); ui.workoutDraft.photo = ''; renderModal(); },
+  'focus-take-break': () => {
+    const t = state.focusTimer;
+    const durations = t.durations || { focus: 25, deep: 50, break: 5 };
+    t.mode = 'break'; t.running = false; t.endsAt = null; t.remainingSec = (durations.break || 5) * 60;
+    dismissModal(); saveState(state); navigate('study');
+  },
+
+  /* study */
+  'study-mode': (d) => {
+    const t = state.focusTimer;
+    const durations = t.durations || { focus: 25, deep: 50, break: 5 };
+    const mode = ['focus', 'deep', 'break'].includes(d.mode) ? d.mode : 'focus';
+    t.mode = mode; t.running = false; t.endsAt = null; t.remainingSec = (durations[mode] || 25) * 60; t.sessionStart = null;
+    saveState(state); renderApp({ preserveScroll: true });
+  },
+  'timer-toggle': () => {
+    const t = state.focusTimer;
+    if (t.running) {
+      t.remainingSec = Math.max(0, Math.ceil((t.endsAt - Date.now()) / 1000));
+      t.running = false; t.endsAt = null;
+    } else {
+      if (!t.remainingSec || t.remainingSec <= 0) t.remainingSec = (t.durations?.[t.mode] || 25) * 60;
+      t.running = true; t.endsAt = Date.now() + t.remainingSec * 1000; t.sessionStart = Date.now();
+    }
+    saveState(state); renderApp({ preserveScroll: true });
+  },
+  'timer-reset': () => {
+    const t = state.focusTimer;
+    t.running = false; t.endsAt = null; t.sessionStart = null; t.remainingSec = (t.durations?.[t.mode] || 25) * 60;
+    saveState(state); renderApp({ preserveScroll: true });
+  },
+  'log-study': () => openModal({ type: 'study' }),
+
+  /* decks + review */
+  'add-deck': () => { ui.deckEditing = false; ui.deckDraft = { id: null, name: '', color: '#6c86a3', cards: [{ front: '', back: '' }] }; openModal({ type: 'deck' }); },
+  'edit-deck': (d) => {
+    const deck = state.decks.find((x) => x.id === d.id);
+    if (!deck) return;
+    ui.deckEditing = true;
+    ui.deckDraft = { id: deck.id, name: deck.name, color: deck.color || '#6c86a3', cards: (deck.cards || []).map((c) => ({ ...c })) };
+    openModal({ type: 'deck' });
+  },
+  'deck-add-card': () => {
+    syncDeckDraftFromDom();
+    if (!ui.deckDraft) ui.deckDraft = { id: null, name: '', color: '#6c86a3', cards: [] };
+    ui.deckDraft.cards.push({ front: '', back: '' });
+    renderModal();
+    const rows = modalRoot.querySelectorAll('.deck-edit-row');
+    rows[rows.length - 1]?.querySelector('[data-card-field="front"]')?.focus();
+  },
+  'deck-remove-card': (d) => {
+    syncDeckDraftFromDom();
+    ui.deckDraft.cards.splice(Number(d.index), 1);
+    renderModal();
+  },
+  'delete-deck': (d) => {
+    dismissModal();
+    perform((s) => { s.decks = s.decks.filter((x) => x.id !== d.id); });
+    toast('Deck removed.', 'cards');
+  },
+  'start-review': (d) => {
+    const deck = state.decks.find((x) => x.id === d.id);
+    if (!deck || !deck.cards?.length) return;
+    const now = Date.now();
+    const sorted = [...deck.cards].sort((a, b) => (Number(a.due || 0) <= now ? 0 : 1) - (Number(b.due || 0) <= now ? 0 : 1));
+    ui.review = { deckId: deck.id, ids: sorted.map((c) => c.id), index: 0, flipped: false, got: 0, again: 0 };
+    openModal({ type: 'review' });
+  },
+  'review-flip': () => {
+    if (!ui.review) return;
+    ui.review.flipped = !ui.review.flipped;
+    renderModal();
+    modalRoot.querySelector('.review-card')?.focus();
+  },
+  'review-rate': (d) => {
+    const r = ui.review;
+    if (!r || !r.flipped) return;
+    const deck = state.decks.find((x) => x.id === r.deckId);
+    const card = deck?.cards.find((c) => c.id === r.ids[r.index]);
+    if (!deck || !card) return;
+    const rating = d.rating === 'good' ? 'good' : 'again';
+    const intervals = [5, 60 * 24, 60 * 24 * 3, 60 * 24 * 7, 60 * 24 * 14];
+    const before = unlockedTrophies(state);
+    const prevLevel = getLevelInfo(state.xp).index;
+    card.reps = (Number(card.reps) || 0) + 1;
+    if (rating === 'good') {
+      card.box = Math.min(4, (Number(card.box) || 0) + 1);
+      card.due = Date.now() + intervals[card.box] * 60000;
+      r.got = (r.got || 0) + 1;
+    } else {
+      card.box = 0;
+      card.lapses = (Number(card.lapses) || 0) + 1;
+      card.due = Date.now() + intervals[0] * 60000;
+      r.again = (r.again || 0) + 1;
+    }
+    let awarded = 0;
+    if (rating === 'good') {
+      const key = `card:${card.id}:${card.reps}`;
+      if (!state.xpLog[key]) { state.xpLog[key] = 5; state.xp += 5; awarded = 5; }
+    }
+    saveState(state);
+    r.index += 1; r.flipped = false;
+    renderApp({ preserveScroll: true });
+    if (awarded) floatXp(awarded, anchorRect(document.getElementById('topbar-xp')));
+    const newLevel = getLevelInfo(state.xp).index;
+    if (newLevel > prevLevel) { confetti(); ui.pendingLevelUp = newLevel; }
+    if (r.index >= r.ids.length) confetti();
+    renderModal();
+    const fresh = unlockedTrophies(state).filter((id) => !before.includes(id));
+    fresh.forEach((id, i) => { const t = TROPHIES.find((x) => x.id === id); if (t) setTimeout(() => toast(`Trophy unlocked · ${t.title}`, 'trophy'), 500 + i * 800); });
+  },
+
+  /* goals */
+  'add-goal': () => openModal({ type: 'goal' }),
+  'edit-goal': (d) => openModal({ type: 'goal', payload: { id: d.id } }),
+  'delete-goal': (d) => { dismissModal(); perform((s) => { s.goals = s.goals.filter((g) => g.id !== d.id); }); toast('Goal removed.', 'target'); },
+  'log-goal': (d) => openModal({ type: 'goal-progress', payload: { id: d.id } }),
+  'goal-bump': (d) => {
+    const goal = state.goals.find((g) => g.id === ui.modal?.payload?.id);
+    const input = document.getElementById('goal-progress-input');
+    if (!goal || !input) return;
+    const next = Math.min(Number(goal.target) || Infinity, (Number(input.value) || 0) + (Number(d.amount) || 0));
+    input.value = String(round(next, 2));
+  },
+
+  /* journal */
+  'journal-mood': (d) => {
+    ensureJournalDraft();
+    ui.journalDraft.mood = Number(d.mood) || 3;
+    document.querySelectorAll('.journal-editor .mood-btn').forEach((b) => {
+      const on = Number(b.dataset.mood) === ui.journalDraft.mood;
+      b.classList.toggle('selected', on); b.setAttribute('aria-pressed', String(on));
+    });
+  },
+  'journal-energy': (d) => {
+    ensureJournalDraft();
+    ui.journalDraft.energy = Number(d.energy) || 3;
+    document.querySelectorAll('.journal-editor .energy-dot').forEach((b) => b.classList.toggle('on', Number(b.dataset.energy) === ui.journalDraft.energy));
+  },
+  'delete-journal': (d) => { perform((s) => { s.journal = s.journal.filter((j) => j.id !== d.id); }); toast('Journal page removed.', 'feather'); },
+
+  /* books */
+  'add-book': () => openModal({ type: 'book' }),
+  'edit-book': (d) => openModal({ type: 'book', payload: { id: d.id } }),
+  'delete-book': (d) => { dismissModal(); perform((s) => { s.books = s.books.filter((b) => b.id !== d.id); }); toast('Book removed from your shelf.', 'books'); },
+  'start-book': (d) => {
+    const b = state.books.find((x) => x.id === d.id);
+    if (!b) return;
+    perform(() => { b.status = 'reading'; b.startedAt = b.startedAt || todayKey(); });
+    toast(`Enjoy “${b.title}”. A few pages is a lovely start.`, 'bookOpen');
+  },
+
+  /* money */
+  'money-prev': () => shiftMoneyMonth(-1),
+  'money-next': () => shiftMoneyMonth(1),
+  'add-expense': () => {
+    const cur = todayKey().slice(0, 7);
+    const month = ui.moneyMonth || cur;
+    const defaultDate = month === cur ? todayKey() : `${month}-15`;
+    openModal({ type: 'expense', payload: { date: defaultDate } });
+  },
+  'delete-expense': (d) => { perform((s) => { s.expenses = s.expenses.filter((e) => e.id !== d.id); }); toast('Expense removed.', 'money'); },
+  'edit-budget': () => openModal({ type: 'budget' }),
+
+  /* notes */
+  'add-note': () => openModal({ type: 'note' }),
+  'edit-note': (d) => openModal({ type: 'note', payload: { id: d.id } }),
+  'toggle-pin': (d) => {
+    const n = state.notes.find((x) => x.id === d.id);
+    if (!n) return;
+    perform(() => { n.pinned = !n.pinned; });
+    toast(n.pinned ? 'Note pinned to the top.' : 'Note unpinned.', 'pin');
+  },
+  'delete-note': (d) => { dismissModal(); perform((s) => { s.notes = s.notes.filter((n) => n.id !== d.id); }); toast('Note removed.', 'notes'); },
+
+  /* weekly reset */
+  'reset-back': () => {
+    const step = ui.resetDraft.step || 0;
+    const field = ['wentWell', 'canWait', 'next'][step];
+    const input = document.getElementById('reset-input');
+    if (input && field) ui.resetDraft[field] = input.value;
+    ui.resetDraft.step = Math.max(0, step - 1);
+    renderModal();
+    const nextInput = document.getElementById('reset-input'); if (nextInput) { nextInput.focus(); nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length); }
+  },
+
+  /* settings */
+  'theme-select': (d) => {
+    const t = THEMES.find((x) => x.id === d.theme);
+    if (!t) return;
+    state.profile.theme = t.id; state.profile.accent = '';
+    saveState(state); renderApp({ preserveScroll: true });
+    toast(`${t.name} theme applied.`, 'palette');
+  },
+  'accent-select': (d) => { state.profile.accent = d.accent || ''; saveState(state); renderApp({ preserveScroll: true }); },
+  'accent-reset': () => { state.profile.accent = ''; saveState(state); renderApp({ preserveScroll: true }); },
+  'bg-upload': () => document.getElementById('bg-file-input')?.click(),
+  'bg-remove': () => { state.profile.background = ''; saveState(state); renderApp({ preserveScroll: true }); toast('Background photo removed.', 'image'); },
+  'export-data': () => {
+    const payload = { app: 'meadow', version: 1, exportedAt: new Date().toISOString(), state };
+    downloadBlob(JSON.stringify(payload, null, 2), 'application/json', `meadow-backup-${todayKey()}.json`);
+    toast('Your planner has been exported.', 'download');
+  },
+  'import-data': () => document.getElementById('backup-file-input')?.click(),
+  'restore-sample': () => openModal({
+    type: 'confirm', icon: 'reset', title: 'Restore the sample week?', text: 'This replaces everything in your planner with the original sample content. Export a backup first if you want to keep your current data.', confirmLabel: 'Restore sample week', danger: true,
+    onConfirm: () => {
+      state = createSeedState(); saveState(state);
+      const profile = { ...state.profile };
+      ui = freshUi(); ui.journalDraft = null;
+      renderApp({ scrollTop: true });
+      toast('Sample week restored. Have a wander.', 'leaf');
+    }
+  }),
+  'start-fresh': () => confirmStartFresh()
+};
+
+function shiftMoneyMonth(delta) {
+  const cur = ui.moneyMonth || todayKey().slice(0, 7);
+  const [y, m] = cur.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1, 12);
+  ui.moneyMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  renderApp({ preserveScroll: true });
+}
+
+function confirmStartFresh() {
+  openModal({
+    type: 'confirm', icon: 'leaf', title: 'Start with a fresh page?', text: 'This clears the sample content and starts a blank planner. Your name, theme and rhythm settings stay. This cannot be undone.', confirmLabel: 'Start fresh', danger: true,
+    onConfirm: () => {
+      const p = state.profile || {};
+      const keep = { name: p.name || '', theme: p.theme || 'cream', accent: p.accent || '', background: p.background || '', currency: p.currency || 'USD', weightUnit: p.weightUnit || 'kg', weeklyGymGoal: p.weeklyGymGoal ?? 4, weeklyStudyGoal: p.weeklyStudyGoal ?? 300, monthlyBudget: p.monthlyBudget ?? 1200, booksGoal: p.booksGoal ?? 12, welcomeDismissed: true };
+      stopBreathingRuntime(false);
+      state = createBlankState(keep);
+      saveState(state);
+      ui = freshUi(); ui.journalDraft = null; ui.view = 'today';
+      renderApp({ scrollTop: true });
+      toast('A fresh page. Add your first ritual or to-do whenever you like.', 'leaf');
+    }
+  });
+}
+
+/* ============================================================
+   FORMS
+   ============================================================ */
+const forms = {
+  'home-task': (form) => {
+    const input = form.querySelector('input[name="title"]');
+    const text = (input?.value || '').trim();
+    if (!text) { input?.focus(); return; }
+    addParsedTask(text, anchorRect(form));
+  },
+  'quick-capture': (form) => {
+    const input = form.querySelector('input[name="text"]');
+    const text = (input?.value || '').trim();
+    if (!text) { input?.focus(); return; }
+    addParsedTask(text, anchorRect(form));
+  },
+  'quick-add-modal': (form) => {
+    const input = form.querySelector('input[name="text"]');
+    const text = (input?.value || '').trim();
+    if (!text) { input?.focus(); return; }
+    const parsed = parseQuickCapture(text);
+    if (!parsed.title) { toast('Add a few words for the to-do.', 'info'); return; }
+    const task = { id: uid('t'), title: parsed.title, due: parsed.due, time: parsed.time, category: parsed.category, priority: parsed.priority, notes: '', done: false, createdAt: Date.now() };
+    dismissModal();
+    perform((s) => { s.tasks.push(task); }, { anchor: anchorRect(document.getElementById('topbar-xp')) });
+    toast(`Added: ${task.title}${task.due ? ` · ${relativeDay(task.due)}` : ''}`, 'todo');
+  },
+  'task-form': (form) => {
+    const fd = new FormData(form);
+    const title = String(fd.get('title') || '').trim();
+    if (!title) return;
+    const data = { title, due: String(fd.get('due') || '') || null, time: String(fd.get('time') || ''), category: String(fd.get('category') || 'personal'), priority: String(fd.get('priority') || 'medium'), notes: String(fd.get('notes') || '').trim() };
+    const id = form.dataset.id;
+    dismissModal();
+    if (id) {
+      perform((s) => { const t = s.tasks.find((x) => x.id === id); if (t) Object.assign(t, data); });
+      toast('To-do updated.', 'edit');
+    } else {
+      perform((s) => { s.tasks.push({ id: uid('t'), ...data, done: false, createdAt: Date.now() }); });
+      toast('To-do added.', 'todo');
+    }
+  },
+  'event-form': (form) => {
+    const fd = new FormData(form);
+    const title = String(fd.get('title') || '').trim();
+    const date = String(fd.get('date') || todayKey());
+    if (!title) return;
+    let start = String(fd.get('start') || '');
+    let end = String(fd.get('end') || '');
+    if (start && !end) end = minutesToTime(Math.min(23 * 60 + 59, timeToMinutes(start) + 60));
+    if (start && end && timeToMinutes(end) <= timeToMinutes(start)) end = minutesToTime(Math.min(23 * 60 + 59, timeToMinutes(start) + 30));
+    if (!start) end = '';
+    const data = { title, date, start, end, category: String(fd.get('category') || 'personal'), location: String(fd.get('location') || '').trim(), notes: String(fd.get('notes') || '').trim() };
+    const id = form.dataset.id;
+    ui.calSelected = date;
+    if (ui.view === 'calendar' && (ui.calMode || 'month') === 'week' && !weekKeys(parseDateKey(ui.calCursor)).includes(date)) ui.calCursor = date;
+    else if (ui.view === 'calendar' && String(ui.calCursor || '').slice(0, 7) !== date.slice(0, 7)) ui.calCursor = date;
+    dismissModal();
+    if (id) {
+      perform((s) => { const e = s.events.find((x) => x.id === id); if (e) Object.assign(e, data); });
+      toast('Event updated.', 'calendar');
+    } else {
+      perform((s) => { s.events.push({ id: uid('e'), ...data }); });
+      toast(`Added to your calendar · ${relativeDay(date)}`, 'calendar');
+    }
+  },
+  'habit-form': (form) => {
+    const fd = new FormData(form);
+    const name = String(fd.get('name') || '').trim();
+    if (!name) return;
+    const data = { name, icon: String(fd.get('icon') || 'stretch'), color: String(fd.get('color') || '#71875f'), targetPerWeek: clamp(Number(fd.get('targetPerWeek')) || 7, 1, 7) };
+    const id = form.dataset.id;
+    dismissModal();
+    if (id) {
+      perform((s) => { const h = s.habits.find((x) => x.id === id); if (h) Object.assign(h, data); });
+      toast('Habit updated.', 'edit');
+    } else {
+      perform((s) => { s.habits.push({ id: uid('h'), ...data, createdAt: todayKey(), completions: {} }); });
+      toast('New ritual planted. One small day at a time.', 'habits');
+    }
+  },
+  'workout-form': (form) => {
+    syncWorkoutDraftFromDom();
+    const d = ui.workoutDraft;
+    if (!d) return;
+    const unit = state.profile.weightUnit || 'kg';
+    const name = String(d.name || '').trim();
+    if (!name) { toast('Give this workout a name.', 'info'); const el = form.querySelector('[name="name"]'); if (el) el.focus(); return; }
+    const date = d.date || todayKey();
+    const exercises = [];
+    for (const ex of d.exercises || []) {
+      const exName = String(ex.name || '').trim();
+      const setsCount = clamp(Math.round(Number(ex.sets) || 0), 0, 30);
+      const reps = clamp(Math.round(Number(ex.reps) || 0), 0, 999);
+      const weightDisplay = Math.max(0, Number(ex.weight) || 0);
+      const weightKg = round(displayToKg(weightDisplay, unit), 2);
+      const sets = [];
+      // Keep non-uniform sets from imported logs unless the sets/reps/weight fields were actually changed.
+      const orig = Array.isArray(ex.origSets) ? ex.origSets : null;
+      const origWeight = Math.max(0, Number(ex.origWeight) || 0);
+      const untouched = !!(orig && orig.length && setsCount === (Number(ex.origCount) || orig.length) && reps === (Number(ex.origReps) || 0) && Math.abs(weightDisplay - origWeight) < 0.05);
+      if (untouched) {
+        for (const s of orig) sets.push({ reps: clamp(Math.round(Number(s.reps) || 0), 0, 999), weight: round(displayToKg(Math.max(0, Number(s.weight) || 0), unit), 2) });
+      } else if (setsCount > 0 && (reps > 0 || weightKg > 0)) {
+        for (let i = 0; i < setsCount; i++) sets.push({ reps, weight: weightKg });
+      }
+      if (!exName && !sets.length) continue;
+      if (!exName) { toast('Every exercise row needs a name.', 'info'); return; }
+      const item = { name: exName, sets };
+      if (!sets.length) item.detail = ex.detail || (String(d.type) === 'Cardio' || String(d.type) === 'Mobility' ? 'Logged effort' : 'Completed');
+      exercises.push(item);
+    }
+    if (!exercises.length && String(d.type) === 'Strength') { toast('Add at least one exercise, or choose Cardio or Mobility for a freestyle session.', 'info'); return; }
+    const durationMin = clamp(Math.round(Number(d.durationMin) || 0), 0, 600);
+    const notes = String(d.notes || '').trim();
+    const type = WORKOUT_TYPES.includes(d.type) ? d.type : 'Strength';
+    const photo = d.photo || '';
+    const editingId = ui.workoutEditing && d.id ? d.id : null;
+    const beforeWorkouts = state.workouts.filter((w) => w.id !== editingId);
+    const oldMax = new Map();
+    for (const w of beforeWorkouts) for (const ex of w.exercises || []) for (const s of ex.sets || []) {
+      const k = ex.name.toLowerCase(); oldMax.set(k, Math.max(oldMax.get(k) || 0, Number(s.weight) || 0));
+    }
+    const prNames = [];
+    for (const ex of exercises) for (const s of ex.sets) {
+      if (s.weight > 0 && s.weight > (oldMax.get(ex.name.toLowerCase()) || 0) + 0.001 && !prNames.includes(ex.name)) prNames.push(ex.name);
+    }
+    dismissModal();
+    let res;
+    if (editingId) {
+      res = perform((s) => {
+        const w = s.workouts.find((x) => x.id === editingId);
+        if (w) { Object.assign(w, { name, type, date, durationMin, notes, exercises, photo }); if (photo && !w.source) w.source = 'manual'; }
+      });
+      toast('Workout updated.', 'edit');
+    } else {
+      const newW = { id: uid('w'), name, type, date, durationMin, notes, exercises, photo, source: 'manual', createdAt: Date.now() };
+      res = perform((s) => { s.workouts.unshift(newW); }, { active: true, xp: 60, key: `workout:${newW.id}`, anchor: anchorRect(document.getElementById('topbar-xp')) });
+      toast(`Workout logged · ${durationMin ? durationMin + ' min · ' : ''}${exercises.length} exercise${exercises.length === 1 ? '' : 's'}`, 'gym');
+    }
+    if (prNames.length) {
+      confetti();
+      setTimeout(() => toast(`New personal best${prNames.length > 1 ? 's' : ''}: ${prNames.map((n) => `${n} ${fmtNum(kgToDisplay((() => { let m = 0; for (const ex of exercises) if (ex.name === n) for (const s of ex.sets) m = Math.max(m, s.weight); return m; })(), unit))} ${unit}`).join(' · ')}`, 'trophy'), 650);
+    }
+  },
+  'deck-form': (form) => {
+    syncDeckDraftFromDom();
+    const d = ui.deckDraft;
+    const name = String(d?.name || '').trim();
+    if (!name) { toast('Give your deck a name.', 'info'); return; }
+    const cleanCards = (d.cards || []).map((c) => ({ ...c, front: String(c.front || '').trim(), back: String(c.back || '').trim() })).filter((c) => c.front && c.back);
+    if (!cleanCards.length) { toast('Add at least one card with both a front and a back.', 'info'); return; }
+    const cards = cleanCards.map((c) => ({
+      id: c.id || uid('c'), front: c.front, back: c.back,
+      box: Number(c.box) || 0, due: Number(c.due) || 0, reps: Number(c.reps) || 0, lapses: Number(c.lapses) || 0
+    }));
+    const color = d.color || '#6c86a3';
+    const editing = ui.deckEditing && d.id;
+    dismissModal();
+    if (editing) {
+      perform((s) => { const deck = s.decks.find((x) => x.id === d.id); if (deck) { deck.name = name; deck.color = color; deck.cards = cards; } });
+      toast('Deck saved.', 'cards');
+    } else {
+      perform((s) => { s.decks.push({ id: uid('d'), name, color, cards, createdAt: todayKey() }); });
+      toast('Deck created. Ready when you are.', 'cards');
+    }
+  },
+  'study-form': (form) => {
+    const fd = new FormData(form);
+    const subject = String(fd.get('subject') || 'Other');
+    const minutes = clamp(Math.round(Number(fd.get('minutes')) || 0), 5, 600);
+    const date = String(fd.get('date') || todayKey());
+    if (minutes < 5) { toast('Log at least 5 minutes.', 'info'); return; }
+    const session = { id: uid('s'), date, minutes, subject, mode: 'manual', completedAt: Date.now() };
+    dismissModal();
+    perform((s) => { s.studySessions.push(session); }, { active: date === todayKey(), xp: 25, key: `study:${session.id}`, anchor: anchorRect(document.getElementById('topbar-xp')) });
+    toast(`Study session logged · ${minutes} min of ${subject}`, 'study');
+  },
+  'goal-form': (form) => {
+    const fd = new FormData(form);
+    const title = String(fd.get('title') || '').trim();
+    if (!title) return;
+    const target = Math.max(0.01, Number(fd.get('target')) || 1);
+    const current = Math.max(0, Number(fd.get('current')) || 0);
+    const data = { title, why: String(fd.get('why') || '').trim(), category: String(fd.get('category') || 'personal'), current: Math.min(current, target), target, unit: String(fd.get('unit') || '').trim(), deadline: String(fd.get('deadline') || '') || null };
+    const id = form.dataset.id;
+    const wasCompleted = state.goals.find((g) => g.id === id)?.completed;
+    data.completed = data.current >= target;
+    dismissModal();
+    if (id) {
+      perform((s) => { const g = s.goals.find((x) => x.id === id); if (g) { Object.assign(g, data); g.completedAt = data.completed ? (g.completedAt || Date.now()) : null; } });
+      toast('Goal updated.', 'target');
+    } else {
+      perform((s) => { s.goals.push({ id: uid('g'), ...data, createdAt: Date.now(), completedAt: data.completed ? Date.now() : null }); });
+      toast('Goal created. A compass, not a verdict.', 'target');
+    }
+  },
+  'goal-progress': (form) => {
+    const id = form.dataset.id;
+    const goal = state.goals.find((g) => g.id === id);
+    if (!goal) return;
+    const val = Math.max(0, Number(new FormData(form).get('current')) || 0);
+    const prev = Number(goal.current) || 0;
+    const target = Number(goal.target) || 1;
+    const newVal = Math.min(val, target);
+    const wasCompleted = !!goal.completed;
+    const nowCompleted = newVal >= target;
+    dismissModal();
+    let res;
+    if (nowCompleted && !wasCompleted) {
+      res = perform((s) => { goal.current = newVal; goal.completed = true; goal.completedAt = Date.now(); }, { active: true, xp: 50, key: `goal-complete:${goal.id}`, anchor: anchorRect(document.getElementById('topbar-xp')) });
+      confetti();
+      toast(`Goal complete: ${goal.title}. What a lovely thing.`, 'trophy');
+    } else if (newVal > prev) {
+      res = perform((s) => { goal.current = newVal; if (!nowCompleted) { goal.completed = false; goal.completedAt = null; } }, { active: true, xp: 5, key: `goal:${goal.id}:${todayKey()}`, anchor: anchorRect(document.getElementById('topbar-xp')) });
+    } else {
+      perform((s) => { goal.current = newVal; goal.completed = nowCompleted; if (!nowCompleted) goal.completedAt = null; });
+    }
+  },
+  'journal-form': (form) => {
+    ensureJournalDraft();
+    const draft = ui.journalDraft;
+    const text = String(draft.text || '').trim();
+    const gratitude = String(draft.gratitude || '').trim();
+    if (!text && !gratitude) { toast('A line or a small good thing? Even a few words count.', 'feather'); const el = document.getElementById('journal-text'); if (el) el.focus(); return; }
+    const today = todayKey();
+    const existing = state.journal.find((j) => j.date === today);
+    const entry = { id: existing?.id || uid('j'), date: today, mood: Number(draft.mood) || 3, energy: Number(draft.energy) || 3, prompt: draft.prompt || journalPromptForToday(), text, gratitude, createdAt: existing?.createdAt || Date.now(), updatedAt: Date.now() };
+    perform((s) => {
+      if (existing) { const idx = s.journal.findIndex((j) => j.id === existing.id); s.journal[idx] = entry; }
+      else s.journal.push(entry);
+    }, { active: true, xp: 30, key: `journal:${today}`, anchor: anchorRect(form.querySelector('button[type="submit"]')) });
+    ui.journalDraft = { date: today, mood: entry.mood, energy: entry.energy, text: entry.text, gratitude: entry.gratitude, prompt: entry.prompt };
+    renderApp({ preserveScroll: true });
+    toast(existing ? 'Today’s page updated.' : 'Today’s page saved. A small act of noticing.', 'feather');
+  },
+  'book-form': (form) => {
+    const fd = new FormData(form);
+    const title = String(fd.get('title') || '').trim();
+    if (!title) return;
+    const totalPages = clamp(Math.round(Number(fd.get('totalPages')) || 1), 1, 20000);
+    let currentPage = clamp(Math.round(Number(fd.get('currentPage')) || 0), 0, totalPages);
+    let status = ['reading', 'want', 'finished'].includes(String(fd.get('status'))) ? String(fd.get('status')) : 'reading';
+    if (status === 'finished') currentPage = totalPages;
+    else if (currentPage >= totalPages && status === 'reading') status = 'finished';
+    const id = form.dataset.id;
+    const existing = id ? state.books.find((b) => b.id === id) : null;
+    const wasFinished = existing?.status === 'finished';
+    const color = String(fd.get('color') || '#71875f');
+    const today = todayKey();
+    const data = { title, author: String(fd.get('author') || '').trim(), totalPages, currentPage, status, color };
+    dismissModal();
+    if (existing) {
+      perform((s) => {
+        const b = s.books.find((x) => x.id === id);
+        if (!b) return;
+        Object.assign(b, data);
+        if (status !== 'want' && !b.startedAt) b.startedAt = today;
+        if (status === 'finished' && !b.finishedAt) b.finishedAt = today;
+        if (status !== 'finished') b.finishedAt = null;
+      });
+      if (status === 'finished' && !wasFinished) { confetti(); toast(`Finished “${title}”. What a lovely thing to have read.`, 'books'); }
+      else toast('Book saved on your shelf.', 'books');
+    } else {
+      perform((s) => { s.books.push({ id: uid('b'), ...data, startedAt: status !== 'want' ? today : null, finishedAt: status === 'finished' ? today : null }); });
+      if (status === 'finished') { confetti(); toast(`Finished “${title}”. What a lovely thing to have read.`, 'books'); }
+      else toast('Added to your shelf.', 'bookOpen');
+    }
+  },
+  'log-pages': (form) => {
+    const id = form.dataset.id;
+    const b = state.books.find((x) => x.id === id);
+    if (!b) return;
+    const input = form.querySelector('input[name="pages"]');
+    const pages = Math.max(0, Math.round(Number(input?.value) || 0));
+    const total = Math.max(1, Number(b.totalPages) || 1);
+    const current = Math.min(total, Number(b.currentPage) || 0);
+    if (pages <= 0) { toast('How many pages did you read? Even two counts.', 'bookOpen'); input?.focus(); return; }
+    const next = Math.min(total, current + pages);
+    const delta = next - current;
+    if (delta <= 0) { toast('You are already at the last page. Mark it finished in Edit book.', 'bookOpen'); return; }
+    const today = todayKey();
+    const newlyFinished = next >= total && b.status !== 'finished';
+    perform((s) => {
+      b.currentPage = next;
+      s.booksPagesLog[today] = (Number(s.booksPagesLog[today]) || 0) + delta;
+      if (newlyFinished) { b.status = 'finished'; b.finishedAt = today; }
+    }, { active: true, xp: 20, key: `book-log:${today}`, anchor: anchorRect(form.querySelector('button[type="submit"]')) });
+    if (newlyFinished) { confetti(); setTimeout(() => toast(`Finished “${b.title}”. A whole book, read.`, 'books'), 500); }
+    else toast(`${delta} page${delta === 1 ? '' : 's'} logged · ${b.title}`, 'bookOpen');
+  },
+  'expense-form': (form) => {
+    const fd = new FormData(form);
+    const title = String(fd.get('title') || '').trim();
+    const amount = round(Number(fd.get('amount')) || 0, 2);
+    const date = String(fd.get('date') || todayKey());
+    const category = Object.prototype.hasOwnProperty.call(EXPENSE_CATEGORIES, String(fd.get('category'))) ? String(fd.get('category')) : 'other';
+    if (!title || amount <= 0) { toast('Add a name and an amount above zero.', 'money'); return; }
+    dismissModal();
+    perform((s) => { s.expenses.push({ id: uid('x'), title, amount, category, date }); }, { anchor: anchorRect(document.getElementById('topbar-xp')) });
+    toast(`Logged ${fmtMoney(amount, state.profile.currency, 2)} · ${title}`, 'money');
+  },
+  'budget-form': (form) => {
+    const val = Math.max(0, Number(new FormData(form).get('budget')) || 0);
+    dismissModal();
+    perform((s) => { s.profile.monthlyBudget = val; });
+    toast(val > 0 ? `Monthly budget set to ${fmtMoney(val, state.profile.currency, 0)}.` : 'Monthly budget cleared.', 'money');
+  },
+  'note-form': (form) => {
+    const fd = new FormData(form);
+    const title = String(fd.get('title') || '').trim() || 'Untitled note';
+    const body = String(fd.get('body') || '').trim();
+    const color = NOTE_COLORS.includes(String(fd.get('color'))) ? String(fd.get('color')) : NOTE_COLORS[0];
+    const pinned = fd.get('pinned') === 'on';
+    if (!body && !title) return;
+    const id = form.dataset.id;
+    dismissModal();
+    if (id) {
+      perform((s) => { const n = s.notes.find((x) => x.id === id); if (n) { n.title = title; n.body = body; n.color = color; n.pinned = pinned; n.updatedAt = Date.now(); } });
+    } else {
+      perform((s) => { s.notes.push({ id: uid('n'), title, body, color, pinned, createdAt: Date.now(), updatedAt: Date.now() }); });
+    }
+    toast('Note saved.', 'notes');
+  },
+  'reset-form': (form) => {
+    const step = ui.resetDraft.step || 0;
+    const field = ['wentWell', 'canWait', 'next'][step];
+    const input = document.getElementById('reset-input');
+    if (input && field) ui.resetDraft[field] = input.value;
+    if (step < 2) {
+      ui.resetDraft.step = step + 1;
+      renderModal();
+      const nextInput = document.getElementById('reset-input'); if (nextInput) nextInput.focus();
+      return;
+    }
+    const d = ui.resetDraft;
+    const today = todayKey();
+    const body = `What went well\n${(d.wentWell || '—').trim()}\n\nWhat can wait\n${(d.canWait || '—').trim()}\n\nWhat is next\n${(d.next || '—').trim()}`;
+    const now = Date.now();
+    dismissModal();
+    perform((s) => {
+      s.resets.push({ id: uid('r'), date: today, wentWell: d.wentWell || '', canWait: d.canWait || '', next: d.next || '', createdAt: now });
+      s.notes.push({ id: uid('n'), title: `Weekly reset — ${fmtDate(today, { month: 'long', day: 'numeric' })}`, body, color: '#f6ead6', pinned: true, createdAt: now, updatedAt: now });
+    }, { active: true, xp: 40, key: `reset:${now}`, anchor: anchorRect(document.getElementById('topbar-xp')) });
+    toast('Weekly reset saved — a little more clarity for the week ahead.', 'reset');
+  },
+  'settings-profile': (form) => {
+    const name = String(new FormData(form).get('name') || '').trim().slice(0, 30);
+    state.profile.name = name; saveState(state); renderApp({ preserveScroll: true });
+    toast(name ? `Saved. Lovely to meet you, ${name}.` : 'Profile saved.', 'user');
+  },
+  'settings-rhythm': (form) => {
+    const fd = new FormData(form);
+    state.profile.weeklyGymGoal = clamp(Math.round(Number(fd.get('weeklyGymGoal')) || 4), 1, 14);
+    state.profile.weeklyStudyGoal = clamp(Math.round(Number(fd.get('weeklyStudyGoal')) || 300), 30, 3000);
+    state.profile.monthlyBudget = Math.max(0, Number(fd.get('monthlyBudget')) || 0);
+    state.profile.booksGoal = clamp(Math.round(Number(fd.get('booksGoal')) || 12), 1, 365);
+    const currency = String(fd.get('currency') || 'USD');
+    state.profile.currency = ['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD'].includes(currency) ? currency : 'USD';
+    state.profile.weightUnit = String(fd.get('weightUnit')) === 'lb' ? 'lb' : 'kg';
+    saveState(state); renderApp({ preserveScroll: true });
+    toast('Your rhythms have been saved.', 'target');
+  }
+};
+
+const WORKOUT_TYPES = ['Strength', 'Cardio', 'Mobility', 'Sports', 'Other'];
+
+/* ============================================================
+   GLOBAL EVENTS
+   ============================================================ */
+document.addEventListener('click', (e) => {
+  const actionEl = e.target.closest?.('[data-action]');
+  if (!actionEl) {
+    if (e.target.matches?.('[data-overlay]')) closeModal();
+    return;
+  }
+  const action = actionEl.dataset.action;
+  const fn = actions[action];
+  if (!fn) return;
+  e.preventDefault();
+  try { fn(actionEl.dataset, actionEl, e); }
+  catch (err) { console.error('Meadow action error:', action, err); toast('Something went sideways. Please try again.', 'info'); }
+});
+
+document.addEventListener('submit', (e) => {
+  const form = e.target.closest?.('form[data-form]');
+  if (!form) return;
+  e.preventDefault();
+  const fn = forms[form.dataset.form];
+  if (!fn) return;
+  try { fn(form, e); }
+  catch (err) { console.error('Meadow form error:', form.dataset.form, err); toast('Something went sideways saving that. Please try again.', 'info'); }
+});
+
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (!t) return;
+  if (t.id === 'quick-capture-input' || t.id === 'quick-add-modal-input') { updateQuickPreview(t); return; }
+  if (t.id === 'journal-text' || t.id === 'journal-gratitude') {
+    ensureJournalDraft();
+    if (t.id === 'journal-text') ui.journalDraft.text = t.value;
+    else ui.journalDraft.gratitude = t.value;
+    return;
+  }
+  if (t.dataset?.exField) { syncWorkoutDraftFromDom(); return; }
+  if (t.dataset?.cardField) { syncDeckDraftFromDom(); return; }
+});
+
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (!t) return;
+  if (t.id === 'import-file-input') { handleImportFile(t.files?.[0]); t.value = ''; return; }
+  if (t.id === 'workout-photo-input') { handleWorkoutPhoto(t.files?.[0]); t.value = ''; return; }
+  if (t.id === 'bg-file-input') { handleBgFile(t.files?.[0]); t.value = ''; return; }
+  if (t.id === 'backup-file-input') { handleBackupFile(t.files?.[0]); t.value = ''; return; }
+  if (t.id === 'focus-subject') { state.focusTimer.subject = t.value; saveState(state); return; }
+  if (t.id === 'accent-color-input') {
+    state.profile.accent = t.value; saveState(state); renderApp({ preserveScroll: true }); return;
+  }
+  if (ui.modal?.type === 'workout' && t.dataset?.exField) { syncWorkoutDraftFromDom(); return; }
+  if (ui.modal?.type === 'deck' && (t.dataset?.cardField || t.name === 'color')) { syncDeckDraftFromDom(); return; }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (ui.modal) { closeModal(); return; }
+    if (ui.moreOpen) { ui.moreOpen = false; renderApp({ preserveScroll: true }); return; }
+  }
+  if (!ui.modal && (e.key === 'Enter' || e.key === ' ') && e.target?.matches?.('[data-action="cal-select"]')) {
+    e.preventDefault();
+    const date = e.target.dataset.date;
+    actions['cal-select']({ date });
+    requestAnimationFrame(() => document.querySelector(`.cal-cell[data-date="${date}"]`)?.focus());
+    return;
+  }
+  if (!ui.modal) return;
+  if (e.key === 'Tab') {
+    const focusables = [...modalRoot.querySelectorAll('button:not([disabled]), [href], input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')].filter((el) => el.offsetParent !== null || el === document.activeElement);
+    if (focusables.length) {
+      const first = focusables[0], last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || !modalRoot.contains(active))) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && (active === last || !modalRoot.contains(active))) { e.preventDefault(); first.focus(); }
+    }
+  }
+  const tag = (e.target?.tagName || '').toLowerCase();
+  const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
+  if (ui.modal.type === 'review' && ui.review && !typing) {
+    if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); actions['review-flip'](); }
+    else if (ui.review.flipped && e.key === '1') { e.preventDefault(); actions['review-rate']({ rating: 'again' }); }
+    else if (ui.review.flipped && e.key === '2') { e.preventDefault(); actions['review-rate']({ rating: 'good' }); }
+  }
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && ui.modal.type === 'workout') {
+    const form = modalRoot.querySelector('form[data-form="workout-form"]');
+    if (form) form.requestSubmit();
+  }
+});
+
+// Event drag & drop within the month view (delegated on the persistent app container).
+appEl.addEventListener('dragstart', handleDragStart);
+appEl.addEventListener('dragover', handleDragOver);
+appEl.addEventListener('dragleave', (e) => { const cell = e.target.closest?.('[data-drop-date]'); if (cell && !cell.contains(e.relatedTarget)) cell.classList.remove('drag-over'); });
+appEl.addEventListener('drop', handleDrop);
+appEl.addEventListener('dragend', () => { document.querySelectorAll('.drag-over').forEach((c) => c.classList.remove('drag-over')); document.querySelectorAll('.event-chip.dragging').forEach((c) => c.classList.remove('dragging')); });
+
+// Reconcile the streak if the day changes while the planner is open.
+let lastKnownDay = todayKey();
+setInterval(() => {
+  const nowDay = todayKey();
+  if (nowDay !== lastKnownDay) {
+    lastKnownDay = nowDay;
+    if (ui.journalDraft && ui.journalDraft.date !== nowDay) ui.journalDraft = null;
+    reconcileStreak(state); saveState(state);
+    if (!ui.modal) renderApp({ preserveScroll: true });
+  }
+  tickTimer();
+}, 300);
+
+/* ============================================================
+   INIT
+   ============================================================ */
+function init() {
+  applyTheme();
+  renderApp({ scrollTop: true });
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+}
+init();
+
+// A small debugging/testing hook that does not expose mutation helpers.
+window.__meadow = {
+  get state() { return state; },
+  get ui() { return ui; },
+  navigate,
+  version: '1.0.0'
+};

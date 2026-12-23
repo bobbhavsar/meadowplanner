@@ -1,0 +1,17 @@
+{
+  "name": "Meadow — calm life planner",
+  "short_name": "Meadow",
+  "description": "Your whole life, gently tended. Habits, gym, study, calendar, to-dos, goals, journal, books and money in one calm place.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#f5eee4",
+  "theme_color": "#b6603b",
+  "icons": [
+    {
+      "src": "assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
