@@ -3084,6 +3084,7 @@ function init() {
     openUrl: (url) => openWebUrl(url),
     revealWebLink: () => { ui.webCategory = 'all'; ui.webQuery = ''; },
     startBreathing,
+    openFocusRoom,
     openModal,
     openBook: (id) => {
       const book = state.books.find((x) => x.id === id);

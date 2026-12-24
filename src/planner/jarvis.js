@@ -304,6 +304,7 @@ export function createJarvis(ctx) {
       openReset: () => { if (ctx.openReset) ctx.openReset(); },
       exportCalendar: () => { if (ctx.exportCalendar) ctx.exportCalendar(); },
       openBook: (id) => (ctx.openBook ? ctx.openBook(id) : null),
+      openFocusRoom: () => { if (ctx.openFocusRoom) ctx.openFocusRoom(); },
       openTodayWidgets: () => {
         if (ctx.getUi && ctx.getUi().view !== 'today' && ctx.navigate) ctx.navigate('today');
         if (ctx.openModal) ctx.openModal({ type: 'today-widgets' });
@@ -318,7 +319,7 @@ export function createJarvis(ctx) {
     const list = (Array.isArray(rawCommands) ? rawCommands : [rawCommands])
       .map((c) => String(c || '').replace(/\s+/g, ' ').trim())
       .filter(Boolean)
-      .slice(0, 3);
+      .slice(0, 5);
     let before = null;
     try { before = JSON.stringify(ctx.getState()); } catch { /* ignore */ }
     const state = ctx.getState();

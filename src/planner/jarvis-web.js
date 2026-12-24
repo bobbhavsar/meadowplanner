@@ -164,6 +164,56 @@ export function handleWebCommand(cleaned, lower, state, api = {}) {
     return result(want ? `Pinned ${link.name} to the top of your Web page.` : `Unpinned ${link.name}. It stays on your Web page.`, { changed: true });
   }
 
+  // Edit a site: rename, web address, category and note.
+  if ((m = cleaned.match(/^(?:clear|remove|delete)\s+(?:the\s+)?note\s+(?:on|from|for)\s+(?:the\s+|my\s+)?(?:website|web\s?site|site|link|bookmark)\s+(.+?)\s*$/i))) {
+    const link = findWebLink(state, stripSiteWords(m[1]));
+    if (!link) return result(`I could not find a website called “${cap(cleanPunct(stripQuotes(m[1])))}” on your Web page. Say “list my websites” to see them.`);
+    if (!String(link.note || '').trim()) return result(`${link.name} has no note saved.`, {});
+    api.perform((s) => { const item = (s.webLinks || []).find((x) => x.id === link.id); if (item) { item.note = ''; item.updatedAt = Date.now(); } });
+    return result(`Cleared the note on ${link.name}.`, { changed: true });
+  }
+  if ((m = cleaned.match(/^(?:rename|retitle)\s+(?:the\s+|my\s+)?(?:website|web\s?site|site|link|bookmark)\s+(.+?)\s+(?:to|as)\s+(.+)$/i))) {
+    const link = findWebLink(state, stripSiteWords(m[1]));
+    if (!link) return result(`I could not find a website called “${cap(cleanPunct(stripQuotes(m[1])))}” on your Web page. Say “list my websites” to see them.`);
+    const name = cap(cleanPunct(stripQuotes(m[2]))).slice(0, 60);
+    if (!name) return result('What should the website be called?');
+    const oldName = link.name;
+    const clash = links.find((l) => l.id !== link.id && String(l.name || '').trim().toLowerCase() === name.toLowerCase());
+    if (clash) return result(`You already have a website called “${clash.name}”. Pick another name.`);
+    api.perform((s) => { const item = (s.webLinks || []).find((x) => x.id === link.id); if (item) { item.name = name; item.updatedAt = Date.now(); } });
+    return result(`Renamed the website “${oldName}” to “${name}”.`, { changed: true });
+  }
+  if ((m = cleaned.match(/^(?:set|change|update|edit)\s+(?:the\s+)?(?:web\s*address|address|url|web\s*link)\s+(?:of|for|on)\s+(?:the\s+|my\s+)?(?:website|web\s?site|site|link|bookmark)?\s*(.+?)\s+to\s+(.+)$/i))
+    || (m = cleaned.match(/^(?:set|change|update|edit)\s+(?:the\s+|my\s+)?(?:website|web\s?site|site|link|bookmark)\s+(.+?)\s+(?:web\s*address|address|url|link)\s+to\s+(.+)$/i))) {
+    const link = findWebLink(state, stripSiteWords(m[1]));
+    if (!link) return result(`I could not find a website called “${cap(cleanPunct(stripQuotes(m[1])))}” on your Web page. Say “list my websites” to see them.`);
+    const rawUrl = cleanPunct(stripQuotes(m[2]));
+    const url = normalizeWebUrl(rawUrl);
+    if (!url || !/^https?:\/\//i.test(url)) return result(`“${cap(rawUrl)}” does not look like a web address. Try “set website ${link.name} address to example.com”.`);
+    const clash = links.find((l) => l.id !== link.id && normalizeWebUrl(l.url) === url);
+    if (clash) return result(`That address is already saved as “${clash.name}”.`);
+    api.perform((s) => { const item = (s.webLinks || []).find((x) => x.id === link.id); if (item) { item.url = url; item.updatedAt = Date.now(); } });
+    return result(`Changed ${link.name} to ${url}.`, { changed: true });
+  }
+  if ((m = cleaned.match(/^(?:set|change|update|move)\s+(?:the\s+)?category\s+(?:of|for|on)\s+(?:the\s+|my\s+)?(?:website|web\s?site|site|link|bookmark)\s+(.+?)\s+to\s+(.+)$/i))
+    || (m = cleaned.match(/^(?:set|change|update|move)\s+(?:the\s+|my\s+)?(?:website|web\s?site|site|link|bookmark)\s+(.+?)\s+category\s+to\s+(.+)$/i))) {
+    const link = findWebLink(state, stripSiteWords(m[1]));
+    if (!link) return result(`I could not find a website called “${cap(cleanPunct(stripQuotes(m[1])))}” on your Web page. Say “list my websites” to see them.`);
+    const cat = categoryFromWord(cleanPunct(stripQuotes(m[2])));
+    if (!cat) return result(`I know these website categories: ${Object.entries(WEB_CATEGORIES).map(([k, v]) => `${v.label} (${k})`).join(', ')}.`);
+    if (webCategoryOf(link) === cat) return result(`“${link.name}” is already in ${WEB_CATEGORIES[cat].label}.`);
+    api.perform((s) => { const item = (s.webLinks || []).find((x) => x.id === link.id); if (item) { item.category = cat; item.updatedAt = Date.now(); } });
+    return result(`Moved “${link.name}” to ${WEB_CATEGORIES[cat].label}.`, { changed: true });
+  }
+  if ((m = cleaned.match(/^(?:add|set|change|update|write)\s+(?:a\s+)?note\s+(?:to|on|for)\s+(?:the\s+|my\s+)?(?:website|web\s?site|site|link|bookmark)\s+(.+?)\s*[:=]\s*(.+)$/i))
+    || (m = cleaned.match(/^(?:set|change|update)\s+(?:the\s+)?note\s+(?:on|for)\s+(?:the\s+|my\s+)?(?:website|web\s?site|site|link|bookmark)\s+(.+?)\s+to\s+(.+)$/i))) {
+    const link = findWebLink(state, stripSiteWords(m[1]));
+    if (!link) return result(`I could not find a website called “${cap(cleanPunct(stripQuotes(m[1])))}” on your Web page. Say “list my websites” to see them.`);
+    const note = cleanPunct(m[2]).slice(0, 120);
+    api.perform((s) => { const item = (s.webLinks || []).find((x) => x.id === link.id); if (item) { item.note = note; item.updatedAt = Date.now(); } });
+    return result(note ? `Saved a note on ${link.name}.` : `Cleared the note on ${link.name}.`, { changed: true });
+  }
+
   // Questions and lists: "what websites do I have?", "list my study sites", "how many sites…".
   const listPatterns = [
     new RegExp(`^(?:what|which)\\s+(?:(?:${CAT_PATTERN})\\s+)?${SITE_NOUN}\\s+(?:do i have|are saved|have i saved|do i have saved|are on my (?:web\\s?)?page)(?:\\s+(?:for|in|under)\\s+[a-z]+\\s+category)?\\??$`),

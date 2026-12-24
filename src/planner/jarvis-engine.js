@@ -16,6 +16,7 @@ import {
 import { handleSkillQuery, handleSkillEdit, handleLooseFallback } from './jarvis-skills.js';
 import { handleTodayDisplayCommand } from './jarvis-today.js';
 import { handleWebCommand } from './jarvis-web.js';
+import { handleExtrasEdit, handleExtrasQuery, extractExpenseDay } from './jarvis-extras.js';
 
 /* ============================================================
    WAKE WORD
@@ -248,19 +249,53 @@ function xpNote(res) { return res && res.awarded ? ` +${res.awarded} XP.` : ''; 
 /* ============================================================
    TASK / EVENT / HABIT
    ============================================================ */
+const TASK_REPEAT_RULES = [
+  ['weekdays', /\b(?:every\s+week\s*day|every\s+weekday|each\s+weekday|on\s+weekdays|mon(?:day)?\s*(?:to|-|through)\s*fri(?:day)?)\b/i, 'weekdays'],
+  ['daily', /\b(?:every\s*day|each\s+day|every\s+single\s+day)\b/i, 'daily'],
+  ['weekly', /\b(?:every\s+week|each\s+week|once\s+a\s+week)\b/i, 'weekly'],
+  ['monthly', /\b(?:every\s+month|each\s+month|once\s+a\s+month)\b/i, 'monthly'],
+  ['yearly', /\b(?:every\s+year|each\s+year|once\s+a\s+year|annually)\b/i, 'yearly']
+];
+const BARE_REPEAT_WORDS = { weekdays: 'weekdays', daily: 'daily', weekly: 'weekly', monthly: 'monthly', yearly: 'yearly' };
+/** Pulls repeat rules out of a task title, without touching ordinary titles like “Review weekly notes”. */
+function taskRepeatFromText(text) {
+  let out = String(text || '');
+  let key = '';
+  let matched = '';
+  for (const [k, re, bare] of TASK_REPEAT_RULES) {
+    const m = out.match(re);
+    if (m) {
+      key = k;
+      matched = m[0];
+      break;
+    }
+  }
+  if (!key) {
+    // A bare word only counts at the end, or just before a time: “Take vitamins daily at 8am”.
+    const m = out.match(/\b(daily|weekdays|weekly|monthly|yearly)\b(?=\s*(?:$|at\s+\d))/i);
+    if (m) { key = BARE_REPEAT_WORDS[m[1].toLowerCase()]; matched = m[0]; }
+  }
+  if (key && matched) out = out.replace(matched, ' ');
+  return { key, text: out.replace(/\s+/g, ' ').trim() };
+}
+
 function addTaskFromText(text, state, api) {
-  const parsed = parseQuickCapture(text);
+  const repeat = taskRepeatFromText(text);
+  const parsed = parseQuickCapture(repeat.text);
   const title = cleanPunct(parsed.title);
   if (!title) return null;
-  const task = { id: uid('t'), title, due: parsed.due, time: parsed.time, category: parsed.category || 'personal', priority: parsed.priority || 'medium', notes: '', done: false, createdAt: Date.now() };
+  const due = parsed.due || (repeat.key ? todayKey() : null);
+  const task = { id: uid('t'), title, due, time: parsed.time, category: parsed.category || 'personal', priority: parsed.priority || 'medium', notes: '', done: false, createdAt: Date.now(), recurrence: repeat.key || '' };
   api.perform((s) => { s.tasks.push(task); });
   const meta = [];
   if (task.due) meta.push(relativeDay(task.due));
   if (task.time) meta.push(task.due ? `at ${timeLabel(task.time)}` : timeLabel(task.time));
   meta.push((TASK_CATEGORIES[task.category] || { label: 'Personal' }).label);
   if (task.priority === 'high') meta.push('high priority');
+  if (task.recurrence) meta.push(`repeats ${TASK_RECURRENCE_LABELS[task.recurrence] || task.recurrence}`);
   return result(`Added to your to-dos: “${title}” — ${meta.join(' · ')}.`, { changed: true });
 }
+const TASK_RECURRENCE_LABELS = { daily: 'every day', weekdays: 'every weekday', weekly: 'every week', monthly: 'every month', yearly: 'every year' };
 
 function addEventFromText(text, state, api) {
   let source = String(text || '');
@@ -587,15 +622,17 @@ function inferExpenseCategory(title) {
   return 'other';
 }
 
-function createExpense(amount, title, state, api, categoryOverride = null) {
+function createExpense(amount, title, state, api, categoryOverride = null, dateOverride = null) {
   const amt = Math.round(Number(amount) * 100) / 100;
   if (!Number.isFinite(amt) || amt <= 0) return result('How much was it? Tell me an amount above zero.', {});
   const name = cap(cleanPunct(title)) || 'Expense';
   const category = categoryOverride && EXPENSE_CATEGORIES[categoryOverride] ? categoryOverride : inferExpenseCategory(name);
-  const expense = { id: uid('x'), title: name, amount: amt, category, date: todayKey() };
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(dateOverride || '')) ? dateOverride : todayKey();
+  const expense = { id: uid('x'), title: name, amount: amt, category, date };
   api.perform((s) => { s.expenses.push(expense); });
   const cur = state.profile?.currency || 'USD';
-  return result(`Logged ${fmtMoney(amt, cur, 2)} for “${name}” (${(EXPENSE_CATEGORIES[category] || { label: 'Other' }).label}).`, { changed: true });
+  const when = date === todayKey() ? '' : ` · ${relativeDay(date)}`;
+  return result(`Logged ${fmtMoney(amt, cur, 2)} for “${name}” (${(EXPENSE_CATEGORIES[category] || { label: 'Other' }).label})${when}.`, { changed: true });
 }
 
 /* ============================================================
@@ -744,6 +781,15 @@ function applyGoalProgress(goal, amount, state, api) {
    ============================================================ */
 function handleTimerCommand(text, state, api) {
   const t = state.focusTimer || {};
+  if (/^(?:start|open|enter|launch|show|use|begin)\s+(?:the\s+)?(?:full[\s-]?screen(?:\s+(?:focus|study|timer))?|focus\s+room)\b/i.test(text)) {
+    if (api.openFocusRoom) {
+      if (api.getView && api.getView() !== 'study' && api.navigate) api.navigate('study');
+      api.openFocusRoom();
+      return result('Opening the full-screen focus room.', { undoable: false });
+    }
+    if (api.navigate) api.navigate('study');
+    return result('Opening Study. Tap Full screen to enter the focus room.', { undoable: false });
+  }
   if (/^(?:pause|stop|hold)\s+(?:the\s+|my\s+)?(?:focus\s+|study\s+)?timer\b/i.test(text) || /^(?:pause|stop)\s+(?:the\s+)?(?:focus|deep\s*work|break)\b/i.test(text)) {
     if (!t.running) return result("The timer isn't running right now.", {});
     if (t.countUp) {
@@ -917,14 +963,16 @@ function handlePending(text, pending, state, api) {
     }
     if (intent === 'book') return addOrStartBook(original, {}, state, api) || result('What is the book title?');
     if (intent === 'expense') {
-      const p = parseAmountAndTitle(original);
+      const day = extractExpenseDay(original);
+      const p = parseAmountAndTitle(day.text);
       const amount = p.amount || null;
       const title = p.title || '';
       const category = p.category || null;
-      if (!amount && !title) return result('How much was it, and what was it for? For example: “12 on lunch”.', { pending: { kind: 'expense', amount: null, title: '', category } });
-      if (!amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title, category } });
-      if (!title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount, title: '', category } });
-      return createExpense(amount, title, state, api, category);
+      const date = day.date || null;
+      if (!amount && !title) return result('How much was it, and what was it for? For example: “12 on lunch”.', { pending: { kind: 'expense', amount: null, title: '', category, date } });
+      if (!amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title, category, date } });
+      if (!title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount, title: '', category, date } });
+      return createExpense(amount, title, state, api, category, date);
     }
     return null;
   }
@@ -958,14 +1006,16 @@ function handlePending(text, pending, state, api) {
       return createWorkout(name, minutes, state, api);
     }
     case 'expense': {
-      const parsed = parseAmountAndTitle(text);
+      const day = extractExpenseDay(text);
+      const parsed = parseAmountAndTitle(day.text);
       const amount = parsed.amount || pending.amount || null;
       const title = parsed.title || pending.title || '';
       const category = parsed.category || pending.category || null;
-      if (!amount && !title) return result('How much was it, and what was it for? For example: “12 on lunch”.', { pending });
-      if (!amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title, category } });
-      if (!title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount, title: '', category } });
-      return createExpense(amount, title, state, api, category);
+      const date = day.date || pending.date || null;
+      if (!amount && !title) return result('How much was it, and what was it for? For example: “12 on lunch”.', { pending: { ...pending, category, date } });
+      if (!amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title, category, date } });
+      if (!title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount, title: '', category, date } });
+      return createExpense(amount, title, state, api, category, date);
     }
     case 'journal': {
       const res = writeJournal({ text }, state, api);
@@ -1176,12 +1226,18 @@ const HELP_TEXT = [
   '• “log 30 minutes of biology study” or “I studied math for 1 hour”',
   '• “I drank 2 glasses of water” or “I slept 7.5 hours”',
   '• “log workout push day 45 minutes with bench press 4x8 50kg” or “I did yoga for 30 minutes”',
-  '• “add bench press 3x8 60kg to my workout” or “set last workout duration to 40 minutes”',
-  '• “spent $12 on lunch” or “log expense groceries 40 category groceries”',
+  '• “add bench press 3x8 60kg to my workout” or “set last workout duration to 40 minutes”'
+  , '• “set last workout type to Strength”, “set date of last workout to yesterday”, “set reps of Bench Press in my last workout to 10”',
+  '• “spent $12 on lunch yesterday” or “log expense groceries 40 category groceries” or “change category of … expense to eating”',
+  '• “add bill Rent $900 due day 1” or “add subscription Netflix 15.99 due day 5 category fun”',
+  '• “what bills do I have?”, “when is bill Phone plan due?”, “mark bill Phone plan paid”, “mark bill … as unpaid”',
+  '• “set amount of bill Phone plan to 40”, “set due day of bill Phone plan to 12”, “set category of bill … to wellness”, “add note to bill …: …”, “rename bill … to …”, “delete bill …”',
+  '• “add task Call Grandma to my big 3”, “remove Call Grandma from my big 3”, “clear my big 3”, “what’s my big 3?”',
+  '• “make Call Grandma repeat every week”, “set repeat on Call Grandma to every month”, “stop Call Grandma from repeating”',
   '• “write in my journal: today felt calm” or “my mood is good” or “my energy is high”',
   '• “I am grateful for morning coffee” or “read my journal”',
   '• “add a note called Books to read: Dune” or “add milk to my note grocery list”',
-  '• “add a habit called stretch before bed every day” or “I did my 10-minute walk yesterday”',
+  '• “add a habit called stretch before bed every day” or “I did my 10-minute walk yesterday” or “set target of habit Morning stretch to 5 days a week”',
   '• “add a goal walk 30 miles this month” or “add 2 workouts to my gym goal” or “complete goal read 12 books”',
   '• “read 20 pages of The Overstory” or “start reading Dune” or “set pages of Dune to 450”',
   '• “open the book Plant Bio” or “open up the book The Overstory” opens a book (reader for PDFs, or its details)',
@@ -1189,6 +1245,7 @@ const HELP_TEXT = [
   '• “create a deck called Biology” or “add a card to Biology: What is ATP? | Energy currency” or “review Biology”',
   '• “mark call grandma as done” or “reopen call grandma” or “set task call grandma priority high”',
   '• “move task call grandma to Friday” or “rename note Gift ideas to Presents” or “delete last expense”',
+  '• “rename task …”, “rename event …”, “rename habit …”, “rename goal …”, “rename book …”, “rename card …”, “read note Gift ideas”, “delete last note” or “delete last study session”',
   '• “set theme to midnight”, “set accent to sage”, “set budget to 1500”, “set weekly gym goal to 4”',
   '• “what’s on today?”, “what’s my week?”, “what are my tasks?”, “what’s overdue?”, “how much did I spend on food?”',
   '• “export my data”, “start weekly reset”, “open my calendar” or “open settings”',
@@ -1200,9 +1257,13 @@ const HELP_TEXT = [
   '• “open web”, “open Schoology”, “open Google Drive”, “open schoology.com”',
   '• “add website Schoology at schoology.com”, “add site notion.so as Notion in study”, “list my websites”, “what study sites do I have?”',
   '• “pin website Google Drive”, “unpin website Google Drive”, “remove website Schoology”',
+  '• “rename website Notion to Notes”, “set website Notion address to notion.so/notes”, “set category of website Notion to fun”, “add note to website Schoology: grades live here”, “clear the note on website Schoology”',
+  'Pages and views:',
+  '• “open insights”, “open focus room”, “start full-screen timer”, “switch to break mode”, “open the book The Overstory”',
   'AI answers and actions (on by default with free, no-key AI; change it in Settings → Jarvis AI):',
   '• Just ask me anything — “why is the sky blue?”, “explain photosynthesis simply”, “make me a 3-step study plan” — or start with “ask ai …”',
-  '• I can also act on requests in your own words: the AI picks a Jarvis command and I run it safely here. Try “could you pull up the book Plant Bio for me?” or “ask ai to add a task to revise biology tomorrow at 5pm”. Say “undo” to reverse a change',
+  '• I can also act on requests in your own words: the AI picks a Jarvis command and I run it safely here. It can manage every planner area and return up to five commands at once. Try “could you pull up the book Plant Bio for me?” or “ask ai to add bill Rent $900 due day 1 and mark it paid”. Say “undo” to reverse a change',
+  '• The AI can edit to-dos, Big 3, repeat rules, events, habits, wellness, journal, study, timer, flashcards, gym, expenses, budgets, bills, notes, goals, books, websites, widgets, theme and settings. It cannot wipe all planner data, restore or import a backup, change AI settings, sign in or sync — do those in Settings',
   '• Free AI needs no key and tries several free services in turn, so it answers much more often than once a minute. You can also add your own free Google Gemini, Groq or OpenRouter key in Settings → Jarvis AI, or turn AI off',
   '• Planner commands always run locally and never use the AI. “help with ai” shows examples',
   'More commands:',
@@ -1235,16 +1296,19 @@ function findGoal(query, state) {
   return matches.length === 1 ? matches[0] : null;
 }
 
-const VIEW_TARGETS = {
-  today: 'today', home: 'today', dashboard: 'today', calendar: 'calendar', schedule: 'calendar',
+  const VIEW_TARGETS = {
+  today: 'today', home: 'today', dashboard: 'today', insights: 'insights', calendar: 'calendar', schedule: 'calendar',
   'to-do': 'todos', 'to-dos': 'todos', 'to dos': 'todos', todo: 'todos', todos: 'todos', task: 'todos', tasks: 'todos',
   goal: 'goals', goals: 'goals', habit: 'habits', habits: 'habits', wellness: 'habits', 'habits & wellness': 'habits', 'habits and wellness': 'habits', 'habits wellness': 'habits',
-  gym: 'gym', workout: 'gym', workouts: 'gym', study: 'study', focus: 'study', 'focus room': 'study',
+  gym: 'gym', workout: 'gym', workouts: 'gym', study: 'study', focus: 'study',
+  'focus-room': 'focus-room', 'focus room': 'focus-room', focusroom: 'focus-room', 'full screen': 'focus-room', 'full-screen': 'focus-room',
+  'full screen timer': 'focus-room', 'full-screen timer': 'focus-room', 'fullscreen timer': 'focus-room', 'full screen study timer': 'focus-room',
+  'full screen focus': 'focus-room', 'full-screen focus': 'focus-room', 'full-screen focus room': 'focus-room', 'focus room timer': 'focus-room',
   journal: 'journal', books: 'books', reading: 'books', money: 'money', budget: 'money', expenses: 'money',
   notes: 'notes', web: 'web', website: 'web', websites: 'web', 'web page': 'web', 'web pages': 'web', 'web links': 'web', links: 'web', bookmarks: 'web', sites: 'web',
   settings: 'settings', trophies: 'trophies', garden: 'trophies'
 };
-const VIEW_LABELS = { today: 'Today', calendar: 'Calendar', todos: 'To-dos', goals: 'Goals', habits: 'Habits & wellness', gym: 'Gym', study: 'Study', journal: 'Journal', books: 'Books', money: 'Money', notes: 'Notes', web: 'Web', settings: 'Settings' };
+const VIEW_LABELS = { today: 'Today', insights: 'Insights', calendar: 'Calendar', todos: 'To-dos', goals: 'Goals', habits: 'Habits & wellness', gym: 'Gym', study: 'Study', 'focus-room': 'the full-screen focus room', journal: 'Journal', books: 'Books', money: 'Money', notes: 'Notes', web: 'Web', settings: 'Settings' };
 
 function viewForTarget(target) {
   const key = String(target || '').toLowerCase().replace(/^(?:the|my|a)\s+/, '').replace(/\s+(?:page|view|section|tab)$/, '').trim();
@@ -1758,8 +1822,10 @@ function handleDeleteCommand(text, state, api) {
   }
   if ((m = text.match(/^(?:delete|remove)\s+(?:today'?s?\s+|the\s+|my\s+)?(?:journal|diary)(?:\s+(?:entry|page))?$/i))) {
     const today = todayKey();
-    const entry = (state.journal || []).find((j) => j.date === today) || [...(state.journal || [])].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0];
-    if (!entry) return result('You have no journal pages to delete.');
+    const todayEntry = (state.journal || []).find((j) => j.date === today);
+    const saidToday = /\btoday'?s?\b/i.test(m[0]);
+    const entry = todayEntry || (saidToday ? null : [...(state.journal || [])].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))[0]);
+    if (!entry) return result(saidToday ? 'You have no journal page for today yet.' : 'You have no journal pages to delete.');
     api.perform((s) => { s.journal = s.journal.filter((j) => j.id !== entry.id); });
     return result(`Removed your journal page for ${relativeDay(entry.date)}.`, { changed: true });
   }
@@ -1895,8 +1961,9 @@ function handleRenameCommand(text, state, api) {
       for (const d of state.decks || []) {
         const card = matchItemStrict(d.cards || [], q, (c) => c.front, 0.6);
         if (!card) continue;
+        const oldFront = card.front;
         api.perform((s) => { const dd = (s.decks || []).find((x) => x.id === d.id); const cc = dd && (dd.cards || []).find((x) => x.id === card.id); if (cc) cc.front = newName; });
-        return result(`Renamed the card “${card.front}” to “${newName}” in “${d.name}”.`, { changed: true });
+        return result(`Renamed the card “${oldFront}” to “${newName}” in “${d.name}”.`, { changed: true });
       }
       return result(`I could not find a flashcard matching “${q}”.`);
     }
@@ -1992,10 +2059,19 @@ export function processAssistantText(rawInput, options = {}) {
 
   // Navigation
   if ((m = cleaned.match(/^(?:open|go to|goto|take me to|switch to|view|navigate to)\s+(.+)$/i))
-    || (m = cleaned.match(/^show\s+(?:me\s+)?(?:the\s+|my\s+)?(calendar|study|gym|money|journal|books|notes|goals|habits(?:\s*(?:&|and)\s*wellness)?|web|settings|today|home|dashboard|garden|trophies)(?:\s+(?:page|view|section))?$/i))) {
+    || (m = cleaned.match(/^show\s+(?:me\s+)?(?:the\s+|my\s+)?(insights|calendar|study|gym|money|journal|books|notes|goals|habits(?:\s*(?:&|and)\s*wellness)?|web|settings|today|home|dashboard|garden|trophies)(?:\s+(?:page|view|section))?$/i))) {
     const view = viewForTarget(m[1]);
     if (view) {
       if (view === 'trophies') { if (api.openTrophies) api.openTrophies(); return result('Opening your garden and trophies.'); }
+      if (view === 'focus-room') {
+        if (api.openFocusRoom) {
+          if (api.getView && api.getView() !== 'study' && api.navigate) api.navigate('study');
+          api.openFocusRoom();
+          return result('Opening the full-screen focus room.', { undoable: false });
+        }
+        api.navigate('study');
+        return result('Opening Study. Tap Full screen to enter the focus room.', { undoable: false });
+      }
       api.navigate(view);
       return result(`Opening ${VIEW_LABELS[view] || view} for you.`);
     }
@@ -2018,6 +2094,8 @@ export function processAssistantText(rawInput, options = {}) {
   {
     const skillQuery = handleSkillQuery(cleaned, lower, state, api);
     if (skillQuery) return skillQuery;
+    const extraQuery = handleExtrasQuery(cleaned, lower, state, api);
+    if (extraQuery) return extraQuery;
   }
   // Free-form “help me …”, “can you help …” and unknown help topics: hand them to the AI.
   if (/^(?:help(?:\s+me)?|can\s+you\s+help(?:\s+me)?|could\s+you\s+help(?:\s+me)?|assist(?:\s+me)?|guide\s+me)\b/i.test(lower)) {
@@ -2061,6 +2139,7 @@ export function processAssistantText(rawInput, options = {}) {
     || cleaned.match(/^(?:switch|change|go)\s+to\s+(?:the\s+)?(.+?)\s+(?:theme|mode)$/i)
     || cleaned.match(/^(?:use|apply|set)\s+(?:the\s+)?(.+?)\s+(?:theme|mode)$/i)
     || cleaned.match(/^(dark|light|midnight|cream|sage|plum|mocha)\s+mode$/i);
+  if (tm && /^(?:focus|deep(?:\s+work)?|break|custom)$/i.test(String(tm[1] || '').trim())) tm = null; // timer mode, not a theme
   if (tm) {
     const target = tm[1].toLowerCase();
     let id = null;
@@ -2137,9 +2216,7 @@ export function processAssistantText(rawInput, options = {}) {
     const book = matchItem(state.books || [], q, (b) => b.title, 0.5);
     if (!book) return result(`I could not find a book matching “${q}” on your shelf.`);
     if (book.status === 'want') return result(`“${book.title}” is already on your want-to-read shelf.`);
-    if (book.status === 'reading') return result(`“${book.title}” is already marked as reading.`);
-    if (book.status === 'finished') return result(`You already finished “${book.title}”.`);
-    api.perform((s) => { const b = s.books.find((x) => x.id === book.id); if (b) { b.status = 'want'; b.startedAt = null; } });
+    api.perform((s) => { const b = s.books.find((x) => x.id === book.id); if (b) { b.status = 'want'; b.startedAt = null; b.finishedAt = null; b.updatedAt = Date.now(); } });
     return result(`Moved “${book.title}” to your want-to-read shelf.`, { changed: true });
   }
   // Books
@@ -2198,11 +2275,12 @@ export function processAssistantText(rawInput, options = {}) {
 
   // Expenses
   if (/^(?:i\s+)?(?:spent|paid)\b/i.test(cleaned)) {
-    const rest = cleaned.replace(/^(?:i\s+)?(?:spent|paid)\s+/i, '');
-    const p = parseAmountAndTitle(rest);
-    if (!p.amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title: p.title, category: p.category } });
-    if (!p.title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount: p.amount, title: '', category: p.category } });
-    return createExpense(p.amount, p.title, state, api, p.category);
+    const rawRest = cleaned.replace(/^(?:i\s+)?(?:spent|paid)\s+/i, '');
+    const day = extractExpenseDay(rawRest);
+    const p = parseAmountAndTitle(day.text);
+    if (!p.amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title: p.title, category: p.category, date: day.date } });
+    if (!p.title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount: p.amount, title: '', category: p.category, date: day.date } });
+    return createExpense(p.amount, p.title, state, api, p.category, day.date);
   }
   if ((m = cleaned.match(/^(?:i\s+)?(?:bought|purchased)\s+(.+?)\s+(?:for|at)\s+(.+)$/i))) {
     const p = parseAmountAndTitle(m[2]);
@@ -2211,11 +2289,12 @@ export function processAssistantText(rawInput, options = {}) {
     return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title: cap(title), category: p.category } });
   }
   if ((m = cleaned.match(/^(?:log|add|record|enter)\s+(?:an?\s+)?expense\b\s*(?:for\s+|on\s+)?[:\-]?\s*(.*)$/i))) {
-    const p = parseAmountAndTitle((m[1] || '').trim());
-    if (!p.amount && !p.title) return result('How much was it, and what was it for? For example: “12 on lunch”.', { pending: { kind: 'expense', amount: null, title: '', category: p.category } });
-    if (!p.amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title: p.title, category: p.category } });
-    if (!p.title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount: p.amount, title: '', category: p.category } });
-    return createExpense(p.amount, p.title, state, api, p.category);
+    const day = extractExpenseDay((m[1] || '').trim());
+    const p = parseAmountAndTitle(day.text);
+    if (!p.amount && !p.title) return result('How much was it, and what was it for? For example: “12 on lunch”.', { pending: { kind: 'expense', amount: null, title: '', category: p.category, date: day.date } });
+    if (!p.amount) return result('How much did it cost? Tell me a number, like 12 or 12.50.', { pending: { kind: 'expense', amount: null, title: p.title, category: p.category, date: day.date } });
+    if (!p.title) return result('What was it for? For example, lunch or groceries.', { pending: { kind: 'expense', amount: p.amount, title: '', category: p.category, date: day.date } });
+    return createExpense(p.amount, p.title, state, api, p.category, day.date);
   }
 
   // Water
@@ -2310,7 +2389,7 @@ export function processAssistantText(rawInput, options = {}) {
   if ((m = cleaned.match(/^(?:read|open|what(?:'s| is) in|what does)\s+(?:the\s+|my\s+)?note\s+(?:called\s+|titled\s+|named\s+)?(.+?)(?:\s+say)?\??$/i))) return readNoteByName(m[1], state);
 
   // Notes
-  if ((m = cleaned.match(/^(?:add|create|write|make|save|take|new|jot)\s+(?:down\s+)?(?:a\s+|an\s+|new\s+)?note\b(?!\s+(?:to|on|for)\s+(?:(?:the|my|a)\s+)?(?:(?:last|latest|recent|current|new)\s+)?(?:task|to-?do|todo|event|appointment|meeting|workout|exercise|session|habit|goal|book|deck)\b)\s*(?:called|titled|named)?\s*[:\-]?\s*(.*)$/i))
+  if ((m = cleaned.match(/^(?:add|create|write|make|save|take|new|jot)\s+(?:down\s+)?(?:a\s+|an\s+|new\s+)?note\b(?!\s+(?:to|on|for)\s+(?:(?:the|my|a)\s+)?(?:(?:last|latest|recent|current|new)\s+)?(?:task|to-?do|todo|event|appointment|meeting|workout|exercise|session|habit|goal|book|deck|bill|subscription|website|web\s?site|site|bookmark|link)\b)\s*(?:called|titled|named)?\s*[:\-]?\s*(.*)$/i))
     || (m = cleaned.match(/^note\s*[:\-]\s*(.+)$/i))) {
     const content = (m[1] || '').trim();
     if (!content) return result('What should the note say?', { pending: { kind: 'note' } });
@@ -2329,7 +2408,7 @@ export function processAssistantText(rawInput, options = {}) {
     const res = api.perform((s) => { const g = s.goals.find((x) => x.id === goal.id); if (g) { if (target > 0) g.current = target; g.completed = true; g.completedAt = Date.now(); } }, { active: true, xp: 50, key: `goal-complete:${goal.id}` });
     return result(`Goal complete: “${goal.title}”. Well done.${xpNote(res)}`, { changed: true });
   }
-  if ((m = cleaned.match(/^(?:set|change|update)\s+(?:the\s+)?(?:goal\s+)?target\s+(?:of|for)\s+(?:my\s+|the\s+)?(.+?)(?:\s+goal)?\s+to\s+(.+)$/i))
+  if ((m = cleaned.match(/^(?:set|change|update)\s+(?:the\s+)?(?:goal\s+)?target\s+(?:of|for)\s+(?:my\s+|the\s+)?(?!\s*(?:habit|ritual)\b)(.+?)(?:\s+goal)?\s+to\s+(.+)$/i))
     || (m = cleaned.match(/^(?:set|change|update)\s+(?:my\s+|the\s+)?goal\s+(.+?)\s+target\s+to\s+(.+)$/i))) {
     const q = cleanPunct(stripQuotes(m[1])).replace(/\s+goal$/i, '');
     const goal = findGoal(m[1], state);
@@ -2381,6 +2460,12 @@ export function processAssistantText(rawInput, options = {}) {
     if (!goalM) return result(`I could not find a goal matching “${m[1]}”.`);
     if (!m[2]) return result(`How much progress should I add to “${goalM.item.title}”?`, { pending: { kind: 'goal_progress', goalId: goalM.item.id } });
     return applyGoalProgress(goalM.item, Number(m[2]), state, api);
+  }
+
+  // Every-area commands: bills, Big 3, repeat rules, workout fields, book progress and more.
+  {
+    const extraEdit = handleExtrasEdit(cleaned, lower, state, api);
+    if (extraEdit) return extraEdit;
   }
 
   // Skill pack edits (due dates, times, priorities, duplicates, bulk actions, categories, budgets, notes, goals).
@@ -2453,7 +2538,7 @@ export function processAssistantText(rawInput, options = {}) {
     api.perform((s) => { const t = s.tasks.find((x) => x.id === task.id); if (t) t.notes = append && t.notes ? `${t.notes}\n${noteText}` : noteText; });
     return result(`Updated the note on “${task.title}”.`, { changed: true });
   }
-  if ((m = cleaned.match(/^(?:add|create|new|make|put|jot down|note down)\s+(?:a\s+|an\s+|new\s+)?(?:task|to-?do|todo|reminder|to-?do item)\b\s*(?:to\s+)?(?:(?:my|the)\s+(?:list|to-?do list))?\s*[:\-]?\s*(.*)$/i))) {
+  if ((m = cleaned.match(/^(?:add|create|new|make|put|jot down|note down)\s+(?:(?:a|an|new)\s+)?(?:(?:recurring|repeating)\s+)?(?:task|to-?do|todo|reminder|to-?do item)\b\s*(?:to\s+)?(?:(?:my|the)\s+(?:list|to-?do list))?\s*[:\-]?\s*(.*)$/i))) {
     const content = (m[1] || '').trim();
     if (!content) return result('What should I add to your to-dos?', { pending: { kind: 'task' } });
     const res = addTaskFromText(content, state, api);

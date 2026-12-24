@@ -157,8 +157,8 @@ export function handleTodayDisplayCommand(cleaned, lower, state, api) {
     const hasWidgetWord = /\b(?:widget|widgets|card|cards|section|sections|tile|tiles|panel|panels)\b/i.test(target);
     const safeVerb = /^(?:hide|turn off|switch off|disable)$/.test(verb);
     // remove/delete/drop must name a widget/card so they never steal "delete workout from today".
-    if (hasWidgetWord || safeVerb) {
-      const ids = findTodayWidgetsIn(target);
+    const ids = findTodayWidgetsIn(target);
+    if (safeVerb || (ids.length && hasWidgetWord)) {
       if (ids.length) {
         const toHide = ids.filter((id) => !hidden.has(id));
         if (!toHide.length) {
@@ -174,7 +174,7 @@ export function handleTodayDisplayCommand(cleaned, lower, state, api) {
         const names = namesOf(toHide);
         return result(names.length === 1 ? `At once. ${names[0]} is hidden from Today.` : `At once. Hidden from Today: ${joinNames(names)}.`, { changed: true });
       }
-      if (hasWidgetWord) return result(`I could not match that to a Today widget. ${WIDGET_GUIDE_QUERY}`);
+      if (hasWidgetWord && safeVerb) return result(`I could not match that to a Today widget. ${WIDGET_GUIDE_QUERY}`);
     }
   }
 
@@ -188,7 +188,9 @@ export function handleTodayDisplayCommand(cleaned, lower, state, api) {
     const ids = findTodayWidgetsIn(target);
     // Bare "show score" / "show mood" restores it only when that widget is hidden.
     const bareRestore = /^(?:show|show me)$/.test(verb) && ids.some((id) => hidden.has(id));
-    if (hasWidgetWord || hasTodayContext || safeVerb || bareRestore) {
+    // add is also used for notes and flashcards; it means a widget only when the target says widget or today.
+    const addIsWidget = verb !== 'add' || /\bwidgets?\b/i.test(target) || hasTodayContext;
+    if (addIsWidget && (hasWidgetWord || hasTodayContext || safeVerb || bareRestore)) {
       if (ids.length) {
         const toShow = ids.filter((id) => hidden.has(id));
         if (!toShow.length) {
