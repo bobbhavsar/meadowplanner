@@ -5,7 +5,7 @@ import {
   getLevelInfo, computeStreak, unlockedTrophies, todayKey, dateKey, parseDateKey, addDays, startOfWeek, weekKeys,
   fmtDate, fmtLongDate, relativeDay, timeLabel, timeRange, timeToMinutes, minutesToTime, weekWorkouts, workoutVolume,
   pct, fmtNum, fmtFileSize, fmtMoney, clamp, round, uid, kgToDisplay, displayToKg, dueFlashcards, nextRecurringDue, TASK_RECURRENCE,
-  snapshotIds, recordDeletions
+  snapshotItems, recordDeletions
 } from './core.js';
 import { parseQuickCapture, parseWorkoutFile, sampleWorkoutCsv } from './parsers.js';
 import { renderShell, catPill, MOODS, VIEW_TITLES, moodMeta } from './views-core.js';
@@ -320,9 +320,9 @@ function showLevelUp(index) {
 function perform(mutator, opts = {}) {
   const prevTrophies = new Set(unlockedTrophies(state));
   const prevLevel = getLevelInfo(state.xp).index;
-  const idsBefore = snapshotIds(state);
+  const itemsBefore = snapshotItems(state);
   if (typeof mutator === 'function') mutator(state);
-  recordDeletions(idsBefore, state);
+  recordDeletions(itemsBefore, state);
   let tokenEarned = false;
   if (opts.active) tokenEarned = touchActiveDay(state).tokenEarned;
   let awarded = 0;
@@ -1138,9 +1138,16 @@ const actions = {
     if (!h.completions) h.completions = {};
     const anchor = anchorRect(el);
     if (!h.completions[key]) {
-      perform(() => { h.completions[key] = true; }, { active: key === todayKey(), xp: 10, key: `habit:${h.id}:${key}`, anchor });
+      perform((s) => {
+        h.completions[key] = true;
+        if (s.tombstones) delete s.tombstones[`habitday:${h.id}:${key}`];
+      }, { active: key === todayKey(), xp: 10, key: `habit:${h.id}:${key}`, anchor });
     } else {
-      perform(() => { delete h.completions[key]; }, { anchor });
+      perform((s) => {
+        delete h.completions[key];
+        if (!s.tombstones || typeof s.tombstones !== 'object') s.tombstones = {};
+        s.tombstones[`habitday:${h.id}:${key}`] = Date.now();
+      }, { anchor });
     }
   },
   'add-habit': () => openModal({ type: 'habit' }),
@@ -2139,8 +2146,13 @@ function init() {
   const isTypingNow = () => {
     const ae = document.activeElement;
     if (!ae) return false;
-    const tag = ae.tagName;
-    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || ae.isContentEditable;
+    if (ae.isContentEditable) return true;
+    if (ae.tagName === 'TEXTAREA') return true;
+    if (ae.tagName === 'INPUT') {
+      const type = String(ae.getAttribute('type') || 'text').toLowerCase();
+      return !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color', 'hidden'].includes(type);
+    }
+    return false;
   };
   const redrawAfterSync = () => {
     if (!syncRedrawPending) return;
@@ -2164,6 +2176,8 @@ function init() {
       saveState(state);
       syncRedrawPending = true;
       redrawAfterSync();
+      // Show the other device's change once the page is quiet, if no field has focus.
+      setTimeout(redrawAfterSync, 650);
     }
   });
   document.addEventListener('visibilitychange', () => {

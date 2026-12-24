@@ -919,14 +919,45 @@ export function snapshotIds(state) {
   return ids;
 }
 
-/** Compare ids before and after a change. Removed ids get a deletion mark. */
+/** Copy each sync item as text, so a change can be spotted after a mutator runs. */
+export function snapshotItems(state) {
+  const items = {};
+  for (const key of SYNC_ARRAYS) {
+    for (const item of state?.[key] || []) {
+      if (item && item.id) items[`${key}:${item.id}`] = JSON.stringify(item);
+    }
+  }
+  return items;
+}
+
+/** Compare items before and after a change.
+ *  - A removed id gets a deletion mark.
+ *  - A changed item gets updatedAt = now, so the newer edit wins in sync. */
 export function recordDeletions(before, state) {
   if (!before || !state) return;
   if (!state.tombstones || typeof state.tombstones !== 'object' || Array.isArray(state.tombstones)) state.tombstones = {};
-  const live = snapshotIds(state);
   const now = Date.now();
   for (const key of Object.keys(before)) {
-    if (!live[key]) state.tombstones[key] = now;
+    let stillThere = false;
+    const [, id] = key.split(':');
+    for (const collection of SYNC_ARRAYS) {
+      if ((state[collection] || []).some((item) => item && item.id === id)) {
+        // ids are unique per collection; check the right collection name too
+        if (key.startsWith(`${collection}:`)) { stillThere = true; break; }
+      }
+    }
+    if (!stillThere) state.tombstones[key] = now;
+  }
+  for (const collection of SYNC_ARRAYS) {
+    for (const item of state[collection] || []) {
+      if (!item || !item.id) continue;
+      const key = `${collection}:${item.id}`;
+      if (!(key in before)) continue;
+      if (JSON.stringify(item) !== before[key]) {
+        if (Number(item.updatedAt) > now) continue;
+        item.updatedAt = now;
+      }
+    }
   }
 }
 

@@ -21,6 +21,7 @@ let applyRemote = () => {};
 let pushTimer = null;
 let pollTimer = null;
 let syncing = false;
+let syncAgain = false;
 let started = false;
 
 const listeners = new Set();
@@ -146,9 +147,18 @@ function mergeMaps(local = {}, remote = {}) {
   return out;
 }
 
+/** Time of the last real edit. Only numeric times and full date-times count.
+ *  A plain day like "2026-12-31" is a due date, not an edit, so a future
+ *  due date can never undo a deletion. */
 function stampOf(item) {
   if (!item || typeof item !== 'object') return 0;
-  return Number(item.updatedAt || item.completedAt || item.createdAt || (item.date && Date.parse(item.date)) || 0) || 0;
+  let max = 0;
+  for (const key of ['updatedAt', 'completedAt', 'createdAt']) {
+    const v = item[key];
+    if (typeof v === 'number' && Number.isFinite(v)) max = Math.max(max, v);
+    else if (typeof v === 'string' && v.includes('T')) { const p = Date.parse(v); if (Number.isFinite(p)) max = Math.max(max, p); }
+  }
+  return max;
 }
 
 function mergeArrays(local = [], remote = []) {
@@ -160,6 +170,32 @@ function mergeArrays(local = [], remote = []) {
     if (!prev || stampOf(item) >= stampOf(prev)) out.set(id, item);
   }
   return [...out.values()];
+}
+
+/** Habit ticks are kept per day. Join both sides so a tick on one device
+ *  is never lost when the other device ticked a different day. An untick
+ *  writes a mark (habitday:<habitId>:<day>) so it stays off, unless a newer
+ *  tick on another device is made after the mark. */
+function mergeHabitTicks(localHabits = [], remoteHabits = [], mergedHabits = [], tombstones = {}) {
+  const localById = new Map((localHabits || []).map((h) => [h.id, h]));
+  const remoteById = new Map((remoteHabits || []).map((h) => [h.id, h]));
+  return (mergedHabits || []).map((habit) => {
+    if (!habit || !habit.id) return habit;
+    const l = localById.get(habit.id);
+    const r = remoteById.get(habit.id);
+    if (!l || !r) return habit;
+    const completions = { ...(r.completions || {}) };
+    for (const [day, done] of Object.entries(l.completions || {})) {
+      if (done) completions[day] = true;
+      else if (!(day in completions)) completions[day] = done;
+    }
+    const edited = stampOf(habit);
+    for (const day of Object.keys(completions)) {
+      const mark = Number(tombstones[`habitday:${habit.id}:${day}`]) || 0;
+      if (mark && !(edited > mark)) delete completions[day];
+    }
+    return { ...habit, completions };
+  });
 }
 
 /** Merge two planner states. Local values win ties, arrays are combined by id. */
@@ -179,9 +215,6 @@ export function mergeStates(local, remote) {
   };
   out.focusTimer = { ...(R.focusTimer || {}), ...(L.focusTimer || {}) };
 
-  for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'notes', 'resets']) {
-    out[key] = mergeArrays(L[key], R[key]);
-  }
   // Deletion marks: a removed item stays removed on every device unless a
   // newer edit brings it back. Marks are kept with the newest time.
   out.tombstones = {};
@@ -190,6 +223,10 @@ export function mergeStates(local, remote) {
       out.tombstones[key] = Math.max(Number(out.tombstones[key]) || 0, Number(ts) || 0);
     }
   }
+  for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'notes', 'resets']) {
+    out[key] = mergeArrays(L[key], R[key]);
+  }
+  out.habits = mergeHabitTicks(L.habits, R.habits, out.habits, out.tombstones);
   for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'notes', 'resets']) {
     out[key] = out[key].filter((item) => {
       if (!item || !item.id) return true;
@@ -329,9 +366,13 @@ async function pushRemote(c, user, state) {
   setStatus({ lastSyncAt: Date.now(), error: '' });
 }
 
-/** One full sync: pull remote, merge, apply to the app if needed, then push the result. */
+/** One full sync: pull remote, merge, apply to the app if needed, then push the result.
+ *  Safe with edits made while a sync is running: the local copy is read again
+ *  after every network wait, and a change made during the push starts a second
+ *  pass. A sync asked for while one is running is queued, never dropped. */
 export async function syncNow({ silent = false } = {}) {
-  if (!status.configured || !status.signedIn || syncing) return { ok: false };
+  if (!status.configured || !status.signedIn) return { ok: false };
+  if (syncing) { syncAgain = true; return { ok: false, queued: true }; }
   let local = getState();
   if (!local) return { ok: false };
   let c;
@@ -342,47 +383,64 @@ export async function syncNow({ silent = false } = {}) {
     local = cleanLocal;
     applyRemote(JSON.parse(JSON.stringify(cleanLocal)));
   }
+  const readLocal = () => {
+    const current = getState() || local;
+    const clean = stripSampleState(current);
+    return plainState(clean);
+  };
   syncing = true;
   if (!silent) setStatus({ busy: true });
+  let result = { ok: true };
   try {
     const { user, row } = await fetchRemote(c);
     const remoteState = row?.state || null;
     const localSnap = readJson(SNAPSHOT_KEY, null);
     const sameUserSnap = localSnap && localSnap.userId === user.id;
-    const localChangedSinceLastSync = sameUserSnap && !sameData(localSnap.state, local);
+
+    // Read this device again, in case the user changed something while we waited.
+    local = readLocal();
+    const localChangedSinceLastSync = sameUserSnap ? !sameData(localSnap.state, local) : true;
     const remoteIsNewer = !!remoteState && (!sameUserSnap || row.updated_at !== localSnap.at);
 
-        if (remoteState && remoteIsNewer) {
+    if (remoteState && remoteIsNewer) {
       // Merge so nothing changed on this device is lost by a remote update.
       const merged = mergeStates(local, remoteState);
       if (!sameData(merged, local)) {
         saveSyncBackup(local);
         applyRemote(merged);
-      } else {
-        // Nothing to apply. Still remember what the cloud holds, so the next change can be compared.
-        writeJson(SNAPSHOT_KEY, { at: row.updated_at, userId: user.id, state: plainState(remoteState) });
       }
-      await pushRemote(c, user, getState());
+      await pushRemote(c, user, readLocal());
+      result = { ok: true, merged: true };
     } else if (!remoteState) {
       // First device on this account: start the cloud copy from what is here.
-      await pushRemote(c, user, local);
+      await pushRemote(c, user, readLocal());
     } else if (localChangedSinceLastSync) {
       // This device changed after the last sync: merge with the cloud copy, then upload.
       const merged = mergeStates(local, remoteState);
       if (!sameData(merged, local)) applyRemote(merged);
-      await pushRemote(c, user, getState());
+      await pushRemote(c, user, readLocal());
     } else if (row.updated_at !== localSnap.at) {
       // Same content as last sync but the cloud row changed (another device synced): remember it.
-      writeJson(SNAPSHOT_KEY, { at: row.updated_at, userId: user.id, state: plainState(remoteState) });
+      writeJson(SNAPSHOT_KEY, { at: row.updated_at, userId: user.id, state: plainState(stripSampleState(remoteState)) });
     }
-    return { ok: true, merged: !!remoteState && remoteIsNewer };
+
+    // If this device changed while we were pushing, do one more pass soon.
+    const snapNow = readJson(SNAPSHOT_KEY, null);
+    if (!snapNow || !sameData(snapNow.state, readLocal())) syncAgain = true;
   } catch (err) {
+    result = { ok: false, error: err.message || 'Sync did not finish.' };
     setStatus({ error: err.message || 'Sync did not finish. Your data is still on this device.' });
-    return { ok: false, error: err.message || 'Sync did not finish.' };
   } finally {
     syncing = false;
     setStatus({ busy: false });
+    if (syncAgain && status.signedIn) {
+      syncAgain = false;
+      setTimeout(() => { syncNow({ silent: true }); }, 250);
+    } else {
+      syncAgain = false;
+    }
   }
+  return result;
 }
 
 /** Call after any local change. Push is debounced. */
