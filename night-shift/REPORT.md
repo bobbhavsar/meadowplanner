@@ -606,3 +606,34 @@ This section replaces the free-AI details in section 14 (single Pollinations ser
 - Gemini, Groq and OpenRouter live replies were not run.
 - Microphone voice input was not tested; the local voice/volume command path was tested.
 - Settings and help copy changes were loaded in the browser but the layout was not visually reviewed with a screenshot.
+
+---
+
+## 19. Search finds planner items again
+
+### What changed
+- **Why search came back empty**: the search index only held a few fields on each record (for example a task’s title, notes and category) and required every typed word to match exactly. Common words a person types into a planner search were not indexed at all: “workout” did not match “Easy 5k run” (the sub-label “Workout” was not searched), “website” did not match any saved site, “goal”, “task”, “event”, “flashcard” and “expense” only matched items whose title happened to contain that word, and “reading” missed “Read 20 pages of The Overstory”. Bills, study sessions and settings were not in search at all, so “bills”, “study” or “budget” returned nothing even though those records existed. Filler words such as “my” or “what” also made a whole query fail because every word had to match.
+- **Whole-record search (`src/planner/search.js`)**: each result now indexes its title, details/sub-label, keywords and category names. Category words list their group first (for example “workouts”, “bills”, “goals”, “study”, “setting”), even with punctuation like “bills?”. Queries are split on punctuation, contractions and possessives are folded (“what's due today”, “what’s my budget”, “Trader Joe's run”), and hyphenated or spaced “to do” phrases match To-dos. Common filler words are ignored, and a light stemmer matches simple word endings (“reading” finds “Read”, “studying” finds “Study”, “running” finds “Run”, “workouts” finds “Workout”). Status and detail searches work too: “done” finds finished tasks, “unpaid bills” finds only unpaid bills, “high priority” finds high-priority tasks, “finished” finds finished books and “main library” finds events by location.
+- **New search groups**: **Bills** (name, note, category, amount, due day and paid/unpaid state, with unpaid bills first), **Study sessions** (subject, minutes, mode and date) and **Settings** (name, monthly budget, currency, weight unit, weekly gym goal, weekly study goal, reading goal and theme). The existing groups keep their own richer fields, including notes on expenses and book notes’ book title.
+- **Open results (`src/planner/main.js`)**: a bill result opens the Edit bill dialog; a study session result opens the Study page; a settings result opens Settings. Existing result types (to-dos, events, habits, goals, notes, workouts, decks, books, journal, expenses, websites) keep their current behaviour.
+- **Dialog copy (`src/planner/modals.js`)**: the search hint lists bills, study sessions, websites and settings, and the “no matches” tip suggests a category word like “workouts” or “bills”. README now has a Search feature bullet.
+- **Cache**: `sw.js` is `meadow-planner-v39`.
+
+### Checks
+- `node --check` passes for all `src/planner/*.js` and `sw.js`; cache is v39.
+- New Node suite `/tmp/meadow-v10-test.mjs` passes 7 tests: category words put the right group first and Enter opens it; filler words and natural questions find items; simple word endings match; bills, unpaid bills, study sessions and settings return useful details; existing fields and empty/blank queries are safe; punctuation, contractions, to-do phrases and word endings like “running” and “Trader Joe's run” work; search dialog markup shows the new groups, hint and empty-state tip.
+- All previous suites still pass: v9 5, v8 18, v7 17, focus 9, v6 18, v5 8, v4 6, plus 9, v3 9 (all exit 0).
+- Browser on the preview with fresh seed data and v39:
+  - “workout” showed Workouts first (5), then Goals and Settings; Enter opened Edit workout.
+  - “my bills” showed Bills first (3: Phone plan, Music subscription, Gym membership) then Expenses (Phone bill); clicking Phone plan opened Edit bill.
+  - “my to-dos” and “to do list” showed To-dos first; “what's due today” showed today’s to-dos; “what’s my budget” showed only Monthly budget.
+  - “study” showed Study sessions first (4); clicking Biology session opened the Study page.
+  - “overstory” showed To-dos, Notes and Books; Enter opened Edit to-do.
+  - “budget” showed Settings → Monthly budget; clicking it closed the dialog and opened Settings.
+  - At 390×844 px the Search pill was visible; the More sheet opened Search, closed the sheet behind it and found “overstory” in To-dos, Notes and Books.
+  - No page errors in the browser run.
+
+### Not checked
+- Interactive click-through was only run on the preview; the live deploy is verified after push by polling `sw.js` for v39 and fetching the changed files.
+- Search does not look inside PDF page text, attached photos or Wellness logs (water, sleep, breathing); those were never part of search.
+- No visual layout changed; the search dialog was used in the browser but not reviewed with a new screenshot.

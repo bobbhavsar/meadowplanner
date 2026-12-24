@@ -589,7 +589,7 @@ function openSearchResult(kind, id) {
   const trigger = ui.modalTrigger;
   const reopen = (config) => { dismissModal(); openModal(config); ui.modalTrigger = trigger; };
   const has = (list) => (list || []).some((x) => x.id === id);
-  const editors = { task: ['tasks', 'task'], event: ['events', 'event'], habit: ['habits', 'habit'], goal: ['goals', 'goal'], note: ['notes', 'note'] };
+  const editors = { task: ['tasks', 'task'], event: ['events', 'event'], habit: ['habits', 'habit'], goal: ['goals', 'goal'], note: ['notes', 'note'], bill: ['bills', 'bill'] };
   if (editors[kind]) {
     const [collection, type] = editors[kind];
     if (has(state[collection])) reopen({ type, payload: { id } });
@@ -638,6 +638,16 @@ function openSearchResult(kind, id) {
     dismissModal();
     ui.moneyMonth = String(exp.date || '').slice(0, 7) || ui.moneyMonth;
     navigate('money');
+  }
+  if (kind === 'study') {
+    if (!has(state.studySessions)) return;
+    dismissModal();
+    navigate('study');
+    return;
+  }
+  if (kind === 'setting') {
+    dismissModal();
+    navigate('settings');
   }
   if (kind === 'web') {
     const link = (state.webLinks || []).find((x) => x.id === id);

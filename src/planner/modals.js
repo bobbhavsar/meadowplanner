@@ -43,13 +43,13 @@ export function searchResultsHtml(state, query) {
     return `<div class="search-hint">
       <span class="search-hint-ico">${icon('search', 'ic-md')}</span>
       <p class="search-hint-title">Find anything in your planner.</p>
-      <p>Search to-dos, events, notes, goals, books, journal pages, habits, workouts, flashcards, expenses and websites. You can also type something new and add it below.</p>
+      <p>Search to-dos, events, notes, goals, books, journal pages, habits, workouts, flashcards, expenses, bills, study sessions, websites and settings. You can also type something new and add it below.</p>
     </div>`;
   }
   const groups = searchPlanner(state, q);
   const total = groups.reduce((n, g) => n + g.items.length, 0);
   if (!total) {
-    return `<div class="search-empty">${icon('search', 'ic-md')}<p><strong>No matches for “${esc(q)}”.</strong></p><p>Try a shorter word, or add it as a new to-do or event below.</p></div>`;
+    return `<div class="search-empty">${icon('search', 'ic-md')}<p><strong>No matches for “${esc(q)}”.</strong></p><p>Try a shorter word or a category like “workouts” or “bills”, or add it as a new to-do or event below.</p></div>`;
   }
   return groups.map((g) => `<div class="search-group">
     <div class="search-group-label">${icon(g.icon, 'ic-xs')}<span>${esc(g.label)}</span><span class="search-count">${g.items.length}</span></div>
