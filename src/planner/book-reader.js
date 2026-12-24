@@ -13,6 +13,8 @@ const DEFAULT_TIMER_MIN = 25;
 const MAX_CANVAS_PIXELS = 20_000_000;
 
 let active = null;
+let notePanelMemory = null;
+let noteDraftMemory = null;
 
 let pdfjsPromise = null;
 function loadPdfJs() {
@@ -126,7 +128,7 @@ export function openBookReader(book, hooks = {}) {
       <button type="button" class="reader-close" data-reader="close" aria-label="Close reader and return to books" title="Back to books (Esc)">${icon('chevronLeft', 'ic-sm')}<span>Books</span></button>
       <div class="reader-title"><strong>${esc(book.title || 'Untitled')}</strong>${book.author ? `<span>${esc(book.author)}</span>` : ''}</div>
       <div class="reader-top-actions">
-        <button type="button" class="reader-notes-btn" data-reader="notes-toggle" aria-label="Reading notes" aria-expanded="false" title="Reading notes">${icon('notes', 'ic-sm')}<span class="reader-notes-label">Notes</span><span class="reader-notes-count" id="reader-notes-count" hidden>0</span></button>
+        <button type="button" class="reader-notes-btn" data-reader="notes-toggle" aria-label="Take a note" aria-expanded="false" title="Take a note">${icon('notes', 'ic-sm')}<span class="reader-notes-label">Note</span></button>
         <div class="reader-timer" aria-label="Study timer">
           <button type="button" class="reader-timer-btn ${initialTimer.running ? 'is-running' : ''}" data-reader="timer-toggle" aria-label="${initialTimer.running ? 'Pause study timer' : 'Start study timer'}" title="Start or pause your Study timer">${icon(initialTimer.running ? 'pause' : 'play', 'ic-sm')}</button>
           <button type="button" class="reader-timer-time ${initialTimer.running ? 'is-running' : ''}" data-reader="timer-menu" aria-haspopup="true" aria-expanded="false" title="Study timer">${initialTimerText}</button>
@@ -160,22 +162,6 @@ export function openBookReader(book, hooks = {}) {
       <div class="reader-error" id="reader-error" hidden></div>
       <button type="button" class="reader-side prev" data-reader="prev" aria-label="Previous page" title="Previous page (←)">${icon('chevronLeft')}</button>
       <button type="button" class="reader-side next" data-reader="next" aria-label="Next page" title="Next page (→)">${icon('chevronRight')}</button>
-      <aside class="reader-notes-panel" id="reader-notes-panel" aria-label="Reading notes" hidden>
-        <div class="rnp-head">
-          <div><strong>Reading notes</strong><span id="rnp-sub">${esc(book.title || 'This book')} · auto-saved with each page</span></div>
-          <button type="button" class="rnp-close" data-reader="notes-close" aria-label="Close notes">${icon('close', 'ic-sm')}</button>
-        </div>
-        <div class="rnp-compose">
-          <div class="rnp-compose-top">
-            <label class="rnp-label" for="reader-note-input" id="rnp-compose-label">Note on page 1</label>
-            <button type="button" class="rnp-new" data-reader="note-new">New note</button>
-          </div>
-          <textarea id="reader-note-input" class="rnp-input" rows="4" maxlength="4000" placeholder="Write what struck you — names, ideas, a line to remember…"></textarea>
-          <div class="rnp-status" id="rnp-status" role="status" aria-live="polite">Start typing — it saves on its own.</div>
-        </div>
-        <div class="rnp-list-head"><span>Notes in this book</span><b id="rnp-total">0</b><button type="button" class="rnp-copy" data-reader="notes-copy">Copy all</button></div>
-        <div class="rnp-list" id="rnp-list"></div>
-      </aside>
     </main>
     <footer class="reader-bottom">
       <div class="reader-progress" aria-hidden="true"><span id="reader-progress-bar"></span></div>
@@ -193,7 +179,24 @@ export function openBookReader(book, hooks = {}) {
         </label>
         <button type="button" class="reader-pager-btn" data-reader="next" aria-label="Next page">${icon('chevronRight', 'ic-xs')}</button>
       </div>
-    </footer>`;
+    </footer>
+    <aside class="reader-notes-panel" id="reader-notes-panel" aria-label="Reading note" hidden>
+      <div class="rnp-head" id="rnp-drag" title="Drag to move">
+        <div><strong>Note</strong><span id="rnp-sub">${esc(book.title || 'This book')} · drag to move</span></div>
+        <button type="button" class="rnp-close" data-reader="notes-close" aria-label="Close note">${icon('close', 'ic-sm')}</button>
+      </div>
+      <div class="rnp-compose">
+        <div class="rnp-compose-top">
+          <label class="rnp-label" for="reader-note-input" id="rnp-compose-label">Page 1</label>
+          <span class="rnp-hint" id="rnp-page-hint">Saves to Notes</span>
+        </div>
+        <textarea id="reader-note-input" class="rnp-input" rows="4" maxlength="4000" placeholder="Write what struck you — names, ideas, a line to remember…"></textarea>
+        <div class="rnp-foot">
+          <div class="rnp-status" id="rnp-status" role="status" aria-live="polite">Ready on page 1.</div>
+          <button type="button" class="rnp-save" id="rnp-save" data-reader="note-save" disabled>Save note</button>
+        </div>
+      </div>
+    </aside>`;
   rootEl.innerHTML = '';
   rootEl.appendChild(overlay);
   document.body.classList.add('reader-open');
@@ -217,14 +220,13 @@ export function openBookReader(book, hooks = {}) {
     timerFinish: overlay.querySelector('[data-reader="timer-finish"]'),
     zoomLabel: overlay.querySelector('.reader-zoom-label'),
     notesBtn: overlay.querySelector('[data-reader="notes-toggle"]'),
-    notesCount: overlay.querySelector('#reader-notes-count'),
     notesPanel: overlay.querySelector('#reader-notes-panel'),
+    noteDrag: overlay.querySelector('#rnp-drag'),
     noteInput: overlay.querySelector('#reader-note-input'),
     noteLabel: overlay.querySelector('#rnp-compose-label'),
+    noteHint: overlay.querySelector('#rnp-page-hint'),
     noteStatus: overlay.querySelector('#rnp-status'),
-    noteList: overlay.querySelector('#rnp-list'),
-    noteTotal: overlay.querySelector('#rnp-total'),
-    noteCopy: overlay.querySelector('[data-reader="notes-copy"]')
+    noteSave: overlay.querySelector('#rnp-save')
   };
 
   const state = {
@@ -247,9 +249,11 @@ export function openBookReader(book, hooks = {}) {
     visibleTimer: null,
     relayoutTimer: null,
     programmaticScrollUntil: 0,
+    lastZoomAt: 0,
     notesOpen: false,
-    noteDraft: { id: null, page: 1, text: '', editing: false },
-    noteSaveTimer: null
+    notePanelPos: notePanelMemory ? { ...notePanelMemory } : null,
+    noteDrag: null,
+    noteDraft: { page: 1, text: '' }
   };
 
   const cleanups = [];
@@ -305,21 +309,14 @@ export function openBookReader(book, hooks = {}) {
     updateTimerUi();
   }
 
-  /* ---------------- Reading notes (auto-saved, linked to pages) ---------------- */
+  /* ---------------- Reading note composer (saved by hand, linked to pages) ---------------- */
   const notesApi = hooks.notes || {};
 
-  function notesList() {
-    try { return (notesApi.list?.() || []).slice(); } catch { return []; }
-  }
-  function sortedNotes() {
-    return notesList().sort((a, b) => (Number(a.bookPage) || 1) - (Number(b.bookPage) || 1) || (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
-  }
   function currentPageNum() {
     return clamp(Math.round(Number(state.page) || 1), 1, Math.max(1, state.total || 1));
   }
-  function noteWhen(ts) {
-    if (!ts) return '';
-    try { return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); } catch { return ''; }
+  function clampPage(p) {
+    return clamp(Math.round(Number(p) || 1), 1, Math.max(1, state.total || 1));
   }
   function setNoteStatus(text, saved = false) {
     if (!els.noteStatus) return;
@@ -327,173 +324,79 @@ export function openBookReader(book, hooks = {}) {
     els.noteStatus.classList.toggle('is-saved', saved);
   }
   function updateComposeUi() {
-    if (!els.noteLabel) return;
     const draft = state.noteDraft;
-    const page = clamp(Math.round(Number(draft.page) || 1), 1, Math.max(1, state.total || 1));
-    els.noteLabel.textContent = draft.editing ? `Editing note · page ${page}` : `Note on page ${page}`;
-  }
-  function renderNotesMeta() {
-    const all = notesList();
-    if (els.notesCount) {
-      els.notesCount.hidden = all.length === 0;
-      els.notesCount.textContent = String(all.length);
-    }
-    if (els.notesBtn) {
-      els.notesBtn.classList.toggle('has-notes', all.length > 0);
-      els.notesBtn.setAttribute('title', all.length ? `Reading notes (${all.length})` : 'Reading notes');
-    }
-    if (els.noteTotal) els.noteTotal.textContent = String(all.length);
-    if (els.noteCopy) els.noteCopy.disabled = all.length === 0;
-  }
-  function renderNotesList() {
-    if (!els.noteList) return;
-    const all = sortedNotes();
-    if (!all.length) {
-      els.noteList.innerHTML = `<div class="rnp-empty">${icon('notes', 'ic-md')}<p>No notes yet. Type above — each note keeps its page and saves itself into your Notes.</p></div>`;
-      return;
-    }
-    els.noteList.innerHTML = all.map((n) => {
-      const page = Math.max(1, Math.round(Number(n.bookPage) || 1));
-      const active = state.noteDraft.id === n.id;
-      return `<article class="rnp-item ${active ? 'is-active' : ''}" data-note-id="${esc(n.id)}">
-        <div class="rnp-item-top">
-          <button type="button" class="rnp-page" data-reader="note-goto" data-page="${page}" title="Go to page ${page}">p. ${page}</button>
-          <span class="rnp-time">${esc(noteWhen(n.updatedAt || n.createdAt))}</span>
-          <button type="button" class="rnp-del" data-reader="note-delete" data-id="${esc(n.id)}" aria-label="Delete note" title="Delete note">${icon('trash', 'ic-xs')}</button>
-        </div>
-        <button type="button" class="rnp-text" data-reader="note-edit" data-id="${esc(n.id)}">${esc(n.body || '')}</button>
-      </article>`;
-    }).join('');
+    const page = clampPage(draft.page);
+    const cur = currentPageNum();
+    const hasText = !!String(draft.text || '').trim();
+    if (els.noteLabel) els.noteLabel.textContent = `Page ${page}`;
+    if (els.noteHint) els.noteHint.textContent = hasText && page !== cur ? `You are on page ${cur}` : 'Saves to Notes';
+    if (els.noteSave) els.noteSave.disabled = !hasText;
   }
 
-  function flushNoteDraft({ silent = false } = {}) {
-    clearTimeout(state.noteSaveTimer);
-    state.noteSaveTimer = null;
+  function saveNote() {
     const draft = state.noteDraft;
     const text = String(draft.text || '').trim();
     if (!text) {
-      if (draft.id && !draft.editing) {
-        try { notesApi.remove?.(draft.id); } catch { /* ignore */ }
-        draft.id = null;
-        renderNotesMeta();
-        renderNotesList();
-      }
-      if (!silent) setNoteStatus(draft.editing ? 'Add a few words to save this note.' : 'Start typing — it saves on its own.');
-      return null;
+      setNoteStatus('Write a few words first.');
+      try { els.noteInput?.focus({ preventScroll: true }); } catch { /* ignore */ }
+      return;
     }
-    const page = clamp(Math.round(Number(draft.page) || 1), 1, Math.max(1, state.total || 1));
     if (typeof notesApi.save !== 'function') {
       setNoteStatus('Notes are not available right now.');
-      return null;
+      return;
     }
+    const page = clampPage(draft.page);
     try {
-      const saved = notesApi.save({ id: draft.id || null, page, text });
-      const id = saved && typeof saved === 'object' ? saved.id : saved;
-      if (id) draft.id = id;
-      if (!silent) setNoteStatus(`Saved · page ${page}`, true);
-      renderNotesMeta();
-      renderNotesList();
-      updateComposeUi();
-      return draft.id;
+      notesApi.save({ id: null, page, text });
     } catch (err) {
       console.warn('Could not save reading note:', err);
-      if (!silent) setNoteStatus('Could not save this note. Try again.');
-      return null;
+      setNoteStatus('Could not save this note. Try again.');
+      return;
     }
-  }
-
-  function scheduleNoteSave() {
-    clearTimeout(state.noteSaveTimer);
-    setNoteStatus('Saving…');
-    state.noteSaveTimer = setTimeout(() => {
-      state.noteSaveTimer = null;
-      flushNoteDraft();
-    }, 650);
-  }
-
-  function startComposerForPage(page = currentPageNum()) {
-    state.noteDraft = { id: null, page, text: '', editing: false };
+    noteDraftMemory = null;
+    state.noteDraft = { page: currentPageNum(), text: '' };
     if (els.noteInput) els.noteInput.value = '';
-    setNoteStatus('Start typing — it saves on its own.');
+    setNoteStatus(`Saved to Notes · page ${page}`, true);
     updateComposeUi();
+    hooks.notify?.(`Note saved to Notes · page ${page}`, 'notes');
+    try { els.noteInput?.focus({ preventScroll: true }); } catch { /* ignore */ }
   }
 
   function notesPageChanged(page) {
-    if (state.noteDraft.editing) return;
-    if (state.noteSaveTimer) flushNoteDraft({ silent: true });
-    else if (state.noteDraft.text.trim()) flushNoteDraft({ silent: true });
-    else if (state.noteDraft.id) flushNoteDraft({ silent: true });
-    startComposerForPage(page);
-    if (state.notesOpen) renderNotesList();
-  }
-
-  function editNoteById(id) {
-    const note = sortedNotes().find((n) => n.id === id);
-    if (!note) return;
-    flushNoteDraft({ silent: true });
-    state.noteDraft = {
-      id: note.id,
-      page: Math.max(1, Math.round(Number(note.bookPage) || 1)),
-      text: String(note.body || ''),
-      editing: true
-    };
-    if (els.noteInput) {
-      els.noteInput.value = state.noteDraft.text;
-      try { els.noteInput.focus({ preventScroll: true }); els.noteInput.setSelectionRange(els.noteInput.value.length, els.noteInput.value.length); } catch { /* ignore */ }
-    }
-    setNoteStatus(`Editing saved note · page ${state.noteDraft.page}`);
+    const draft = state.noteDraft;
+    if (!String(draft.text || '').trim()) draft.page = clampPage(page);
     updateComposeUi();
-    renderNotesList();
   }
 
-  function deleteNoteById(id) {
-    const note = notesList().find((n) => n.id === id);
-    if (!note) return;
-    const wasActive = state.noteDraft.id === id;
-    try { notesApi.remove?.(id); } catch (err) { console.warn('Could not delete reading note:', err); return; }
-    if (wasActive) {
-      clearTimeout(state.noteSaveTimer);
-      state.noteSaveTimer = null;
-      startComposerForPage(currentPageNum());
-    }
-    setNoteStatus('Note deleted.');
-    renderNotesMeta();
-    renderNotesList();
+  /* ---------------- Draggable note panel ---------------- */
+  function clampPanelPos(left, top) {
+    const ow = overlay.clientWidth || window.innerWidth;
+    const oh = overlay.clientHeight || window.innerHeight;
+    const pw = els.notesPanel?.offsetWidth || 340;
+    const ph = els.notesPanel?.offsetHeight || 240;
+    const margin = 8;
+    const maxLeft = Math.max(margin, ow - pw - margin);
+    const maxTop = Math.max(margin, oh - ph - margin);
+    return {
+      left: clamp(Number(left) || 0, margin, maxLeft),
+      top: clamp(Number(top) || 0, margin, maxTop)
+    };
   }
-
-  async function copyTextToClipboard(text) {
-    try {
-      if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
-    } catch { /* fall through to the selection copy */ }
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.top = '-1000px';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand('copy');
-      ta.remove();
-      return ok;
-    } catch { return false; }
+  function placeNotePanel(pos) {
+    if (!els.notesPanel) return;
+    const p = clampPanelPos(pos?.left, pos?.top);
+    state.notePanelPos = p;
+    els.notesPanel.style.left = `${p.left}px`;
+    els.notesPanel.style.top = `${p.top}px`;
   }
-
-  async function copyAllNotes() {
-    flushNoteDraft({ silent: true });
-    const all = sortedNotes();
-    if (!all.length) { setNoteStatus('Write a note first, then copy them all.'); return; }
-    const body = all.map((n) => `Page ${Math.max(1, Math.round(Number(n.bookPage) || 1))}\n${String(n.body || '').trim()}`).join('\n\n');
-    const text = `${book.title || 'Book'} — reading notes\n\n${body}\n`;
-    const ok = await copyTextToClipboard(text);
-    if (ok) {
-      const msg = `Copied ${all.length} note${all.length === 1 ? '' : 's'} from “${book.title || 'this book'}”.`;
-      setNoteStatus(`Copied ${all.length} note${all.length === 1 ? '' : 's'}.`, true);
-      hooks.notify?.(msg, 'notes');
-    } else {
-      setNoteStatus('Could not copy. Select the notes and copy them by hand.');
-    }
+  function defaultPanelPos() {
+    const ow = overlay.clientWidth || window.innerWidth;
+    const oh = overlay.clientHeight || window.innerHeight;
+    const pw = els.notesPanel?.offsetWidth || 340;
+    return { left: Math.max(8, ow - pw - 18), top: clamp(78, 8, Math.max(8, oh - 60)) };
+  }
+  function resetPanelPosition() {
+    if (state.notesOpen) placeNotePanel(state.notePanelPos || defaultPanelPos());
   }
 
   function openNotesPanel() {
@@ -503,23 +406,48 @@ export function openBookReader(book, hooks = {}) {
     els.notesPanel.hidden = false;
     els.notesBtn?.setAttribute('aria-expanded', 'true');
     els.notesBtn?.classList.add('is-open');
-    if (!state.noteDraft.editing && !state.noteDraft.id && !state.noteDraft.text.trim()) {
-      state.noteDraft.page = currentPageNum();
-      updateComposeUi();
-    }
-    renderNotesMeta();
-    renderNotesList();
+    if (!String(state.noteDraft.text || '').trim()) state.noteDraft.page = currentPageNum();
+    placeNotePanel(state.notePanelPos || defaultPanelPos());
+    updateComposeUi();
     setTimeout(() => { if (!state.closed && state.notesOpen) { try { els.noteInput?.focus({ preventScroll: true }); } catch { /* ignore */ } } }, 60);
   }
 
   function closeNotesPanel() {
     if (!state.notesOpen) return;
-    flushNoteDraft({ silent: true });
     state.notesOpen = false;
     if (els.notesPanel) els.notesPanel.hidden = true;
     els.notesBtn?.setAttribute('aria-expanded', 'false');
     els.notesBtn?.classList.remove('is-open');
-    startComposerForPage(currentPageNum());
+    const text = String(state.noteDraft.text || '').trim();
+    if (text) noteDraftMemory = { bookId: book.id, page: clampPage(state.noteDraft.page), text: state.noteDraft.text };
+  }
+
+  function bindNoteDrag() {
+    const handle = els.noteDrag;
+    if (!handle || !els.notesPanel) return;
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.rnp-close')) return;
+      if (Number.isFinite(e.button) && e.button !== 0) return;
+      const rect = els.notesPanel.getBoundingClientRect();
+      state.noteDrag = { id: e.pointerId, dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+      try { handle.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      els.notesPanel.classList.add('is-dragging');
+      e.preventDefault();
+    });
+    handle.addEventListener('pointermove', (e) => {
+      if (!state.noteDrag || state.noteDrag.id !== e.pointerId) return;
+      const ov = overlay.getBoundingClientRect();
+      placeNotePanel({ left: e.clientX - ov.left - state.noteDrag.dx, top: e.clientY - ov.top - state.noteDrag.dy });
+    });
+    const endDrag = (e) => {
+      if (!state.noteDrag || state.noteDrag.id !== e.pointerId) return;
+      state.noteDrag = null;
+      els.notesPanel.classList.remove('is-dragging');
+      try { handle.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+      if (state.notePanelPos) notePanelMemory = { ...state.notePanelPos };
+    };
+    handle.addEventListener('pointerup', endDrag);
+    handle.addEventListener('pointercancel', endDrag);
   }
 
   /* ---------------- Zoom + continuous page layout ---------------- */
@@ -592,6 +520,7 @@ export function openBookReader(book, hooks = {}) {
     const dy = pagesRectAfter.top - (ay - cy * ratio);
     els.scroll.scrollLeft += dx;
     els.scroll.scrollTop += dy;
+    state.lastZoomAt = Date.now();
     updateZoomUi();
     scheduleVisibleRender();
     onScroll();
@@ -866,12 +795,15 @@ export function openBookReader(book, hooks = {}) {
     }
   }
 
-  function scheduleRelayout() {
+  function scheduleRelayout(force = false) {
     if (state.closed || !state.doc) return;
     clearTimeout(state.relayoutTimer);
     state.relayoutTimer = setTimeout(() => {
       state.relayoutTimer = null;
       if (state.closed || !state.doc) return;
+      // A zoom already set the layout and scroll position. Ignore the scrollbar
+      // resize it causes, so the page does not jump while pinching the trackpad.
+      if (!force && Date.now() - state.lastZoomAt < 320) return;
       const sc = els.scroll;
       const maxBefore = sc.scrollHeight - sc.clientHeight;
       const ratio = maxBefore > 0 ? sc.scrollTop / maxBefore : 0;
@@ -881,16 +813,17 @@ export function openBookReader(book, hooks = {}) {
       sc.scrollTop = ratio * Math.max(0, maxAfter);
       state.page = pageAtScroll();
       updatePageUi();
+      notesPageChanged(state.page);
       scheduleVisibleRender();
+      resetPanelPosition();
     }, 100);
   }
 
   /* ---------------- Close + actions ---------------- */
   function close() {
     if (state.closed) return;
-    clearTimeout(state.noteSaveTimer);
-    state.noteSaveTimer = null;
-    flushNoteDraft({ silent: true });
+    const pendingText = String(state.noteDraft.text || '').trim();
+    if (pendingText) noteDraftMemory = { bookId: book.id, page: clampPage(state.noteDraft.page), text: state.noteDraft.text };
     state.closed = true;
     closeTimerMenu();
     clearTimeout(state.relayoutTimer);
@@ -928,21 +861,7 @@ export function openBookReader(book, hooks = {}) {
       case 'timer-reset': hooks.timer?.reset?.(); closeTimerMenu(); updateTimerUi(); break;
       case 'notes-toggle': if (state.notesOpen) closeNotesPanel(); else openNotesPanel(); break;
       case 'notes-close': closeNotesPanel(); break;
-      case 'notes-copy': copyAllNotes(); break;
-      case 'note-new':
-        clearTimeout(state.noteSaveTimer);
-        state.noteSaveTimer = null;
-        flushNoteDraft({ silent: true });
-        startComposerForPage(currentPageNum());
-        setNoteStatus(`New note on page ${state.noteDraft.page} — start typing.`);
-        renderNotesList();
-        try { els.noteInput?.focus({ preventScroll: true }); } catch { /* ignore */ }
-        break;
-      case 'note-goto':
-        if (state.doc) goTo(Number(btn?.dataset?.page) || state.page);
-        break;
-      case 'note-edit': editNoteById(btn?.dataset?.id); break;
-      case 'note-delete': deleteNoteById(btn?.dataset?.id); break;
+      case 'note-save': saveNote(); break;
       default: break;
     }
   }
@@ -1034,16 +953,35 @@ export function openBookReader(book, hooks = {}) {
   });
 
   // Trackpad pinch (Chrome/Firefox send ctrl+wheel; Safari sends gesture events).
+  // Many small events arrive per pinch, so apply at most one zoom per frame.
+  let pinchTarget = null;
+  let pinchAnchor = null;
+  let pinchRaf = 0;
+  const queueZoom = (target, anchor) => {
+    pinchTarget = clamp(target, ZOOM_MIN, ZOOM_MAX);
+    if (anchor) pinchAnchor = anchor;
+    if (pinchRaf) return;
+    pinchRaf = requestAnimationFrame(() => {
+      pinchRaf = 0;
+      const next = pinchTarget;
+      const at = pinchAnchor;
+      pinchTarget = null;
+      pinchAnchor = null;
+      if (next != null && !state.closed) applyZoom(next, at);
+    });
+  };
+  cleanups.push(() => { if (pinchRaf) { cancelAnimationFrame(pinchRaf); pinchRaf = 0; } });
   const onWheel = (e) => {
     if (!e.ctrlKey && !e.metaKey) return;
     e.preventDefault();
-    const factor = Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.04 : 0.004));
-    applyZoom(state.zoom * factor, { clientX: e.clientX, clientY: e.clientY });
+    const factor = clamp(Math.exp(-e.deltaY * (e.deltaMode === 1 ? 0.04 : 0.004)), 0.5, 2);
+    const base = pinchTarget != null ? pinchTarget : state.zoom;
+    queueZoom(base * factor, { clientX: e.clientX, clientY: e.clientY });
   };
-  els.scroll.addEventListener('wheel', onWheel, { passive: false });
+  overlay.addEventListener('wheel', onWheel, { passive: false });
   let gestureStartZoom = 1;
-  const onGestureStart = (e) => { e.preventDefault(); gestureStartZoom = state.zoom; };
-  const onGestureChange = (e) => { e.preventDefault(); applyZoom(gestureStartZoom * (Number(e.scale) || 1), { clientX: e.clientX, clientY: e.clientY }); };
+  const onGestureStart = (e) => { e.preventDefault(); gestureStartZoom = state.zoom; pinchTarget = state.zoom; };
+  const onGestureChange = (e) => { e.preventDefault(); queueZoom(gestureStartZoom * (Number(e.scale) || 1), { clientX: e.clientX, clientY: e.clientY }); };
   const onGestureEnd = (e) => { e.preventDefault(); };
   overlay.addEventListener('gesturestart', onGestureStart, { passive: false });
   overlay.addEventListener('gesturechange', onGestureChange, { passive: false });
@@ -1064,30 +1002,25 @@ export function openBookReader(book, hooks = {}) {
 
   els.noteInput?.addEventListener('input', () => {
     state.noteDraft.text = els.noteInput.value;
+    if (els.noteStatus && els.noteStatus.classList.contains('is-saved')) setNoteStatus(`Ready on page ${clampPage(state.noteDraft.page)}.`);
     updateComposeUi();
-    scheduleNoteSave();
-  });
-  els.noteInput?.addEventListener('blur', () => {
-    // Let a click on a note button finish before the list re-renders.
-    setTimeout(() => {
-      if (state.closed) return;
-      if (state.noteSaveTimer || (!state.noteDraft.id && state.noteDraft.text.trim())) flushNoteDraft();
-    }, 0);
   });
   els.noteInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       e.stopPropagation();
-      flushNoteDraft();
+      saveNote();
     }
   });
+  bindNoteDrag();
 
   window.addEventListener('keydown', onKey, true);
   cleanups.push(() => window.removeEventListener('keydown', onKey, true));
-  window.addEventListener('resize', scheduleRelayout);
-  cleanups.push(() => window.removeEventListener('resize', scheduleRelayout));
+  const onResize = () => scheduleRelayout(true);
+  window.addEventListener('resize', onResize);
+  cleanups.push(() => window.removeEventListener('resize', onResize));
   if (typeof ResizeObserver !== 'undefined') {
-    const ro = new ResizeObserver(scheduleRelayout);
+    const ro = new ResizeObserver(() => scheduleRelayout(false));
     ro.observe(els.scroll);
     cleanups.push(() => ro.disconnect());
   }
@@ -1097,9 +1030,12 @@ export function openBookReader(book, hooks = {}) {
   updateTimerUi();
   updateZoomUi();
   updatePageUi();
+  if (noteDraftMemory && noteDraftMemory.bookId === book.id && String(noteDraftMemory.text || '').trim()) {
+    state.noteDraft = { page: clampPage(noteDraftMemory.page), text: noteDraftMemory.text };
+    if (els.noteInput) els.noteInput.value = noteDraftMemory.text;
+    setNoteStatus(`Unsaved note · page ${state.noteDraft.page}`);
+  }
   updateComposeUi();
-  renderNotesMeta();
-  renderNotesList();
 
   active = { close, bookId: book.id };
   try { overlay.focus({ preventScroll: true }); } catch { /* ignore */ }
@@ -1158,10 +1094,7 @@ export function openBookReader(book, hooks = {}) {
       state.startPage = clamp(Math.round(Number(book.currentPage) || 1), 1, state.total);
       state.page = state.startPage;
       state.furthest = state.startPage;
-      if (!state.noteDraft.editing) state.noteDraft.page = state.page;
-      updateComposeUi();
-      renderNotesMeta();
-      renderNotesList();
+      notesPageChanged(state.page);
 
       let baseW = 600, baseH = 800;
       try {
