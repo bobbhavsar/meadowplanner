@@ -4,7 +4,7 @@
 // to the cloud and merges changes back, keeping a backup so any sync can be
 // undone. The whole feature can be removed by deleting this file, the sync
 // card in Settings, the calls in main.js, and supabase-schema.sql.
-import { uid, reconcileRestoredState } from './core.js';
+import { uid, reconcileRestoredState, SYNC_ARRAYS } from './core.js';
 
 const SYNC_URL = './sync-config.json';
 const BACKUP_KEY = 'meadow_sync_backup_v1';      // last state before a remote change was applied
@@ -138,7 +138,8 @@ const SAMPLE_IDS = {
   books: ['b-overstory', 'b-braiding', 'b-atomic', 'b-piranesi'],
   expenses: ['x-1', 'x-2', 'x-3', 'x-4', 'x-5', 'x-6', 'x-7', 'x-8', 'x-9'],
   bills: ['bill-phone', 'bill-music', 'bill-gym'],
-  notes: ['n-1', 'n-2', 'n-3', 'n-reading-1', 'n-reading-2']
+  notes: ['n-1', 'n-2', 'n-3', 'n-reading-1', 'n-reading-2'],
+  webLinks: ['web-schoology', 'web-drive', 'web-notion', 'web-khan', 'web-desmos']
 };
 const SAMPLE_KEY = { task: 'tasks', habit: 'habits', workout: 'workouts', study: 'studySessions', deck: 'decks', bill: 'bills' };
 
@@ -366,11 +367,11 @@ export function mergeStates(local, remote) {
       out.tombstones[key] = Math.max(Number(out.tombstones[key]) || 0, Number(ts) || 0);
     }
   }
-  for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets']) {
+  for (const key of SYNC_ARRAYS) {
     out[key] = mergeArrays(L[key], R[key]);
   }
   out.habits = mergeHabitTicks(L.habits, R.habits, out.habits, out.tombstones);
-  for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets']) {
+  for (const key of SYNC_ARRAYS) {
     out[key] = out[key].filter((item) => {
       if (!item || !item.id) return true;
       const mark = `${key}:${item.id}`;

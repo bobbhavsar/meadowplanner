@@ -1638,7 +1638,8 @@ const TOPIC_GROUPS = {
   goals: ['goals'], goal: ['goals'],
   books: ['books'], reading: ['books'], book: ['books'],
   flashcards: ['flashcards'], flashcard: ['flashcards'], 'flash cards': ['flashcards'], 'flash card': ['flashcards'], cards: ['flashcards'], decks: ['flashcards'], studycards: ['flashcards'],
-  journal: ['journal'], mood: ['journal'], gratitude: ['journal']
+  journal: ['journal'], mood: ['journal'], gratitude: ['journal'],
+  web: ['web'], website: ['web'], websites: ['web'], site: ['web'], sites: ['web'], links: ['web'], link: ['web'], bookmarks: ['web'], bookmark: ['web'], browser: ['web']
 };
 export function skillHelpTopic(name) {
   const key = String(name || '').toLowerCase().trim().replace(/[^a-z\s-]/g, '').replace(/\s+/g, ' ');
@@ -1810,5 +1811,15 @@ export const SKILL_COMMANDS = [
   { id: 'voice-pick', topic: 'voice', kind: 'edit', example: 'use voice Daniel' },
   { id: 'voice-reset', topic: 'voice', kind: 'edit', example: 'reset your voice' },
   { id: 'voice-mute', topic: 'voice', kind: 'edit', example: 'be quiet' },
-  { id: 'voice-unmute', topic: 'voice', kind: 'edit', example: 'start talking' }
+  { id: 'voice-unmute', topic: 'voice', kind: 'edit', example: 'start talking' },
+  // Web page launcher
+  { id: 'web-list', topic: 'web', kind: 'query', example: 'what websites do I have?' },
+  { id: 'web-list-category', topic: 'web', kind: 'query', example: 'what study sites do I have?' },
+  { id: 'web-page', topic: 'web', kind: 'action', example: 'open my web page' },
+  { id: 'web-open', topic: 'web', kind: 'action', example: 'open Schoology' },
+  { id: 'web-open-url', topic: 'web', kind: 'action', example: 'open schoology.com' },
+  { id: 'web-add', topic: 'web', kind: 'edit', example: 'add website Schoology at schoology.com' },
+  { id: 'web-remove', topic: 'web', kind: 'edit', example: 'remove website Schoology' },
+  { id: 'web-pin', topic: 'web', kind: 'edit', example: 'pin website Google Drive' },
+  { id: 'web-unpin', topic: 'web', kind: 'edit', example: 'unpin website Google Drive' }
 ];

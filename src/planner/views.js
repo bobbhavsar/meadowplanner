@@ -4,6 +4,7 @@ import { renderCalendar, renderTodos, renderGoals } from './views-plan.js';
 import { renderHabits, renderGym, renderStudy } from './views-grow.js';
 import { renderJournal, renderBooks, renderMoney, renderNotes, renderSettings } from './views-life.js';
 import { renderInsights } from './views-insights.js';
+import { renderWeb } from './views-web.js';
 
 export function renderView(state, ui) {
   switch (ui.view) {
@@ -19,6 +20,7 @@ export function renderView(state, ui) {
     case 'books': return renderBooks(state, ui);
     case 'money': return renderMoney(state, ui);
     case 'notes': return renderNotes(state, ui);
+    case 'web': return renderWeb(state, ui);
     case 'settings': return renderSettings(state, ui);
     default: return renderToday(state, ui);
   }

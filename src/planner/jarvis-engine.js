@@ -15,6 +15,7 @@ import {
 } from './jarvis-utils.js';
 import { handleSkillQuery, handleSkillEdit, handleLooseFallback } from './jarvis-skills.js';
 import { handleTodayDisplayCommand } from './jarvis-today.js';
+import { handleWebCommand } from './jarvis-web.js';
 
 /* ============================================================
    WAKE WORD
@@ -1165,6 +1166,10 @@ const HELP_TEXT = [
   '• “hide the score widget”, “show the mood widget”, “show all today widgets”, “what widgets are on today?”, “customize today”',
   '• “switch the animation”, “set today’s art to aurora”, “what illustration is on today?”',
   '• “set volume to 70”, “volume up”, “quieter”, “change your voice”, “use a British voice” — or use the voice and volume bar at the top of this chat',
+  'Web page (your saved sites open in a new tab):',
+  '• “open web”, “open Schoology”, “open Google Drive”, “open schoology.com”',
+  '• “add website Schoology at schoology.com”, “add site notion.so as Notion in study”, “list my websites”, “what study sites do I have?”',
+  '• “pin website Google Drive”, “unpin website Google Drive”, “remove website Schoology”',
   'More commands:',
   '• “brief me”, “what should I do next?”, “wrap up my day”, “how busy is my week?”, “how many days until Friday?”',
   '• “raise priority of Call Grandma”, “duplicate task …”, “complete all tasks due today”, “focus on task …”',
@@ -1201,9 +1206,10 @@ const VIEW_TARGETS = {
   goal: 'goals', goals: 'goals', habit: 'habits', habits: 'habits', wellness: 'habits', 'habits & wellness': 'habits', 'habits and wellness': 'habits', 'habits wellness': 'habits',
   gym: 'gym', workout: 'gym', workouts: 'gym', study: 'study', focus: 'study', 'focus room': 'study',
   journal: 'journal', books: 'books', reading: 'books', money: 'money', budget: 'money', expenses: 'money',
-  notes: 'notes', settings: 'settings', trophies: 'trophies', garden: 'trophies'
+  notes: 'notes', web: 'web', website: 'web', websites: 'web', 'web page': 'web', 'web pages': 'web', 'web links': 'web', links: 'web', bookmarks: 'web', sites: 'web',
+  settings: 'settings', trophies: 'trophies', garden: 'trophies'
 };
-const VIEW_LABELS = { today: 'Today', calendar: 'Calendar', todos: 'To-dos', goals: 'Goals', habits: 'Habits & wellness', gym: 'Gym', study: 'Study', journal: 'Journal', books: 'Books', money: 'Money', notes: 'Notes', settings: 'Settings' };
+const VIEW_LABELS = { today: 'Today', calendar: 'Calendar', todos: 'To-dos', goals: 'Goals', habits: 'Habits & wellness', gym: 'Gym', study: 'Study', journal: 'Journal', books: 'Books', money: 'Money', notes: 'Notes', web: 'Web', settings: 'Settings' };
 
 function viewForTarget(target) {
   const key = String(target || '').toLowerCase().replace(/^(?:the|my|a)\s+/, '').replace(/\s+(?:page|view|section|tab)$/, '').trim();
@@ -1945,7 +1951,7 @@ export function processAssistantText(rawInput, options = {}) {
 
   // Navigation
   if ((m = cleaned.match(/^(?:open|go to|goto|take me to|switch to|view|navigate to)\s+(.+)$/i))
-    || (m = cleaned.match(/^show\s+(?:me\s+)?(?:the\s+|my\s+)?(calendar|study|gym|money|journal|books|notes|goals|habits(?:\s*(?:&|and)\s*wellness)?|settings|today|home|dashboard|garden|trophies)(?:\s+(?:page|view|section))?$/i))) {
+    || (m = cleaned.match(/^show\s+(?:me\s+)?(?:the\s+|my\s+)?(calendar|study|gym|money|journal|books|notes|goals|habits(?:\s*(?:&|and)\s*wellness)?|web|settings|today|home|dashboard|garden|trophies)(?:\s+(?:page|view|section))?$/i))) {
     const view = viewForTarget(m[1]);
     if (view) {
       if (view === 'trophies') { if (api.openTrophies) api.openTrophies(); return result('Opening your garden and trophies.'); }
@@ -1958,6 +1964,12 @@ export function processAssistantText(rawInput, options = {}) {
   {
     const todayDisplay = handleTodayDisplayCommand(cleaned, lower, state, api);
     if (todayDisplay) return todayDisplay;
+  }
+
+  // Web page: list, add, remove, pin and open saved websites.
+  {
+    const webRes = handleWebCommand(cleaned, lower, state, api);
+    if (webRes) return webRes;
   }
 
   // Read-only questions

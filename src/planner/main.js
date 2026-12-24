@@ -5,16 +5,18 @@ import {
   getLevelInfo, computeStreak, unlockedTrophies, todayKey, dateKey, parseDateKey, addDays, startOfWeek, weekKeys,
   fmtDate, fmtLongDate, relativeDay, timeLabel, timeRange, timeToMinutes, minutesToTime, weekWorkouts, workoutVolume,
   pct, fmtNum, fmtFileSize, fmtMoney, clamp, round, uid, kgToDisplay, displayToKg, dueFlashcards, nextRecurringDue, TASK_RECURRENCE,
-  snapshotItems, recordDeletions, reconcileRestoredState, HERO_ART_OPTIONS, HERO_ART_IDS, TODAY_WIDGETS, TODAY_WIDGET_IDS
+  snapshotItems, recordDeletions, reconcileRestoredState, HERO_ART_OPTIONS, HERO_ART_IDS, TODAY_WIDGETS, TODAY_WIDGET_IDS,
+  normalizeWebUrl, WEB_CATEGORIES, WEB_COLORS, WEB_PRESETS
 } from './core.js';
 import { parseQuickCapture, parseWorkoutFile, sampleWorkoutCsv, parseCardImport } from './parsers.js';
 import { renderShell, catPill, MOODS, VIEW_TITLES, moodMeta } from './views-core.js';
 import { renderView } from './views.js';
+import { filterWebCardsDom } from './views-web.js';
 import {
   modalShell, modalQuickAdd, modalTask, modalEvent, modalHabit, modalWorkout, modalImport, modalDeck, modalStudy, modalTimerCustom,
   modalReview, modalGoal, modalGoalProgress, modalBook, modalExpense, modalBudget, modalNote, modalTrophies,
   modalReset, modalConfirm, modalPhoto, modalSearch, searchResultsHtml,
-  modalBill, modalIcsImport, modalBig3, modalWeekCard, modalInstallHelp, modalTodayWidgets
+  modalBill, modalIcsImport, modalBig3, modalWeekCard, modalInstallHelp, modalTodayWidgets, modalWebLink
 } from './modals.js';
 import { firstSearchResult } from './search.js';
 import { buildCalendarIcs, calendarFileName } from './export-ics.js';
@@ -56,7 +58,7 @@ const freshUi = () => ({
   deckDraft: null, deckEditing: false, deckImportOpen: false, deckImportText: '',
   resetDraft: { step: 0, wentWell: '', canWait: '', next: '' },
   searchQuery: '',
-  notesFilter: 'all', scoreDay: null, scoreDaySetOn: null,
+  notesFilter: 'all', webCategory: 'all', webQuery: '', scoreDay: null, scoreDaySetOn: null,
   review: null, pendingLevelUp: null, pendingFocusDone: null, newPRs: null, modalTrigger: null,
   sync: syncStatus(), syncDraft: { step: 'email', email: '', code: '' }, syncNotice: '', syncBackupAvailable: !!getSyncBackup(),
   modal: null
@@ -261,6 +263,7 @@ function renderModal() {
       case 'expense': html = modalExpense(payload.date || todayKey(), state.profile.currency); break;
       case 'budget': html = modalBudget(state.profile.currency); break;
       case 'note': html = modalNote(payload.id ? state.notes.find((n) => n.id === payload.id) : null); break;
+      case 'web-link': html = modalWebLink(payload.id ? (state.webLinks || []).find((x) => x.id === payload.id) : null, payload.preset || {}); break;
       case 'trophies': html = modalTrophies(state); break;
       case 'reset': html = modalReset(ui.resetDraft); break;
       case 'confirm': html = modalConfirm(m); break;
@@ -561,6 +564,23 @@ function updateSearchResultsDom() {
   modalRoot.querySelectorAll('.search-add').forEach((btn) => { btn.disabled = !hasQuery; });
 }
 
+/** Open a saved site in a new tab. Returns the safe link, or null if it is not valid. */
+function openWebUrl(raw) {
+  const safe = normalizeWebUrl(raw);
+  if (!safe) return null;
+  try {
+    const a = document.createElement('a');
+    a.href = safe;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } catch { /* the browser may block the tab, but the link itself is safe */ }
+  return safe;
+}
+
 function openSearchResult(kind, id) {
   const trigger = ui.modalTrigger;
   const reopen = (config) => { dismissModal(); openModal(config); ui.modalTrigger = trigger; };
@@ -614,6 +634,12 @@ function openSearchResult(kind, id) {
     dismissModal();
     ui.moneyMonth = String(exp.date || '').slice(0, 7) || ui.moneyMonth;
     navigate('money');
+  }
+  if (kind === 'web') {
+    const link = (state.webLinks || []).find((x) => x.id === id);
+    if (!link) return;
+    dismissModal();
+    openWebUrl(link.url);
   }
 }
 
@@ -1837,6 +1863,23 @@ const actions = {
     ui.notesFilter = f;
     renderApp({ preserveScroll: true });
   },
+
+  /* web page */
+  'web-add': (d) => openModal({ type: 'web-link', payload: { preset: WEB_PRESETS[d.preset] || {} } }),
+  'web-edit': (d) => openModal({ type: 'web-link', payload: { id: d.id } }),
+  'web-delete': (d) => { dismissModal(); removeWithUndo('webLinks', d.id, 'Website removed.', 'globe'); },
+  'web-filter': (d) => {
+    const c = d.category === 'all' || WEB_CATEGORIES[d.category] ? d.category : 'all';
+    if ((ui.webCategory || 'all') === c) return;
+    ui.webCategory = c;
+    renderApp({ preserveScroll: true });
+  },
+  'web-clear-search': () => {
+    ui.webQuery = '';
+    const input = document.getElementById('web-search');
+    if (input) { input.value = ''; input.focus(); }
+    filterWebCardsDom('');
+  },
   'score-select-day': (d) => {
     const today = todayKey();
     const k = String(d.date || '');
@@ -2526,6 +2569,31 @@ const forms = {
     }
     toast('Note saved.', 'notes');
   },
+  'web-form': (form) => {
+    const fd = new FormData(form);
+    const name = String(fd.get('name') || '').trim().slice(0, 60);
+    const url = normalizeWebUrl(fd.get('url'));
+    if (!name) { toast('Give the site a short name.', 'globe'); return; }
+    if (!url) { toast('That web address does not look right. Try something like schoology.com', 'globe'); return; }
+    const category = WEB_CATEGORIES[String(fd.get('category'))] ? String(fd.get('category')) : 'other';
+    const note = String(fd.get('note') || '').trim().slice(0, 120);
+    const color = WEB_COLORS.includes(String(fd.get('color'))) ? String(fd.get('color')) : WEB_COLORS[0];
+    const pinned = fd.get('pinned') === 'on';
+    const id = form.dataset.id;
+    const dup = (state.webLinks || []).find((x) => x.id !== id && (String(x.name || '').trim().toLowerCase() === name.toLowerCase() || normalizeWebUrl(x.url) === url));
+    if (dup) { toast(`“${dup.name}” is already on your Web page.`, 'info'); return; }
+    const now = Date.now();
+    if (ui.view === 'web' && (ui.webCategory || 'all') !== 'all' && ui.webCategory !== category) ui.webCategory = 'all';
+    if (!id) ui.webQuery = '';
+    dismissModal();
+    if (id) {
+      perform((s) => { const l = (s.webLinks || []).find((x) => x.id === id); if (l) Object.assign(l, { name, url, category, note, color, pinned, updatedAt: now }); });
+      toast('Website updated.', 'globe');
+    } else {
+      perform((s) => { if (!Array.isArray(s.webLinks)) s.webLinks = []; s.webLinks.push({ id: uid('web'), name, url, category, note, color, pinned, createdAt: now, updatedAt: now }); });
+      toast(`Added ${name} to your Web page.`, 'globe');
+    }
+  },
   'reset-form': (form) => {
     const step = ui.resetDraft.step || 0;
     const field = ['wentWell', 'canWait', 'next'][step];
@@ -2606,6 +2674,7 @@ document.addEventListener('input', (e) => {
   const t = e.target;
   if (!t) return;
   if (t.id === 'search-input') { ui.searchQuery = t.value; updateSearchResultsDom(); return; }
+  if (t.id === 'web-search') { ui.webQuery = t.value; filterWebCardsDom(t.value); return; }
   if (t.id === 'quick-capture-input' || t.id === 'quick-add-modal-input') { updateQuickPreview(t); return; }
   if (t.id === 'journal-text' || t.id === 'journal-gratitude') {
     ensureJournalDraft();
@@ -2758,6 +2827,8 @@ function init() {
     getUi: () => ui,
     perform,
     navigate,
+    openUrl: (url) => openWebUrl(url),
+    revealWebLink: () => { ui.webCategory = 'all'; ui.webQuery = ''; },
     startBreathing,
     openModal,
     toast,

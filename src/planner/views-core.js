@@ -26,13 +26,14 @@ export const NAV_GROUPS = [
     { view: 'books', label: 'Books', icon: 'books' },
     { view: 'money', label: 'Money', icon: 'money' },
     { view: 'notes', label: 'Notes', icon: 'notes' },
+    { view: 'web', label: 'Web', icon: 'globe' },
     { view: 'settings', label: 'Settings', icon: 'settings' }
   ] }
 ];
 
 export const VIEW_TITLES = {
   today: 'Today', insights: 'Insights', calendar: 'Calendar', todos: 'To-dos', goals: 'Goals', habits: 'Habits & wellness',
-  gym: 'Gym', study: 'Study', journal: 'Journal', books: 'Books', money: 'Money', notes: 'Notes', settings: 'Settings'
+  gym: 'Gym', study: 'Study', journal: 'Journal', books: 'Books', money: 'Money', notes: 'Notes', web: 'Web', settings: 'Settings'
 };
 
 export function ring(percent, innerHtml = '', size = 96, stroke = 8, cls = '') {
@@ -140,7 +141,7 @@ export function renderShell(state, ui, contentHtml = '') {
     { view: 'gym', label: 'Gym', icon: 'gym' },
     { view: 'study', label: 'Study', icon: 'study' }
   ];
-  const moreActive = ['insights', 'calendar', 'todos', 'goals', 'journal', 'books', 'money', 'notes', 'settings'].includes(view);
+  const moreActive = ['insights', 'calendar', 'todos', 'goals', 'journal', 'books', 'money', 'notes', 'web', 'settings'].includes(view);
 
   const moreSheet = ui.moreOpen ? `
     <div class="sheet-backdrop" data-action="close-more"></div>
@@ -151,7 +152,7 @@ export function renderShell(state, ui, contentHtml = '') {
         ${[
           ['insights', 'Insights', 'chart'], ['calendar', 'Calendar', 'calendar'], ['todos', 'To-dos', 'todo'], ['goals', 'Goals', 'target'],
           ['journal', 'Journal', 'journal'], ['books', 'Books', 'books'], ['money', 'Money', 'money'],
-          ['notes', 'Notes', 'notes'], ['settings', 'Settings', 'settings']
+          ['notes', 'Notes', 'notes'], ['web', 'Web', 'globe'], ['settings', 'Settings', 'settings']
         ].map(([v, l, ic]) => `<button class="more-item ${view === v ? 'active' : ''}" data-action="nav" data-view="${v}"><span class="more-ico">${icon(ic)}</span><span>${l}</span></button>`).join('')}
         <button class="more-item" data-action="open-search"><span class="more-ico">${icon('search')}</span><span>Search</span></button>
         <button class="more-item" data-action="install-app"><span class="more-ico">${icon('download')}</span><span>Install app</span></button>

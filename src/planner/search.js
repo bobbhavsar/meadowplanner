@@ -1,7 +1,7 @@
 // Meadow Planner — search across the whole planner.
 // Pure functions: give a state and a query, get grouped results back.
 import {
-  relativeDay, fmtDate, fmtMoneyShort, timeRange, habitDone, pct, todayKey, EXPENSE_CATEGORIES
+  relativeDay, fmtDate, fmtMoneyShort, timeRange, habitDone, pct, todayKey, EXPENSE_CATEGORIES, WEB_CATEGORIES, webHost, webCategoryOf, sortWebLinks, webSearchText
 } from './core.js';
 
 function norm(value) {
@@ -79,6 +79,18 @@ const GROUPS = [
         hay: [n.title, n.body, n.bookTitle].join(' '),
         sub: [n.bookId ? 'Book note' : 'Note', n.pinned ? 'Pinned' : '', n.title ? snippet(n.body, 70) : ''].filter(Boolean).join(' · ')
       }))
+  },
+  {
+    kind: 'web', label: 'Websites', icon: 'globe', limit: 6,
+    items: (state) => sortWebLinks(state.webLinks)
+      .map((l) => {
+        const cat = WEB_CATEGORIES[webCategoryOf(l)];
+        return {
+          kind: 'web', id: l.id, icon: cat.icon, title: l.name || 'Website',
+          hay: webSearchText(l),
+          sub: ['Website', webHost(l.url), cat.label, l.note ? snippet(l.note, 50) : ''].filter(Boolean).join(' · ')
+        };
+      })
   },
   {
     kind: 'goal', label: 'Goals', icon: 'target', limit: 5,

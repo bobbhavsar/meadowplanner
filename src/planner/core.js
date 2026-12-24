@@ -81,7 +81,9 @@ const ICON_PATHS = {
   volume: '<path d="M4.5 9.5h3l4-3.5v12l-4-3.5h-3v-5Z"/><path d="M15 9.5a3.5 3.5 0 0 1 0 5M17.5 7a7 7 0 0 1 0 10"/>',
   volumeOff: '<path d="M4.5 9.5h3l4-3.5v12l-4-3.5h-3v-5Z"/><path d="m15.5 9.5 5 5M20.5 9.5l-5 5"/>',
   undo: '<path d="M4 9.5h9a5.5 5.5 0 0 1 0 11H8"/><path d="M7.5 5.5 4 9.5l3.5 4"/>',
-  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
+  globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.7 5.2 3.7 8.5s-1.3 6.1-3.7 8.5c-2.4-2.4-3.7-5.2-3.7-8.5s1.3-6.1 3.7-8.5Z"/>',
+  link: '<path d="M10.2 13.8a4.2 4.2 0 0 0 5.9 0l2.4-2.4a4.2 4.2 0 0 0-5.9-5.9l-1.1 1.1"/><path d="M13.8 10.2a4.2 4.2 0 0 0-5.9 0l-2.4 2.4a4.2 4.2 0 0 0 5.9 5.9l1.1-1.1"/>'
 };
 
 export function icon(name, cls = '') {
@@ -181,6 +183,121 @@ export const BOOK_COLORS = ['#7c8f6d', '#b56f51', '#6f87a0', '#927a9e', '#c0924d
 export const NOTE_COLORS = ['#f6ead6', '#e9efe0', '#f3e5e6', '#e6ecf3', '#efe7f2', '#f4efe7'];
 export const DECK_COLORS = ['#6c86a3', '#71875f', '#b96f52', '#8c76a3', '#c1914c', '#5d9284'];
 export const HABIT_COLORS = ['#71875f', '#c1914c', '#6c86a3', '#8c76a3', '#b96f52', '#5d9284', '#bd6c7c'];
+
+export const WEB_CATEGORIES = {
+  school: { label: 'School', color: '#b6603b', icon: 'cap' },
+  study: { label: 'Study', color: '#5d8a6b', icon: 'bookOpen' },
+  tools: { label: 'Tools', color: '#5f7fa0', icon: 'globe' },
+  fun: { label: 'Fun', color: '#b47a3f', icon: 'sparkle' },
+  other: { label: 'Other', color: '#8a7a6a', icon: 'link' }
+};
+export const WEB_COLORS = ['#b6603b', '#5d8a6b', '#5f7fa0', '#8a6fa0', '#c1914c', '#b9646f', '#4f8a86', '#6b7280'];
+export const WEB_PRESETS = {
+  schoology: { name: 'Schoology', url: 'https://www.schoology.com/', category: 'school', note: 'Classes, assignments and grades', color: '#b6603b', pinned: true }
+};
+
+/** Clean a typed address into a safe http(s) link. Returns null for anything else
+ *  (javascript:, data:, mailto:, bare words or broken addresses). */
+export function normalizeWebUrl(raw) {
+  let s = String(raw ?? '').trim();
+  if (!s || s.length > 600) return null;
+  if (/\s/.test(s)) return null;
+  if (s.startsWith('//')) s = `https:${s}`;
+  else if (!/^[a-z][a-z0-9+.-]*:/i.test(s) || /^[^/:]+:\d+(?:[/?#]|$)/.test(s)) s = `https://${s}`;
+  // Check the typed host before URL() rewrites shorthand IPs such as "2.5" or "127.1".
+  const rawAuth = s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[/?#]/)[0];
+  const rawHost = rawAuth.startsWith('[') ? rawAuth.replace(/^\[[^\]]*\].*$/, '') : rawAuth.replace(/:\d+$/, '');
+  const rawLabels = rawHost.replace(/\.$/, '').split('.');
+  if (rawLabels.every((part) => /^(?:\d+|0x[0-9a-f]+)$/i.test(part))) {
+    const strictIpv4 = rawLabels.length === 4 && rawLabels.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+    if (!strictIpv4) return null;
+  }
+  let u;
+  try { u = new URL(s); } catch { return null; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  if (u.username || u.password) return null;
+  const host = u.hostname.toLowerCase();
+  const bare = host.replace(/\.$/, '');
+  const label = '[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?';
+  const named = new RegExp(`^(?:${label}\\.)+(?:[a-z]{2,24}|xn--[a-z0-9-]{2,}[a-z0-9])$`).test(bare);
+  const ipv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(bare);
+  const ipv6 = /^\[[0-9a-f:]+\]$/i.test(host);
+  if (!(bare === 'localhost' || named || ipv4 || ipv6)) return null;
+  return u.href;
+}
+
+/** The tidy host shown on a card, e.g. "schoology.com". */
+export function webHost(url) {
+  try { return new URL(String(url)).hostname.replace(/^www\./i, ''); } catch { return ''; }
+}
+
+/** A short name made from the address, for when no name was typed. */
+export function defaultWebName(url) {
+  const host = webHost(url);
+  const base = host.split('.')[0] || host;
+  if (!base) return 'Website';
+  return base.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).slice(0, 60);
+}
+
+/** One or two initials for the coloured tile on each site card. */
+export function webMonogram(name) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return '?';
+  const first = words[0].charAt(0);
+  const second = words.length > 1 ? words[1].charAt(0) : words[0].charAt(1);
+  return `${first}${second || ''}`.toUpperCase();
+}
+
+/** Pick a category from a site name or address. Used when adding by voice or shortcut. */
+export function guessWebCategory(name = '', url = '') {
+  const hay = `${name} ${url}`.toLowerCase();
+  if (/\b(schoology|powerschool|canvas|blackboard|classroom|grades?|assignments?|homework|school|studentvue|infinite campus)\b/.test(hay)) return 'school';
+  if (/\b(khan|notion|quizlet|anki|quiz|study|notes?|drive|docs|essay|tutor|course|lecture|library|wolfram|chegg|coursera|edx)\b/.test(hay)) return 'study';
+  if (/\b(desmos|calculator|graph|translate|maps?|calendar|tool|convert|canva|figma|excel|sheets)\b/.test(hay)) return 'tools';
+  if (/\b(youtube|netflix|spotify|music|games?|instagram|tiktok|twitch|reddit|fun|pinterest)\b/.test(hay)) return 'fun';
+  return 'other';
+}
+
+/** Category key of a saved link, with "other" as the safe fallback. */
+export function webCategoryOf(link) {
+  return WEB_CATEGORIES[link?.category] ? link.category : 'other';
+}
+
+/** Pinned sites first, then by name. Shared by the Web page, search and Jarvis. */
+export function sortWebLinks(list) {
+  return [...(Array.isArray(list) ? list : [])].sort((a, b) => (Number(!!b?.pinned) - Number(!!a?.pinned)) || String(a?.name || '').localeCompare(String(b?.name || '')));
+}
+
+/** Everything a site card and the search box match against. */
+export function webSearchText(link) {
+  const cat = WEB_CATEGORIES[webCategoryOf(link)];
+  return `${link?.name || ''} ${webHost(link?.url || '')} ${link?.url || ''} ${cat.label} ${link?.note || ''}`.toLowerCase();
+}
+
+/** Clean one saved link. Returns null if it has no id or no safe http(s) address.
+ *  Runs on load/import (ensureShape) and again at render, so a bad row from
+ *  sync can never become an unsafe href or style value. */
+export function sanitizeWebLink(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = String(raw.id || '').slice(0, 80);
+  const url = normalizeWebUrl(raw.url);
+  if (!id || !url) return null;
+  const out = {
+    id,
+    name: String(raw.name || '').trim().slice(0, 60) || defaultWebName(url),
+    url,
+    category: webCategoryOf(raw),
+    note: String(raw.note || '').trim().slice(0, 120),
+    color: /^#[0-9a-f]{6}$/i.test(String(raw.color || '')) ? String(raw.color) : WEB_COLORS[0],
+    pinned: !!raw.pinned
+  };
+  if (raw.createdAt != null) out.createdAt = raw.createdAt;
+  if (raw.updatedAt != null) out.updatedAt = raw.updatedAt;
+  return out;
+}
+export function sanitizeWebLinks(list) {
+  return Array.isArray(list) ? list.map(sanitizeWebLink).filter(Boolean) : [];
+}
 export const HABIT_ICONS = [
   { id: 'stretch', label: 'Stretch' }, { id: 'phoneOff', label: 'No phone' }, { id: 'study', label: 'Read' },
   { id: 'moon', label: 'Sleep' }, { id: 'walk', label: 'Walk' }, { id: 'droplet', label: 'Water' },
@@ -736,7 +853,7 @@ export function createBlankState(profileOverrides = {}) {
     freeDays: 0,
     coveredDates: [],
     tasks: [], events: [], habits: [], workouts: [], studySessions: [], decks: [], goals: [],
-    journal: [], books: [], booksPagesLog: {}, expenses: [], bills: [], notes: [], resets: [],
+    journal: [], books: [], booksPagesLog: {}, expenses: [], bills: [], notes: [], resets: [], webLinks: [],
     tombstones: {},
     wellness: { water: {}, sleep: {}, breathing: {} },
     focusTimer: { mode: 'focus', durations: { focus: 25, deep: 50, break: 5, custom: 30 }, running: false, endsAt: null, remainingSec: 25 * 60, subject: 'Biology', sessionStart: null, timerId: null, countUp: false, elapsedSec: 0, taskId: null },
@@ -945,6 +1062,14 @@ export function createSeedState() {
     { id: 'n-reading-2', title: 'Braiding Sweetgrass · p. 42', body: 'The gift economy: a gift keeps moving. Something to remember when I feel behind — what I give away comes back in another form.', color: '#e6ecf3', pinned: false, bookId: 'b-braiding', bookTitle: 'Braiding Sweetgrass', bookPage: 42, createdAt: add(-2), updatedAt: add(-2) }
   ];
 
+  const webLinks = [
+    { id: 'web-schoology', name: 'Schoology', url: 'https://www.schoology.com/', category: 'school', note: 'Classes, assignments and grades', color: '#b6603b', pinned: true, createdAt: add(-12), updatedAt: add(-12) },
+    { id: 'web-drive', name: 'Google Drive', url: 'https://drive.google.com/', category: 'study', note: 'Study notes and shared docs', color: '#5f7fa0', pinned: true, createdAt: add(-12), updatedAt: add(-12) },
+    { id: 'web-notion', name: 'Notion', url: 'https://www.notion.so/', category: 'study', note: 'Class notes and revision plans', color: '#6b6b73', pinned: false, createdAt: add(-10), updatedAt: add(-10) },
+    { id: 'web-khan', name: 'Khan Academy', url: 'https://www.khanacademy.org/', category: 'study', note: 'Practice questions and explanations', color: '#5d8a6b', pinned: false, createdAt: add(-8), updatedAt: add(-8) },
+    { id: 'web-desmos', name: 'Desmos', url: 'https://www.desmos.com/calculator', category: 'tools', note: 'Graphing calculator', color: '#4f8a86', pinned: false, createdAt: add(-6), updatedAt: add(-6) }
+  ];
+
   const activeDays = [-1, -2, -3, -4, -5, -6, -9, -10, -11, -12, -13, -14, -15].map(add);
 
   const state = {
@@ -955,7 +1080,7 @@ export function createSeedState() {
     activeDayCount: activeDays.length,
     freeDays: 1,
     coveredDates: [],
-    tasks, events, habits, workouts, studySessions, decks, goals, journal, books, booksPagesLog, expenses, bills, notes,
+    tasks, events, habits, workouts, studySessions, decks, goals, journal, books, booksPagesLog, expenses, bills, notes, webLinks,
     wellness: { water: { [today]: 3 }, sleep: { [today]: 7.5 }, breathing: {} }
   };
   return reconcileStreak(state);
@@ -970,9 +1095,10 @@ function ensureShape(state) {
   const merged = { ...blank, ...state };
   merged.profile = { ...defaultProfile(), ...(state.profile || {}) };
   for (const key of ['xpLog']) if (!merged[key] || typeof merged[key] !== 'object' || Array.isArray(merged[key])) merged[key] = {};
-  for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets', 'activeDays', 'coveredDates']) {
+  for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets', 'webLinks', 'activeDays', 'coveredDates']) {
     if (!Array.isArray(merged[key])) merged[key] = [];
   }
+  merged.webLinks = sanitizeWebLinks(merged.webLinks);
   if (!merged.booksPagesLog || typeof merged.booksPagesLog !== 'object' || Array.isArray(merged.booksPagesLog)) merged.booksPagesLog = {};
   if (!merged.tombstones || typeof merged.tombstones !== 'object' || Array.isArray(merged.tombstones)) merged.tombstones = {};
   merged.wellness = { water: {}, sleep: {}, breathing: {}, ...(state.wellness || {}) };
@@ -1007,7 +1133,7 @@ function ensureShape(state) {
    Deleting an item adds a mark in state.tombstones. Sync uses the
    marks to remove the item on other devices instead of bringing it back.
    ============================================================ */
-export const SYNC_ARRAYS = ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets'];
+export const SYNC_ARRAYS = ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets', 'webLinks'];
 
 export function snapshotIds(state) {
   const ids = {};

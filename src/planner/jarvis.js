@@ -8,7 +8,7 @@ import {
 
 const PREFS_KEY = 'meadow_jarvis_prefs_v1';
 const DEFAULT_PLACEHOLDER = 'Ask Jarvis or tell it what to do…';
-const DEFAULT_HINT = 'Try “brief me”, “hide the score widget”, “set volume to 70” or “help” — or tap the mic.';
+const DEFAULT_HINT = 'Try “brief me”, “open Schoology”, “set volume to 70” or “help” — or tap the mic.';
 
 function loadPrefs() {
   try { return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') || {}; } catch { return {}; }
@@ -24,7 +24,7 @@ function fingerprint(value) {
   return `${str.length}:${(h >>> 0).toString(16)}`;
 }
 
-const WELCOME = 'At your service. I speak with a calm British AI-butler voice; set my voice and volume in the bar above, or say “volume 70” or “change your voice”.\nTell me what to add, change, log or ask, and I will do it. Tap the glowing logo to talk straight away, or tap “Jarvis” to open this chat.\nTry “brief me”, “hide the score widget”, “switch the animation” or “spent $12 on lunch”. Ask “help” for everything, or “help with today” for Today widgets and art.';
+const WELCOME = 'At your service. I speak with a calm British AI-butler voice; set my voice and volume in the bar above, or say “volume 70” or “change your voice”.\nTell me what to add, change, log or ask, and I will do it. Tap the glowing logo to talk straight away, or tap “Jarvis” to open this chat.\nTry “brief me”, “open Schoology”, “hide the score widget” or “spent $12 on lunch”. Ask “help” for everything, “help with web” for your websites or “help with today” for Today widgets and art.';
 
 export function createJarvis(ctx) {
   const doc = document;
@@ -37,6 +37,7 @@ export function createJarvis(ctx) {
 
   const chips = [
     'Brief me',
+    'Open Schoology',
     'What should I do next?',
     'Add task study biology tomorrow at 5pm',
     'How much did I spend today?',
@@ -321,6 +322,8 @@ export function createJarvis(ctx) {
     const api = {
       perform: (fn, opts) => ctx.perform(fn, opts),
       navigate: (view) => ctx.navigate(view),
+      openUrl: (url) => (ctx.openUrl ? ctx.openUrl(url) : null),
+      revealWebLink: () => { if (ctx.revealWebLink) ctx.revealWebLink(); },
       getView: () => (ctx.getUi ? ctx.getUi().view : null),
       startBreathing: () => ctx.startBreathing(),
       openTrophies: () => ctx.openModal({ type: 'trophies' }),

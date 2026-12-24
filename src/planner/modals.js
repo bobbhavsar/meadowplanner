@@ -3,7 +3,7 @@ import {
   icon, esc, todayKey, fmtDate, fmtLongDate, fmtMoney, fmtNum, fmtMoneyShort, fmtFileSize, relativeDay, pct, getLevelInfo, timeRange,
   computeStreak, TROPHIES, unlockedTrophies, THEMES, STUDY_SUBJECTS, WORKOUT_TYPES, WORKOUT_DATALIST,
   TASK_CATEGORIES, TASK_RECURRENCE, CATEGORY_META, GOAL_AREAS, EXPENSE_CATEGORIES, BOOK_COLORS, NOTE_COLORS, DECK_COLORS,
-  HABIT_COLORS, HABIT_ICONS, TODAY_WIDGETS
+  HABIT_COLORS, HABIT_ICONS, TODAY_WIDGETS, WEB_CATEGORIES, WEB_COLORS
 } from './core.js';
 import { ring, moodFace, moodMeta, MOODS, catPill, todayWidgetListHtml, todayWidgetShownCount } from './views-core.js';
 import { searchPlanner } from './search.js';
@@ -43,7 +43,7 @@ export function searchResultsHtml(state, query) {
     return `<div class="search-hint">
       <span class="search-hint-ico">${icon('search', 'ic-md')}</span>
       <p class="search-hint-title">Find anything in your planner.</p>
-      <p>Search to-dos, events, notes, goals, books, journal pages, habits, workouts, flashcards and expenses. You can also type something new and add it below.</p>
+      <p>Search to-dos, events, notes, goals, books, journal pages, habits, workouts, flashcards, expenses and websites. You can also type something new and add it below.</p>
     </div>`;
   }
   const groups = searchPlanner(state, q);
@@ -390,6 +390,27 @@ export function modalNote(note) {
         <label class="check-field"><input type="checkbox" name="pinned" ${n.pinned ? 'checked' : ''}><span>Pin this note to the top</span></label>
       </div>
       <div class="modal-actions">${editing ? `<button type="button" class="btn btn-ghost danger-text" data-action="delete-note" data-id="${esc(n.id)}">${icon('trash', 'ic-xs')} Delete</button><span class="push-left"></span>` : '<span class="push-left"></span>'}<button type="button" class="btn btn-ghost" data-action="close-modal">Cancel</button><button type="submit" class="btn btn-primary">${editing ? 'Save note' : 'Save note'}</button></div>
+    </form>`, { size: 'md' });
+}
+
+/* ---------- Web page site ---------- */
+export function modalWebLink(link, preset = {}) {
+  const l = link || { name: preset.name || '', url: preset.url || '', category: preset.category || 'study', note: preset.note || '', color: preset.color || WEB_COLORS[1], pinned: !!preset.pinned };
+  const editing = !!link;
+  const cat = WEB_CATEGORIES[l.category] ? l.category : 'other';
+  return modalShell(`
+    ${mHead(editing ? 'Keep it tidy' : 'A new place to visit', editing ? 'Edit website' : 'Add website', 'Paste any link and give it a short name. It opens in a new tab, so Meadow stays open beside it.')}
+    <form data-form="web-form" data-id="${esc(l.id || '')}" class="modal-form" autocomplete="off">
+      <div class="form-grid two">
+        <label class="field span-2"><span>Name</span><input name="name" type="text" maxlength="60" required value="${esc(l.name || '')}" placeholder="e.g. Schoology"></label>
+        <label class="field span-2"><span>Web address</span><input name="url" type="text" inputmode="url" maxlength="600" required value="${esc(l.url || '')}" placeholder="schoology.com or https://…" spellcheck="false"></label>
+        <label class="field span-2"><span>Category</span><div class="category-choice-grid web-cat-grid">${Object.entries(WEB_CATEGORIES).map(([k, meta]) => `<label class="cat-choice"><input type="radio" name="category" value="${k}" ${k === cat ? 'checked' : ''}><span style="--cat:${meta.color}">${icon(meta.icon, 'ic-sm')}${meta.label}</span></label>`).join('')}</div></label>
+        <label class="field span-2"><span>Note <small>optional</small></span><input name="note" type="text" maxlength="120" value="${esc(l.note || '')}" placeholder="e.g. Classes, assignments and grades"></label>
+        <div class="field span-2"><span>Tile colour</span><div class="color-row">${WEB_COLORS.map((c) => `<label class="color-choice"><input type="radio" name="color" value="${c}" ${String(l.color || '').toLowerCase() === c.toLowerCase() ? 'checked' : ''}><span style="background:${c}" title="${c}"></span></label>`).join('')}</div></div>
+        <label class="check-field span-2"><input type="checkbox" name="pinned" ${l.pinned ? 'checked' : ''}><span>Pin this site to the top</span></label>
+        <p class="tiny-note span-2">${icon('info', 'ic-xs')} Some sites, like Schoology, block being shown inside another page. Your card opens the site in a new tab, so it always works.</p>
+      </div>
+      <div class="modal-actions">${editing ? `<button type="button" class="btn btn-ghost danger-text" data-action="web-delete" data-id="${esc(l.id || '')}">${icon('trash', 'ic-xs')} Remove</button><span class="push-left"></span>` : ''}<button type="button" class="btn btn-ghost" data-action="close-modal">Cancel</button><button type="submit" class="btn btn-primary">${editing ? 'Save website' : 'Add website'}</button></div>
     </form>`, { size: 'md' });
 }
 

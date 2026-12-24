@@ -1,5 +1,5 @@
 // Meadow Planner Service Worker — network first, with an offline fallback.
-const CACHE_NAME = 'meadow-planner-v32';
+const CACHE_NAME = 'meadow-planner-v33';
 const ASSETS_TO_CACHE = [
   './',
   './manifest.json',
@@ -12,6 +12,7 @@ const ASSETS_TO_CACHE = [
   './src/planner-reader.css',
   './src/planner-extras.css',
   './src/planner-hero.css',
+  './src/planner-web.css',
   './src/planner/main.js',
   './src/planner/core.js',
   './src/planner/parsers.js',
@@ -21,6 +22,7 @@ const ASSETS_TO_CACHE = [
   './src/planner/views-grow.js',
   './src/planner/views-life.js',
   './src/planner/views-insights.js',
+  './src/planner/views-web.js',
   './src/planner/insights.js',
   './src/planner/import-ics.js',
   './src/planner/focus-sounds.js',
@@ -32,6 +34,7 @@ const ASSETS_TO_CACHE = [
   './src/planner/jarvis.js',
   './src/planner/jarvis-voice.js',
   './src/planner/jarvis-today.js',
+  './src/planner/jarvis-web.js',
   './src/planner/jarvis-engine.js',
   './src/planner/jarvis-utils.js',
   './src/planner/jarvis-skills.js',
