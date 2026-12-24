@@ -4,7 +4,7 @@ import {
   loadState, saveState, createSeedState, createBlankState, importStateFromBackup, reconcileStreak, touchActiveDay,
   getLevelInfo, computeStreak, unlockedTrophies, todayKey, dateKey, parseDateKey, addDays, startOfWeek, weekKeys,
   fmtDate, fmtLongDate, relativeDay, timeLabel, timeRange, timeToMinutes, minutesToTime, weekWorkouts, workoutVolume,
-  pct, fmtNum, fmtFileSize, fmtMoney, clamp, round, uid, kgToDisplay, displayToKg, dueFlashcards
+  pct, fmtNum, fmtFileSize, fmtMoney, clamp, round, uid, kgToDisplay, displayToKg, dueFlashcards, nextRecurringDue, TASK_RECURRENCE
 } from './core.js';
 import { parseQuickCapture, parseWorkoutFile, sampleWorkoutCsv } from './parsers.js';
 import { renderShell, catPill, MOODS, VIEW_TITLES, moodMeta } from './views-core.js';
@@ -1049,7 +1049,25 @@ const actions = {
     if (!t) return;
     const anchor = anchorRect(el);
     if (!t.done) {
-      perform((s) => { t.done = true; t.completedAt = Date.now(); }, { active: true, xp: 15, key: `task:${t.id}`, anchor });
+      let nextTask = null;
+      const rec = TASK_RECURRENCE[t.recurrence] ? t.recurrence : '';
+      if (rec) {
+        const already = t.nextId ? state.tasks.some((x) => x.id === t.nextId) : false;
+        const due = already ? null : nextRecurringDue(t.due, rec);
+        if (due) {
+          nextTask = {
+            id: uid('t'), title: t.title, due, time: t.time || '', category: t.category || 'personal',
+            priority: t.priority || 'medium', notes: t.notes || '', done: false, createdAt: Date.now(), recurrence: rec
+          };
+        }
+      }
+      perform((s) => {
+        t.done = true; t.completedAt = Date.now();
+        if (nextTask) { s.tasks.push(nextTask); t.nextId = nextTask.id; }
+      }, { active: true, xp: 15, key: `task:${t.id}`, anchor });
+      if (nextTask) {
+        setTimeout(() => toast(`Repeats ${TASK_RECURRENCE[rec].toLowerCase()} · next on ${fmtDate(nextTask.due, { month: 'short', day: 'numeric' })}.`, 'todo'), 560);
+      }
     } else {
       perform(() => { t.done = false; t.completedAt = null; }, { anchor });
     }
@@ -1492,7 +1510,10 @@ const forms = {
     const fd = new FormData(form);
     const title = String(fd.get('title') || '').trim();
     if (!title) return;
-    const data = { title, due: String(fd.get('due') || '') || null, time: String(fd.get('time') || ''), category: String(fd.get('category') || 'personal'), priority: String(fd.get('priority') || 'medium'), notes: String(fd.get('notes') || '').trim() };
+    const recurrence = TASK_RECURRENCE[String(fd.get('recurrence') || '')] ? String(fd.get('recurrence')) : '';
+    let due = String(fd.get('due') || '') || null;
+    if (recurrence && !due) due = todayKey();
+    const data = { title, due, time: String(fd.get('time') || ''), category: String(fd.get('category') || 'personal'), priority: String(fd.get('priority') || 'medium'), recurrence, notes: String(fd.get('notes') || '').trim() };
     const id = form.dataset.id;
     dismissModal();
     if (id) {

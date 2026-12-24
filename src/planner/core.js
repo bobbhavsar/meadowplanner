@@ -115,6 +115,14 @@ export const TASK_CATEGORIES = {
   admin: { label: 'Admin', color: '#8c8177', icon: 'mail' }
 };
 
+export const TASK_RECURRENCE = {
+  daily: 'Every day',
+  weekdays: 'Every weekday (Mon–Fri)',
+  weekly: 'Every week',
+  monthly: 'Every month',
+  yearly: 'Every year'
+};
+
 export const PRIORITY_META = {
   high: { label: 'High', rank: 0 },
   medium: { label: 'Medium', rank: 1 },
@@ -179,6 +187,42 @@ export function addDays(dateOrKey, days) {
 }
 
 export function todayKey() { return dateKey(new Date()); }
+
+/** Next due date for a repeating to-do. Skips past dates so the next one is not already overdue. */
+export function nextRecurringDue(dueKey, recurrence) {
+  if (!TASK_RECURRENCE[recurrence]) return null;
+  const base = parseDateKey(dueKey && /^\d{4}-\d{2}-\d{2}$/.test(dueKey) ? dueKey : todayKey());
+  const advance = (d) => {
+    const n = parseDateKey(dateKey(d));
+    if (recurrence === 'daily') { n.setDate(n.getDate() + 1); return n; }
+    if (recurrence === 'weekdays') { do { n.setDate(n.getDate() + 1); } while (n.getDay() === 0 || n.getDay() === 6); return n; }
+    if (recurrence === 'weekly') { n.setDate(n.getDate() + 7); return n; }
+    if (recurrence === 'monthly') {
+      const day = d.getDate();
+      n.setDate(1); n.setMonth(n.getMonth() + 1);
+      const last = new Date(n.getFullYear(), n.getMonth() + 1, 0).getDate();
+      n.setDate(Math.min(day, last));
+      return n;
+    }
+    if (recurrence === 'yearly') {
+      const month = d.getMonth(); const day = d.getDate();
+      n.setDate(1); n.setMonth(month); n.setFullYear(n.getFullYear() + 1);
+      const last = new Date(n.getFullYear(), month + 1, 0).getDate();
+      n.setDate(Math.min(day, last));
+      return n;
+    }
+    return null;
+  };
+  let next = advance(base);
+  if (!next) return null;
+  const floor = todayKey();
+  let guard = 0;
+  while (dateKey(next) < floor && guard++ < 1000) {
+    next = advance(parseDateKey(dateKey(next)));
+    if (!next) return null;
+  }
+  return dateKey(next);
+}
 
 export function startOfWeek(date = new Date()) {
   const d = parseDateKey(dateKey(date));

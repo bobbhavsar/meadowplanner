@@ -3,7 +3,7 @@ import {
   icon, esc, fmtLongDate, fmtDate, relativeDay, timeLabel, timeRange, todayKey, greeting,
   getLevelInfo, computeStreak, pct, fmtNum, fmtMoney, weekKeys, weekWorkouts,
   weekStudyMinutes, buildWeekBarData, habitDone, habitStreak, habitWeekCount, workoutVolume,
-  kgToDisplay, weightText, fmtMonthYear, THEMES, CATEGORY_META, TASK_CATEGORIES
+  kgToDisplay, weightText, fmtMonthYear, THEMES, CATEGORY_META, TASK_CATEGORIES, TASK_RECURRENCE
 } from './core.js';
 
 export const NAV_GROUPS = [
@@ -271,7 +271,7 @@ export function renderToday(state, ui) {
     const overdue = t.due && t.due < today;
     return `<div class="todo-row" style="--cat:${meta[1]}">
       <button class="todo-check" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="Complete ${esc(t.title)}">${icon('check', 'ic-xs')}</button>
-      <div class="todo-main"><span class="todo-title">${esc(t.title)}</span><span class="todo-meta"><i class="dot"></i>${meta[0]}${t.due ? ` · <span class="${overdue ? 'text-danger' : ''}">${overdue ? 'Overdue' : relativeDay(t.due)}</span>` : ''}</span></div>
+      <div class="todo-main"><span class="todo-title">${esc(t.title)}</span><span class="todo-meta"><i class="dot"></i>${meta[0]}${t.due ? ` · <span class="${overdue ? 'text-danger' : ''}">${overdue ? 'Overdue' : relativeDay(t.due)}</span>` : ''}${TASK_RECURRENCE[t.recurrence] ? ` · ${esc(TASK_RECURRENCE[t.recurrence])}` : ''}</span></div>
       ${t.priority === 'high' ? '<span class="prio-pill high">High</span>' : ''}
       <button class="icon-btn xs" data-action="edit-task" data-id="${esc(t.id)}" aria-label="Edit task">${icon('edit', 'ic-xs')}</button>
     </div>`;

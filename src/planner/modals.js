@@ -2,7 +2,7 @@
 import {
   icon, esc, todayKey, fmtDate, fmtLongDate, fmtMoney, fmtNum, fmtMoneyShort, fmtFileSize, relativeDay, pct, getLevelInfo,
   computeStreak, TROPHIES, unlockedTrophies, THEMES, STUDY_SUBJECTS, WORKOUT_TYPES, WORKOUT_DATALIST,
-  TASK_CATEGORIES, CATEGORY_META, GOAL_AREAS, EXPENSE_CATEGORIES, BOOK_COLORS, NOTE_COLORS, DECK_COLORS,
+  TASK_CATEGORIES, TASK_RECURRENCE, CATEGORY_META, GOAL_AREAS, EXPENSE_CATEGORIES, BOOK_COLORS, NOTE_COLORS, DECK_COLORS,
   HABIT_COLORS, HABIT_ICONS
 } from './core.js';
 import { ring, moodFace, moodMeta, MOODS, catPill } from './views-core.js';
@@ -41,9 +41,10 @@ function modalFoot(cancel = 'Cancel', submit = 'Save', extra = '') {
 
 /* ---------- Task ---------- */
 export function modalTask(task, defaults = {}) {
-  const t = task || { title: '', due: defaults.due ?? todayKey(), time: '', category: defaults.category || 'personal', priority: 'medium', notes: '' };
+  const t = task || { title: '', due: defaults.due ?? todayKey(), time: '', category: defaults.category || 'personal', priority: 'medium', notes: '', recurrence: '' };
   const editing = !!task;
   const catOpts = Object.entries(TASK_CATEGORIES).map(([k, m]) => `<option value="${k}" ${t.category === k ? 'selected' : ''}>${m.label}</option>`).join('');
+  const recOpts = [['', 'Does not repeat'], ...Object.entries(TASK_RECURRENCE)].map(([v, l]) => `<option value="${v}" ${(t.recurrence || '') === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
   return modalShell(`
     ${mHead(editing ? 'Edit to-do' : 'A small next step', editing ? 'Edit to-do' : 'Add a to-do')}
     <form data-form="task-form" data-id="${esc(t.id || '')}" class="modal-form form-grid two" autocomplete="off">
@@ -52,6 +53,7 @@ export function modalTask(task, defaults = {}) {
       <label class="field"><span>Time <small>optional</small></span><input name="time" type="time" value="${esc(t.time || '')}"></label>
       <label class="field"><span>Category</span><select name="category">${catOpts}</select></label>
       <label class="field"><span>Priority</span><select name="priority">${[['low', 'Low — no rush'], ['medium', 'Medium — this week'], ['high', 'High — needs attention']].map(([v, l]) => `<option value="${v}" ${t.priority === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label class="field span-2"><span>Repeats <small>when you finish it, the next one is added</small></span><select name="recurrence">${recOpts}</select></label>
       <label class="field span-2"><span>Notes <small>optional</small></span><textarea name="notes" rows="3" maxlength="600" placeholder="Anything to remember…">${esc(t.notes || '')}</textarea></label>
       <div class="span-2">${modalFoot('Cancel', editing ? 'Save changes' : 'Add to-do', editing ? `<button type="button" class="btn btn-ghost danger-text push-left" data-action="delete-task" data-id="${esc(t.id)}">${icon('trash', 'ic-xs')} Delete</button>` : '')}</div>
     </form>`, { size: 'md' });

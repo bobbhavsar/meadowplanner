@@ -2,7 +2,7 @@
 import {
   icon, esc, todayKey, parseDateKey, addDays, dateKey, startOfWeek, weekKeys, fmtDate, fmtLongDate,
   fmtMonthYear, timeLabel, timeRange, timeToMinutes, relativeDay, diffDays, pct, fmtNum, fmtMoneyShort,
-  CATEGORY_META, TASK_CATEGORIES, PRIORITY_META, GOAL_AREAS, habitDone, CATEGORY_META as CM
+  CATEGORY_META, TASK_CATEGORIES, TASK_RECURRENCE, PRIORITY_META, GOAL_AREAS, habitDone, CATEGORY_META as CM
 } from './core.js';
 import { pageHead, emptyState, catPill } from './views-core.js';
 
@@ -186,6 +186,7 @@ function taskRow(t, today) {
         <span class="meta-cat"><i></i>${esc(meta.label)}</span>
         <span class="meta-dot">·</span><span class="${overdue ? 'text-danger' : ''}">${esc(dueText)}</span>
         ${t.time ? `<span class="meta-dot">·</span><span>${esc(timeLabel(t.time))}</span>` : ''}
+        ${TASK_RECURRENCE[t.recurrence] ? `<span class="meta-dot">·</span><span class="meta-repeat">${esc(TASK_RECURRENCE[t.recurrence])}</span>` : ''}
         ${t.notes ? `<span class="meta-dot">·</span><span class="meta-note">${icon('notes', 'ic-xs')} Note</span>` : ''}
       </span>
     </div>

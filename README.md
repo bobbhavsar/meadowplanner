@@ -6,7 +6,7 @@ A calm, aesthetic, all-in-one planner that runs entirely in your browser.
 
 - **Today** — a gentle overview of your schedule, rituals, to-dos, mood, movement and focus.
 - **Calendar** — month and week views. Add, edit and drag events between days.
-- **To-dos** — natural quick capture: `Organic chem review tomorrow at 5pm #study !high`.
+- **To-dos** — natural quick capture: `Organic chem review tomorrow at 5pm #study !high`. Open a to-do and set **Repeats** (every day, weekday, week, month or year) to make it recurring: when you finish it, the next one is added with the next date.
 - **Goals** — track progress toward the things you are growing toward.
 - **Habits & wellness** — weekly habit grid, soft streaks with saved days off, water, sleep and a 60-second breathing reset.
 - **Gym** — log workouts, attach photos, upload workout history (CSV, JSON or TXT), see PRs and an 8-week volume chart.
