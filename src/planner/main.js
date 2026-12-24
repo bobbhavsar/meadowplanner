@@ -2124,18 +2124,38 @@ function init() {
     }
   });
   pruneBookPdfs(new Set((state.books || []).filter((b) => b.pdf).map((b) => b.id))).catch(() => {});
+  // Sync runs quietly in the background: no toast, no repeated redraws.
+  // Remote changes are applied to state at once, but the screen is only
+  // redrawn when you are not typing, so the page never jumps under you.
+  let syncRedrawPending = false;
+  const isTypingNow = () => {
+    const ae = document.activeElement;
+    if (!ae) return false;
+    const tag = ae.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || ae.isContentEditable;
+  };
+  const redrawAfterSync = () => {
+    if (!syncRedrawPending) return;
+    if (ui.modal || isTypingNow()) return;
+    syncRedrawPending = false;
+    renderApp({ preserveScroll: true });
+  };
+  document.addEventListener('focusout', () => setTimeout(redrawAfterSync, 0));
+  document.addEventListener('click', () => setTimeout(redrawAfterSync, 0));
   startSync({
     getState: () => state,
     onChange: (s) => {
+      const prev = ui.sync || {};
       ui.sync = s;
       ui.syncBackupAvailable = !!getSyncBackup();
-      if (ui.view === 'settings' && !ui.modal) renderApp({ preserveScroll: true });
+      const changed = prev.configured !== s.configured || prev.signedIn !== s.signedIn || prev.email !== s.email || prev.error !== s.error;
+      if (changed && ui.view === 'settings' && !ui.modal && !isTypingNow()) renderApp({ preserveScroll: true });
     },
     applyRemote: (next) => {
       state = next;
       saveState(state);
-      if (!ui.modal) renderApp({ preserveScroll: true });
-      toast('Synced from your other device.', 'restart');
+      syncRedrawPending = true;
+      redrawAfterSync();
     }
   });
   document.addEventListener('visibilitychange', () => {

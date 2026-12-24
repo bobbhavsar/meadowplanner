@@ -266,7 +266,6 @@ function syncCardHtml(ui) {
   const draft = ui.syncDraft || { step: 'email', email: '', code: '' };
   const notice = ui.syncNotice || '';
   const backup = ui.syncBackupAvailable;
-  const when = s.lastSyncAt ? new Date(s.lastSyncAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
   let body = '';
   if (!s.configured) {
     body = `<p class="sync-text">Sync is not turned on for this copy of Meadow yet. To turn it on, add a free Supabase project: run <code>supabase-schema.sql</code>, then save the project URL and public key in <code>sync-config.json</code> beside the app. Until then, use Export everything and Import a backup to move data between devices.</p>`;
@@ -274,11 +273,11 @@ function syncCardHtml(ui) {
     body = `
       <div class="sync-on">
         <span class="sync-dot" aria-hidden="true"></span>
-        <div><strong>Sync is on</strong><span>Signed in as ${esc(s.email || 'your account')}${when ? ` · last synced ${esc(when)}` : ''}</span></div>
+        <div><strong>Sync is on</strong><span>Signed in as ${esc(s.email || 'your account')}</span></div>
       </div>
       ${s.error ? `<p class="sync-error" role="alert">${esc(s.error)}</p>` : ''}
       <div class="data-actions">
-        <button class="btn btn-soft btn-sm" data-action="sync-now" ${s.busy ? 'disabled' : ''}>${icon('restart', 'ic-sm')} ${s.busy ? 'Syncing…' : 'Sync now'}</button>
+        <button class="btn btn-soft btn-sm" data-action="sync-now" ${s.busy ? 'disabled' : ''}>${icon('restart', 'ic-sm')} Sync now</button>
         ${backup ? `<button class="btn btn-soft btn-sm" data-action="sync-revert">${icon('reset', 'ic-sm')} Revert last sync</button>` : ''}
         <button class="btn btn-ghost btn-sm" data-action="sync-signout">${icon('close', 'ic-sm')} Sign out</button>
         <button class="btn btn-ghost btn-sm danger-text" data-action="sync-off">${icon('phoneOff', 'ic-sm')} Turn sync off</button>
