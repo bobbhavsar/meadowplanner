@@ -499,39 +499,77 @@ export function openBookReader(book, hooks = {}) {
       if (ps.rendered) ps.rendered = false;
     }
   }
-  function applyZoom(nextZoom, anchor = null) {
+  function applyZoom(nextZoom, anchor = null, opts = {}) {
     const target = clamp(Number(nextZoom) || 1, ZOOM_MIN, ZOOM_MAX);
     const newZoom = Math.round(target * 1000) / 1000;
     if (Math.abs(newZoom - state.zoom) < 0.001) { updateZoomUi(); return; }
     if (!state.doc) { state.zoom = newZoom; updateZoomUi(); return; }
     const scrollRect = els.scroll.getBoundingClientRect();
-    const hasAnchor = anchor && Number.isFinite(anchor.clientX) && Number.isFinite(anchor.clientY);
-    const ax = hasAnchor ? anchor.clientX : scrollRect.left + scrollRect.width / 2;
-    const ay = hasAnchor ? anchor.clientY : scrollRect.top + scrollRect.height / 2;
-    const pagesRectBefore = els.pages.getBoundingClientRect();
     const ratio = newZoom / state.zoom;
-    const cx = ax - pagesRectBefore.left;
-    const cy = ay - pagesRectBefore.top;
+    // Button zoom keeps the page you are on and your place inside it.
+    const keepPage = opts.keepPage ? clamp(Math.round(Number(opts.keepPage)) || 1, 1, Math.max(1, state.total || 1)) : 0;
+    let frac = 0;
+    if (keepPage) {
+      const ps = state.pageStates.get(keepPage);
+      const pad = scrollPadding();
+      if (ps && ps.cssH > 0) {
+        frac = (els.scroll.scrollTop + els.scroll.clientHeight / 2 - (ps.contentTop - pad.top)) / ps.cssH;
+      }
+      if (!Number.isFinite(frac)) frac = 0;
+      frac = clamp(frac, 0, 1);
+    }
     invalidateRenderedPages();
-    state.zoom = newZoom;
-    layoutAll();
-    const pagesRectAfter = els.pages.getBoundingClientRect();
-    const dx = pagesRectAfter.left - (ax - cx * ratio);
-    const dy = pagesRectAfter.top - (ay - cy * ratio);
-    els.scroll.scrollLeft += dx;
-    els.scroll.scrollTop += dy;
+    if (keepPage) {
+      state.zoom = newZoom;
+      layoutAll();
+      const ps = state.pageStates.get(keepPage);
+      const pad = scrollPadding();
+      const maxTop = Math.max(0, els.scroll.scrollHeight - els.scroll.clientHeight);
+      if (ps) {
+        const desired = (ps.contentTop - pad.top) + frac * ps.cssH - els.scroll.clientHeight / 2;
+        els.scroll.scrollLeft = Math.max(0, (els.scroll.scrollWidth - els.scroll.clientWidth) / 2);
+        els.scroll.scrollTop = clamp(desired, 0, maxTop);
+      }
+    } else {
+      const hasAnchor = anchor && Number.isFinite(anchor.clientX) && Number.isFinite(anchor.clientY);
+      const ax = hasAnchor ? anchor.clientX : scrollRect.left + scrollRect.width / 2;
+      const ay = hasAnchor ? anchor.clientY : scrollRect.top + scrollRect.height / 2;
+      const pagesRectBefore = els.pages.getBoundingClientRect();
+      const cx = ax - pagesRectBefore.left;
+      const cy = ay - pagesRectBefore.top;
+      state.zoom = newZoom;
+      layoutAll();
+      const pagesRectAfter = els.pages.getBoundingClientRect();
+      const dx = pagesRectAfter.left - (ax - cx * ratio);
+      const dy = pagesRectAfter.top - (ay - cy * ratio);
+      els.scroll.scrollLeft += dx;
+      els.scroll.scrollTop += dy;
+    }
     state.lastZoomAt = Date.now();
+    // Keep the page you were on while it is still on screen, so zooming never skips pages.
+    const pageBefore = keepPage || currentPageNum();
+    const psBefore = state.pageStates.get(pageBefore);
+    if (psBefore) {
+      const r = psBefore.el.getBoundingClientRect();
+      const sr = els.scroll.getBoundingClientRect();
+      if (r.bottom > sr.top + 1 && r.top < sr.bottom - 1) {
+        state.page = pageBefore;
+        state.programmaticScrollUntil = Date.now() + 160;
+        updatePageUi();
+        notesPageChanged(pageBefore);
+      }
+    }
     updateZoomUi();
     scheduleVisibleRender();
     onScroll();
   }
   function zoomBy(direction) {
     const next = direction > 0 ? state.zoom * ZOOM_STEP : state.zoom / ZOOM_STEP;
-    applyZoom(next, null);
+    applyZoom(next, null, { keepPage: currentPageNum() });
   }
   function zoomReset() {
     if (Math.abs(state.zoom - 1) < 0.001) return;
-    applyZoom(1, null);
+    applyZoom(1, null, { keepPage: currentPageNum() });
   }
 
   /* ---------------- Page rendering ---------------- */
