@@ -182,6 +182,24 @@ export function mergeStates(local, remote) {
   for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'notes', 'resets']) {
     out[key] = mergeArrays(L[key], R[key]);
   }
+  // Deletion marks: a removed item stays removed on every device unless a
+  // newer edit brings it back. Marks are kept with the newest time.
+  out.tombstones = {};
+  for (const marks of [R.tombstones, L.tombstones]) {
+    for (const [key, ts] of Object.entries(marks || {})) {
+      out.tombstones[key] = Math.max(Number(out.tombstones[key]) || 0, Number(ts) || 0);
+    }
+  }
+  for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'notes', 'resets']) {
+    out[key] = out[key].filter((item) => {
+      if (!item || !item.id) return true;
+      const mark = `${key}:${item.id}`;
+      const ts = out.tombstones[mark];
+      if (!ts) return true;
+      if (stampOf(item) > ts) { delete out.tombstones[mark]; return true; }
+      return false;
+    });
+  }
   out.activeDays = [...new Set([...(L.activeDays || []), ...(R.activeDays || [])])].sort();
   out.coveredDates = [...new Set([...(L.coveredDates || []), ...(R.coveredDates || [])])].sort();
   out.activeDayCount = Math.max(Number(L.activeDayCount) || 0, Number(R.activeDayCount) || 0, out.activeDays.length);

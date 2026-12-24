@@ -4,7 +4,8 @@ import {
   loadState, saveState, createSeedState, createBlankState, importStateFromBackup, reconcileStreak, touchActiveDay,
   getLevelInfo, computeStreak, unlockedTrophies, todayKey, dateKey, parseDateKey, addDays, startOfWeek, weekKeys,
   fmtDate, fmtLongDate, relativeDay, timeLabel, timeRange, timeToMinutes, minutesToTime, weekWorkouts, workoutVolume,
-  pct, fmtNum, fmtFileSize, fmtMoney, clamp, round, uid, kgToDisplay, displayToKg, dueFlashcards, nextRecurringDue, TASK_RECURRENCE
+  pct, fmtNum, fmtFileSize, fmtMoney, clamp, round, uid, kgToDisplay, displayToKg, dueFlashcards, nextRecurringDue, TASK_RECURRENCE,
+  snapshotIds, recordDeletions
 } from './core.js';
 import { parseQuickCapture, parseWorkoutFile, sampleWorkoutCsv } from './parsers.js';
 import { renderShell, catPill, MOODS, VIEW_TITLES, moodMeta } from './views-core.js';
@@ -319,7 +320,9 @@ function showLevelUp(index) {
 function perform(mutator, opts = {}) {
   const prevTrophies = new Set(unlockedTrophies(state));
   const prevLevel = getLevelInfo(state.xp).index;
+  const idsBefore = snapshotIds(state);
   if (typeof mutator === 'function') mutator(state);
+  recordDeletions(idsBefore, state);
   let tokenEarned = false;
   if (opts.active) tokenEarned = touchActiveDay(state).tokenEarned;
   let awarded = 0;

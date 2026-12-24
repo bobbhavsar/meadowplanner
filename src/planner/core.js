@@ -659,6 +659,7 @@ export function createBlankState(profileOverrides = {}) {
     coveredDates: [],
     tasks: [], events: [], habits: [], workouts: [], studySessions: [], decks: [], goals: [],
     journal: [], books: [], booksPagesLog: {}, expenses: [], notes: [], resets: [],
+    tombstones: {},
     wellness: { water: {}, sleep: {}, breathing: {} },
     focusTimer: { mode: 'focus', durations: { focus: 25, deep: 50, break: 5, custom: 30 }, running: false, endsAt: null, remainingSec: 25 * 60, subject: 'Biology', sessionStart: null, timerId: null, countUp: false, elapsedSec: 0 },
     lastBackupAt: null
@@ -886,6 +887,7 @@ function ensureShape(state) {
     if (!Array.isArray(merged[key])) merged[key] = [];
   }
   if (!merged.booksPagesLog || typeof merged.booksPagesLog !== 'object' || Array.isArray(merged.booksPagesLog)) merged.booksPagesLog = {};
+  if (!merged.tombstones || typeof merged.tombstones !== 'object' || Array.isArray(merged.tombstones)) merged.tombstones = {};
   merged.wellness = { water: {}, sleep: {}, breathing: {}, ...(state.wellness || {}) };
   merged.focusTimer = { ...blank.focusTimer, ...(state.focusTimer || {}) };
   merged.focusTimer.durations = { ...blank.focusTimer.durations, ...(state.focusTimer?.durations || {}) };
@@ -898,6 +900,34 @@ function ensureShape(state) {
   merged.profile.weeklyStudyGoal = clamp(Math.floor(Number(merged.profile.weeklyStudyGoal) || 300), 30, 3000);
   merged.version = SCHEMA_VERSION;
   return merged;
+}
+
+/* ============================================================
+   DELETION MARKS (for sync)
+   Deleting an item adds a mark in state.tombstones. Sync uses the
+   marks to remove the item on other devices instead of bringing it back.
+   ============================================================ */
+export const SYNC_ARRAYS = ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'notes', 'resets'];
+
+export function snapshotIds(state) {
+  const ids = {};
+  for (const key of SYNC_ARRAYS) {
+    for (const item of state?.[key] || []) {
+      if (item && item.id) ids[`${key}:${item.id}`] = 1;
+    }
+  }
+  return ids;
+}
+
+/** Compare ids before and after a change. Removed ids get a deletion mark. */
+export function recordDeletions(before, state) {
+  if (!before || !state) return;
+  if (!state.tombstones || typeof state.tombstones !== 'object' || Array.isArray(state.tombstones)) state.tombstones = {};
+  const live = snapshotIds(state);
+  const now = Date.now();
+  for (const key of Object.keys(before)) {
+    if (!live[key]) state.tombstones[key] = now;
+  }
 }
 
 export function loadState() {
