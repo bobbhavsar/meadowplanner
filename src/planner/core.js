@@ -102,6 +102,30 @@ export const THEMES = [
 
 export const ACCENT_PRESETS = ['#b6603b', '#c0883f', '#71875f', '#5f8a86', '#6d82a6', '#936f9e', '#bd6c7c', '#4d4640'];
 
+// Living art for the Today hero. Each scene is drawn in the browser and reacts to pointer and clicks.
+export const HERO_ART_OPTIONS = [
+  { id: 'meadow', name: 'Living meadow', icon: 'flower', hint: 'A hill that sways with your pointer. Flowers open as your day fills up.', alt: 'An animated sunlit meadow with swaying grass and flowers that open as your day fills up', tip: 'Sway · tap for petals' },
+  { id: 'aurora', name: 'Aurora sky', icon: 'sparkle', hint: 'Slow northern lights. Move your pointer to bend them, tap the sky to wish on a star.', alt: 'Animated northern lights over a mountain ridge with twinkling stars', tip: 'Bend · tap for a wish' },
+  { id: 'constellation', name: 'Star map', icon: 'star', hint: 'A night sky that links today’s stars as you get things done. Tap a star to light it.', alt: 'A star map that draws a sprout constellation linked to today’s progress', tip: 'Tap a star to light it' },
+  { id: 'orbit', name: 'Daily orbit', icon: 'today', hint: 'Your day as a tiny solar system. Focus, habits and movement circle the sun. Tap to spin it.', alt: 'An animated solar system where orbiting planets show today’s focus, movement, habits and more', tip: 'Move to tilt · tap to spin' }
+];
+export const HERO_ART_IDS = HERO_ART_OPTIONS.map((o) => o.id);
+
+// Widgets shown below the hero on Today. The greeting and hero stay; everything
+// else can be hidden and brought back from Today or Settings.
+export const TODAY_WIDGETS = [
+  { id: 'big3', name: 'Today’s Big 3', icon: 'star', hint: 'Three things that matter most today.' },
+  { id: 'score', name: 'Productivity score', icon: 'sparkle', hint: 'Dial, tier, next best move and week strip.' },
+  { id: 'schedule', name: 'Today’s schedule', icon: 'calendar', hint: 'Events and timed to-dos on your plate.' },
+  { id: 'rituals', name: 'Daily rituals', icon: 'habits', hint: 'Habits and wellness check-ins to tick off.' },
+  { id: 'garden', name: 'Your garden', icon: 'flower', hint: 'Level, XP bar, streak and trophies link.' },
+  { id: 'gym', name: 'Gym snapshot', icon: 'gym', hint: 'Workouts this week and a quick log button.' },
+  { id: 'study', name: 'Focus snapshot', icon: 'timer', hint: 'Study minutes this week and focus room.' },
+  { id: 'todos', name: 'Next small steps', icon: 'todo', hint: 'Open to-dos at a glance.' },
+  { id: 'mood', name: 'Mood check-in', icon: 'heart', hint: 'A quick “How are you arriving?” row.' }
+];
+export const TODAY_WIDGET_IDS = TODAY_WIDGETS.map((w) => w.id);
+
 export const CATEGORY_META = {
   study: { label: 'Study', color: '#6c86a3', icon: 'study' },
   gym: { label: 'Gym', color: '#71875f', icon: 'gym' },
@@ -576,16 +600,16 @@ export function personalRecords(workouts) {
 
 export function weekWorkouts(workouts, date = new Date()) {
   const keys = new Set(weekKeys(date));
-  return (workouts || []).filter((w) => keys.has(w.date));
+  return (workouts || []).filter((w) => w && keys.has(w.date));
 }
 
 export function studyMinutesOn(sessions, key) {
-  return (sessions || []).filter((s) => s.date === key).reduce((n, s) => n + (Number(s.minutes) || 0), 0);
+  return (sessions || []).filter((s) => s && s.date === key).reduce((n, s) => n + (Number(s.minutes) || 0), 0);
 }
 
 export function weekStudyMinutes(sessions, date = new Date()) {
   const keys = new Set(weekKeys(date));
-  return (sessions || []).filter((s) => keys.has(s.date)).reduce((n, s) => n + (Number(s.minutes) || 0), 0);
+  return (sessions || []).filter((s) => s && keys.has(s.date)).reduce((n, s) => n + (Number(s.minutes) || 0), 0);
 }
 
 export function monthExpenses(expenses, key) {
@@ -693,7 +717,7 @@ function setOfCompletedPastWeek(today, skipIdx = []) {
 
 export function defaultProfile() {
   return {
-    name: '', theme: 'cream', accent: '', background: '',
+    name: '', theme: 'cream', accent: '', background: '', heroArt: 'meadow', todayHidden: [],
     currency: 'USD', weightUnit: 'kg',
     weeklyGymGoal: 4, weeklyStudyGoal: 300, monthlyBudget: 1200, booksGoal: 12,
     welcomeDismissed: false
@@ -916,7 +940,9 @@ export function createSeedState() {
   const notes = [
     { id: 'n-1', title: 'Small joys to remember', body: '• The first sip of coffee before anyone else is awake\n• Finding a song that fits the walk home\n• Fresh sheets after a long week\n• When the library is quiet enough to hear the clock', color: '#f6ead6', pinned: true, createdAt: add(-6), updatedAt: add(-2) },
     { id: 'n-2', title: 'Gift ideas', body: 'Mom — gardening gloves + a nice trowel\nSam — that ceramic mug from the market\nPriya — silk hair scarf, maybe sage green\nJordan — a good notebook for the trip', color: '#e9efe0', pinned: false, createdAt: add(-4), updatedAt: add(-4) },
-    { id: 'n-3', title: 'Essay thoughts', body: 'Thesis: small, repeated acts of care change how a place feels.\n\nMaybe start with the window box? Tie back to the reading on attention.', color: '#e6ecf3', pinned: false, createdAt: add(-1), updatedAt: add(-1) }
+    { id: 'n-3', title: 'Essay thoughts', body: 'Thesis: small, repeated acts of care change how a place feels.\n\nMaybe start with the window box? Tie back to the reading on attention.', color: '#e6ecf3', pinned: false, createdAt: add(-1), updatedAt: add(-1) },
+    { id: 'n-reading-1', title: 'The Overstory · p. 184', body: 'The roots chapter: trees share sugar and warnings through the mycorrhizal network.\n\nIdea for my essay — care spreads sideways, not only upward.', color: '#e9efe0', pinned: false, bookId: 'b-overstory', bookTitle: 'The Overstory', bookPage: 184, createdAt: add(-3), updatedAt: add(-3) },
+    { id: 'n-reading-2', title: 'Braiding Sweetgrass · p. 42', body: 'The gift economy: a gift keeps moving. Something to remember when I feel behind — what I give away comes back in another form.', color: '#e6ecf3', pinned: false, bookId: 'b-braiding', bookTitle: 'Braiding Sweetgrass', bookPage: 42, createdAt: add(-2), updatedAt: add(-2) }
   ];
 
   const activeDays = [-1, -2, -3, -4, -5, -6, -9, -10, -11, -12, -13, -14, -15].map(add);
@@ -960,6 +986,9 @@ function ensureShape(state) {
   merged.freeDays = Math.max(0, Math.min(5, Math.floor(Number(merged.freeDays) || 0)));
   merged.activeDayCount = Math.max(merged.activeDays.length, Math.floor(Number(merged.activeDayCount) || 0));
   if (!THEMES.some((t) => t.id === merged.profile.theme)) merged.profile.theme = 'cream';
+  if (!HERO_ART_IDS.includes(merged.profile.heroArt)) merged.profile.heroArt = 'meadow';
+  const hiddenWidgets = Array.isArray(merged.profile.todayHidden) ? merged.profile.todayHidden : [];
+  merged.profile.todayHidden = TODAY_WIDGET_IDS.filter((id) => hiddenWidgets.includes(id));
   merged.profile.name = typeof merged.profile.name === 'string' ? merged.profile.name.slice(0, 30) : '';
   if (!['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD'].includes(merged.profile.currency)) merged.profile.currency = 'USD';
   merged.profile.weightUnit = merged.profile.weightUnit === 'lb' ? 'lb' : 'kg';

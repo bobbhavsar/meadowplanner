@@ -1,10 +1,12 @@
 // Meadow Planner — shared UI helpers, app shell and Today view.
 import {
-  icon, esc, fmtLongDate, fmtDate, relativeDay, timeLabel, timeRange, todayKey, greeting,
+  icon, esc, fmtLongDate, fmtDate, relativeDay, timeLabel, timeRange, todayKey, greeting, dateKey, parseDateKey, addDays, startOfWeek,
   getLevelInfo, computeStreak, pct, fmtNum, fmtMoney, weekKeys, weekWorkouts,
   weekStudyMinutes, buildWeekBarData, habitDone, habitStreak, habitWeekCount, workoutVolume,
-  kgToDisplay, weightText, fmtMonthYear, THEMES, CATEGORY_META, TASK_CATEGORIES, TASK_RECURRENCE
+  kgToDisplay, weightText, fmtMonthYear, THEMES, CATEGORY_META, TASK_CATEGORIES, TASK_RECURRENCE,
+  HERO_ART_OPTIONS, HERO_ART_IDS, TODAY_WIDGETS, TODAY_WIDGET_IDS
 } from './core.js';
+import { SCORE_TIERS, dailyScore, scoreBoost } from './score.js';
 
 export const NAV_GROUPS = [
   { label: '', items: [{ view: 'today', label: 'Today', icon: 'today' }, { view: 'insights', label: 'Insights', icon: 'chart' }] },
@@ -82,6 +84,29 @@ export function emptyState(iconName, title, text, btnLabel = '', action = '', ac
     <p>${esc(text)}</p>
     ${btnLabel ? `<button class="btn btn-soft btn-sm" data-action="${esc(action)}" ${actionView ? `data-view="${esc(actionView)}"` : ''}>${esc(btnLabel)}</button>` : ''}
   </div>`;
+}
+
+/* ============================================================
+   TODAY WIDGETS
+   ============================================================ */
+function todayHiddenSet(profile) {
+  const picked = Array.isArray(profile?.todayHidden) ? profile.todayHidden : [];
+  return new Set(picked.filter((id) => TODAY_WIDGET_IDS.includes(id)));
+}
+export function todayWidgetShownCount(profile) {
+  const hidden = todayHiddenSet(profile);
+  return TODAY_WIDGETS.filter((w) => !hidden.has(w.id)).length;
+}
+export function todayWidgetListHtml(profile) {
+  const hidden = todayHiddenSet(profile);
+  return TODAY_WIDGETS.map((w) => {
+    const on = !hidden.has(w.id);
+    return `<button type="button" class="today-widget-row ${on ? 'on' : 'off'}" data-action="today-widget-toggle" data-widget="${w.id}" aria-pressed="${on}">
+      <span class="today-widget-ico" aria-hidden="true">${icon(w.icon, 'ic-sm')}</span>
+      <span class="today-widget-copy"><strong>${esc(w.name)}</strong><small>${esc(w.hint)}</small></span>
+      <span class="today-widget-switch" aria-hidden="true"><i></i></span>
+    </button>`;
+  }).join('');
 }
 
 /* ============================================================
@@ -189,6 +214,129 @@ function pageHead(eyebrow, title, subtitle, actionsHtml = '') {
   </div>`;
 }
 export { pageHead };
+
+/* ============================================================
+   DAILY PRODUCTIVITY SCORE (Today card)
+   ============================================================ */
+function scoreDateLabel(key, today) {
+  if (key === today) return 'Today';
+  const sameYear = key.slice(0, 4) === today.slice(0, 4);
+  return fmtDate(key, sameYear ? { weekday: 'short', month: 'short', day: 'numeric' } : { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+}
+function scoreWeekRangeLabel(keys) {
+  const a = keys[0], b = keys[6];
+  const sameMonth = a.slice(0, 7) === b.slice(0, 7);
+  const sameYear = a.slice(0, 4) === b.slice(0, 4);
+  const yearTail = sameYear ? '' : `, ${b.slice(0, 4)}`;
+  if (sameMonth) return `${fmtDate(a, { month: 'short', day: 'numeric' })} – ${fmtDate(b, { day: 'numeric' })}${yearTail}`;
+  return `${fmtDate(a, { month: 'short', day: 'numeric' })} – ${fmtDate(b, { month: 'short', day: 'numeric' })}${yearTail}`;
+}
+function scoreCtaAttrs(cta) {
+  if (!cta) return '';
+  if (cta.action === 'nav') return `data-action="nav" data-view="${esc(cta.view || 'today')}"`;
+  return `data-action="${esc(cta.action)}"`;
+}
+
+function scoreCardHtml(state, ui, todayDetail, todayBoost) {
+  const today = todayKey();
+  const stored = ui.scoreDaySetOn === today && /^\d{4}-\d{2}-\d{2}$/.test(String(ui.scoreDay || '')) ? ui.scoreDay : '';
+  const selected = stored && stored <= today ? stored : today;
+  const weekStart = startOfWeek(parseDateKey(selected));
+  const keys = Array.from({ length: 7 }, (_, i) => dateKey(addDays(weekStart, i)));
+  const isCurrentWeek = dateKey(weekStart) === dateKey(startOfWeek(parseDateKey(today)));
+  const selectedIsToday = selected === today;
+  const detail = selectedIsToday ? todayDetail : dailyScore(state, selected);
+  const boost = selectedIsToday ? (todayBoost || scoreBoost(detail)) : null;
+  const tier = detail.tier;
+  const next = detail.nextTier;
+  const R = 56, STROKE = 9, C = 2 * Math.PI * R;
+  const offset = C * (1 - clampScore(detail.score) / 100);
+  const tierIdx = Math.max(0, SCORE_TIERS.findIndex((t) => t.key === tier.key));
+  const ladder = SCORE_TIERS.map((t, i) => `<i class="${i <= tierIdx ? 'on' : ''}${t.key === tier.key ? ' now' : ''}" style="--dot:${t.color}" title="${esc(t.name)} · ${t.min}+"></i>`).join('');
+
+  const daysHtml = keys.map((k, i) => {
+    const d = k === today ? todayDetail : dailyScore(state, k);
+    const future = k > today;
+    const isSel = k === selected;
+    const label = fmtDate(k, { weekday: 'long', month: 'short', day: 'numeric' });
+    const aria = future ? `${label}, not here yet` : `${label}: ${d.score} out of 100, ${d.tier.name}`;
+    return `<button type="button" class="score-day ${isSel ? 'selected' : ''} ${k === today ? 'today' : ''} ${future ? 'future' : ''} ${d.hasActivity ? 'active' : ''}" data-action="score-select-day" data-date="${k}" ${future ? 'disabled' : ''} aria-pressed="${isSel}" aria-label="${esc(aria)}">
+      <span class="score-day-name">${'MTWTFSS'[i]}</span>
+      <span class="score-day-meter" aria-hidden="true"><i style="height:${future ? 0 : Math.max(8, d.score)}%;--tier:${d.tier.color}"></i></span>
+      <span class="score-day-num">${future ? '·' : d.score}</span>
+    </button>`;
+  }).join('');
+
+  const partsHtml = detail.parts.map((p) => {
+    const excluded = !p.max;
+    const pctVal = p.max ? Math.round((p.points / p.max) * 100) : 0;
+    const full = p.max && p.points >= p.max;
+    return `<div class="score-part ${full ? 'full' : ''} ${excluded ? 'excluded' : ''}" style="--pc:${p.color}">
+      <span class="score-part-ico">${icon(p.icon, 'ic-sm')}</span>
+      <div class="score-part-main">
+        <div class="score-part-top"><strong>${esc(p.label)}</strong><span class="score-part-pts">${excluded ? '—' : `${p.points}<small>/${p.max}</small>`}</span></div>
+        <div class="score-part-bar"><span style="width:${pctVal}%"></span></div>
+        <small class="score-part-detail">${esc(p.detail)}</small>
+      </div>
+    </div>`;
+  }).join('');
+
+  let noteHtml = '';
+  if (boost) {
+    noteHtml = `<div class="score-boost">
+      <div class="score-boost-copy"><span class="eyebrow">Next best move</span><strong>+${boost.points} point${boost.points === 1 ? '' : 's'} <span>· ${esc(boost.label)}</span></strong></div>
+      <button class="btn btn-primary btn-sm" ${scoreCtaAttrs(boost.cta)}>${icon(boost.icon, 'ic-sm')} ${esc(boost.button)}</button>
+    </div>`;
+  } else if (detail.score >= 100 && selectedIsToday) {
+    noteHtml = `<div class="score-complete">${icon('flower', 'ic-sm')} Every part of today is tended. Beautiful work.</div>`;
+  } else if (!selectedIsToday && detail.hasActivity) {
+    noteHtml = `<div class="score-past-note">${icon('feather', 'ic-xs')} A day to look back on. Pick Today to see your next best move.</div>`;
+  } else if (!selectedIsToday) {
+    noteHtml = `<div class="score-past-note">${icon('moon', 'ic-xs')} A quiet day with nothing logged. Rest counts too.</div>`;
+  }
+
+  return `<section class="card score-card ${selectedIsToday ? 'is-today' : ''}" data-score-card data-score-selected="${selected}" style="--tier:${tier.color}">
+    <div class="score-main-grid">
+      <div class="score-dial-col">
+        <div class="score-dial">
+          <span class="score-dial-glow" aria-hidden="true"></span>
+          <button type="button" class="score-ring-btn" data-action="score-cheer" aria-label="Productivity score for ${esc(scoreDateLabel(selected, today))}: ${detail.score} out of 100, ${esc(tier.name)}. Tap for a cheer." title="Tap for a cheer">
+            <svg class="score-ring-svg" viewBox="0 0 140 140" aria-hidden="true">
+              <circle class="score-ring-track" cx="70" cy="70" r="${R}" stroke-width="${STROKE}" fill="none"/>
+              <circle class="score-ring-fill" cx="70" cy="70" r="${R}" stroke-width="${STROKE}" fill="none" stroke-linecap="round" transform="rotate(-90 70 70)" style="--c:${C.toFixed(2)};--off:${offset.toFixed(2)};color:${tier.color}"/>
+            </svg>
+            <span class="score-ring-center"><strong data-score-num="${detail.score}">${detail.score}</strong><span>/ 100</span></span>
+          </button>
+        </div>
+        <span class="score-tier-badge">${icon(tier.icon, 'ic-xs')} ${esc(tier.name)}</span>
+      </div>
+      <div class="score-copy">
+        <span class="eyebrow">${icon('sparkle', 'ic-xs')} Daily productivity score</span>
+        <h2 class="serif">${selectedIsToday ? 'Today’s momentum' : esc(scoreDateLabel(selected, today))}</h2>
+        <p class="score-line">${esc(tier.message)}</p>
+        <div class="score-ladder-row">
+          <span class="score-ladder" aria-hidden="true">${ladder}</span>
+          <span class="score-next-text">${next ? `<strong>${detail.pointsToNext}</strong> point${detail.pointsToNext === 1 ? '' : 's'} to <strong>${esc(next.name)}</strong>` : 'Top tier reached'}</span>
+        </div>
+        ${noteHtml}
+        ${detail.normalized ? `<p class="score-fine">${icon('info', 'ic-xs')} Habits are left out until you add a ritual. <button type="button" class="text-btn" data-action="add-habit">Add a ritual</button></p>` : ''}
+      </div>
+      <div class="score-parts" aria-label="How this score adds up">${partsHtml}</div>
+    </div>
+    <div class="score-week">
+      <div class="score-week-head">
+        <span class="eyebrow">${icon('calendar', 'ic-xs')} ${isCurrentWeek ? 'This week' : esc(scoreWeekRangeLabel(keys))}</span>
+        ${selectedIsToday ? '' : `<button type="button" class="text-btn score-back-today" data-action="score-select-day" data-date="${today}">Back to today ${icon('arrowRight', 'ic-xs')}</button>`}
+      </div>
+      <div class="score-week-row">
+        <button type="button" class="icon-btn sm score-week-nav" data-action="score-week" data-dir="-1" aria-label="Previous week">${icon('chevronLeft', 'ic-sm')}</button>
+        <div class="score-week-days" role="group" aria-label="Days of this week">${daysHtml}</div>
+        <button type="button" class="icon-btn sm score-week-nav" data-action="score-week" data-dir="1" aria-label="Next week" ${isCurrentWeek ? 'disabled' : ''}>${icon('chevronRight', 'ic-sm')}</button>
+      </div>
+    </div>
+  </section>`;
+}
+function clampScore(v) { return Math.max(0, Math.min(100, Number(v) || 0)); }
 
 /* ============================================================
    TODAY
@@ -317,6 +465,21 @@ export function renderToday(state, ui) {
   const prompt = promptList[now.getDate() % promptList.length];
   const moodButtons = MOODS.map((m) => `<button class="mood-btn ${todayEntry && todayEntry.mood === m.value ? 'selected' : ''}" data-action="quick-mood" data-mood="${m.value}" aria-label="Mood: ${m.label}" style="--mood:${m.color}">${moodFace(m.value, 26)}<span>${m.label}</span></button>`).join('');
 
+  // Daily productivity score + living hero art
+  const todayScore = dailyScore(state, today);
+  const todayBoost = scoreBoost(todayScore);
+  const hiddenWidgets = todayHiddenSet(profile);
+  const showWidget = (id) => !hiddenWidgets.has(id);
+  const allWidgetsHidden = TODAY_WIDGETS.every((w) => hiddenWidgets.has(w.id));
+  const artId = HERO_ART_IDS.includes(profile.heroArt) ? profile.heroArt : 'meadow';
+  const artOpt = HERO_ART_OPTIONS.find((o) => o.id === artId) || HERO_ART_OPTIONS[0];
+  const artLit = Math.min(8, Math.max(doneToday > 0 ? 1 : 0, Math.round((rhythmPct / 100) * 8)));
+  const artHint = artId === 'constellation'
+    ? (doneToday > 0 ? `${artLit} of 8 stars · tap to add` : 'Tap a star to light it')
+    : artOpt.tip;
+  const artAria = `${artOpt.alt}. ${artOpt.hint} Today: ${rhythmPct}% of your rhythm done.`;
+  const heroParts = todayScore.parts.map((p) => (p.max ? (p.points / p.max).toFixed(2) : '0')).join(',');
+
   return `
     <div class="view-wrap today-view">
       ${!profile.welcomeDismissed ? `<div class="welcome-banner">
@@ -325,7 +488,7 @@ export function renderToday(state, ui) {
         <div class="wb-actions"><button class="btn btn-soft btn-xs" data-action="start-fresh-prompt">Start fresh</button><button class="icon-btn xs" data-action="dismiss-welcome" aria-label="Dismiss welcome">${icon('close', 'ic-xs')}</button></div>
       </div>` : ''}
 
-      <section class="hero">
+      <section class="hero hero-live">
         <div class="hero-copy">
           <div class="eyebrow">${esc(fmtLongDate(today))}</div>
           <h1>${esc(greeting(now))}, <em>${nameHtml}</em>.</h1>
@@ -333,23 +496,37 @@ export function renderToday(state, ui) {
           <div class="hero-actions">
             <button class="btn btn-primary" data-action="go-focus">${icon('play', 'ic-sm')} Start focusing</button>
             <button class="btn btn-soft" data-action="open-quick-add">${icon('plus', 'ic-sm')} Add something</button>
+            <button class="btn btn-soft hero-widgets-btn" data-action="open-today-widgets" title="Choose what shows on Today">${icon('settings', 'ic-sm')} Customize</button>
           </div>
-          <div class="hero-rhythm">
-            <div class="hero-rhythm-copy"><span class="eyebrow">Today's rhythm</span><strong>${doneToday} of ${totalToday} little things</strong></div>
-            <div class="progress-bar w-32"><span style="width:${rhythmPct}%"></span></div>
-            <span class="hero-rhythm-pct">${rhythmPct}%</span>
+          <div class="hero-momentum-row">
+            <div class="hero-rhythm">
+              <div class="hero-rhythm-copy"><span class="eyebrow">Today's rhythm</span><strong>${doneToday} of ${totalToday} little things</strong></div>
+              <div class="progress-bar w-32"><span style="width:${rhythmPct}%"></span></div>
+              <span class="hero-rhythm-pct">${rhythmPct}%</span>
+            </div>
+            ${showWidget('score') ? `<button type="button" class="hero-score-pill" data-action="score-jump" style="--tier:${todayScore.tier.color};--pct:${todayScore.score}%" aria-label="Today's productivity score: ${todayScore.score} out of 100, ${esc(todayScore.tier.name)}. Jump to the score breakdown.">
+              <span class="hero-score-dot" aria-hidden="true"><strong>${todayScore.score}</strong></span>
+              <span class="hero-score-pill-copy"><span class="eyebrow">Momentum</span><strong>${esc(todayScore.tier.name)} ${icon('arrowRight', 'ic-xs')}</strong></span>
+            </button>` : ''}
           </div>
         </div>
-        <div class="hero-art">
-          <img src="./assets/planner-hero.jpg" alt="A sunlit desk with an open journal, coffee, books and a light dumbbell" loading="eager">
+        <div class="hero-art" data-hero-art="${artId}" data-hero-progress="${rhythmPct}" data-hero-done="${doneToday}" data-hero-total="${totalToday}" data-hero-parts="${heroParts}">
+          <canvas class="hero-canvas" data-hero-canvas role="img" aria-label="${esc(artAria)}"></canvas>
+          <div class="hero-art-bar">
+            <span class="hero-art-badge">${icon(artOpt.icon, 'ic-xs')} ${esc(artOpt.name)}</span>
+            <span class="hero-art-hint" data-hero-hint>${icon('sparkle', 'ic-xs')} <span>${esc(artHint)}</span></span>
+            <button type="button" class="hero-art-switch" data-action="hero-art-cycle" title="Switch to the next illustration">${icon('palette', 'ic-xs')} <span>Switch</span></button>
+          </div>
           <div class="hero-note">${icon('feather', 'ic-xs')} <span>“Almost everything will work again if you unplug it for a few minutes, including you.”</span></div>
         </div>
       </section>
 
-      ${big3Html}
+      ${showWidget('big3') ? big3Html : ''}
 
-      <div class="grid grid-12 gap-lg">
-        <section class="card span-7 schedule-card">
+      ${showWidget('score') ? scoreCardHtml(state, ui, todayScore, todayBoost) : ''}
+
+      ${showWidget('schedule') || showWidget('rituals') ? `<div class="grid grid-12 gap-lg">
+        ${showWidget('schedule') ? `<section class="card span-${showWidget('rituals') ? 7 : 12} schedule-card">
           <div class="card-head">
             <div><div class="eyebrow">On your plate</div><h2>Today's rhythm</h2></div>
             <button class="link-btn" data-action="nav" data-view="calendar">Open calendar ${icon('arrowRight', 'ic-xs')}</button>
@@ -360,9 +537,9 @@ export function renderToday(state, ui) {
             <input name="title" type="text" placeholder="Add a to-do — try “read tomorrow at 8pm #study”" aria-label="Quick add a to-do" maxlength="140">
             <button class="btn btn-soft btn-xs" type="submit">Add</button>
           </form>
-        </section>
+        </section>` : ''}
 
-        <section class="card span-5 rituals-card">
+        ${showWidget('rituals') ? `<section class="card span-${showWidget('schedule') ? 5 : 12} rituals-card">
           <div class="card-head">
             <div><div class="eyebrow">Daily rituals</div><h2>Small things, kept</h2></div>
             <span class="soft-count">${habitsDone} / ${habits.length}</span>
@@ -372,11 +549,11 @@ export function renderToday(state, ui) {
             <button class="link-btn" data-action="nav" data-view="habits">All habits ${icon('arrowRight', 'ic-xs')}</button>
             <button class="link-btn" data-action="add-habit">${icon('plus', 'ic-xs')} Add ritual</button>
           </div>
-        </section>
-      </div>
+        </section>` : ''}
+      </div>` : ''}
 
-      <div class="grid grid-3 gap-lg">
-        <section class="card garden-card">
+      ${showWidget('garden') || showWidget('gym') || showWidget('study') ? `<div class="grid gap-lg today-snap-grid cols-${[showWidget('garden'), showWidget('gym'), showWidget('study')].filter(Boolean).length}">
+        ${showWidget('garden') ? `<section class="card garden-card">
           <div class="card-head compact"><div><div class="eyebrow">Your garden</div><h2>${esc(level.name)}</h2></div><span class="level-num">Lv ${level.number}</span></div>
           <div class="garden-main">
             ${ring(level.progress, `${icon(level.icon, 'ic-lg')}`, 92, 8, 'ring-accent')}
@@ -390,41 +567,43 @@ export function renderToday(state, ui) {
             <span class="stat-chip">${icon('moon', 'ic-xs')} ${state.freeDays || 0} ${state.freeDays === 1 ? 'day' : 'days'} off saved</span>
           </div>
           <button class="link-btn" data-action="open-trophies">Visit your garden & trophies ${icon('arrowRight', 'ic-xs')}</button>
-        </section>
+        </section>` : ''}
 
-        <section class="card snap-card">
+        ${showWidget('gym') ? `<section class="card snap-card">
           <div class="card-head compact"><div><div class="eyebrow">Movement</div><h2>Gym</h2></div><button class="icon-btn sm" data-action="nav" data-view="gym" aria-label="Open gym">${icon('arrowUpRight', 'ic-sm')}</button></div>
           <div class="snap-big"><strong>${ww.length}</strong><span>/ ${gymGoal} sessions this week</span></div>
           <div class="week-dots">${gymDots}</div>
           <p class="snap-note">${lastWorkout ? `Last time: <strong>${esc(lastWorkout.name)}</strong>${workoutVolume(lastWorkout) ? ` · ${fmtNum(kgToDisplay(workoutVolume(lastWorkout), profile.weightUnit))} ${profile.weightUnit} lifted` : ''}` : 'No workouts logged yet. Your first one counts.'}</p>
           <div class="snap-actions"><button class="btn btn-soft btn-xs" data-action="log-workout">${icon('plus', 'ic-xs')} Log workout</button><button class="link-btn" data-action="nav" data-view="gym">Open gym ${icon('arrowRight', 'ic-xs')}</button></div>
-        </section>
+        </section>` : ''}
 
-        <section class="card snap-card">
+        ${showWidget('study') ? `<section class="card snap-card">
           <div class="card-head compact"><div><div class="eyebrow">Study & focus</div><h2>Focus</h2></div><button class="icon-btn sm" data-action="nav" data-view="study" aria-label="Open study">${icon('arrowUpRight', 'ic-sm')}</button></div>
           <div class="snap-big"><strong>${fmtNum(studyMin)}</strong><span>of ${studyGoal} min this week</span></div>
           <div class="progress-bar"><span style="width:${studyPct}%"></span></div>
           <div class="mini-bars">${barsHtml}</div>
           <div class="snap-actions"><button class="btn btn-soft btn-xs" data-action="go-focus">${icon('play', 'ic-xs')} Focus room</button><span class="snap-extra">${(state.decks || []).reduce((n, d) => n + (d.cards || []).length, 0)} cards in your decks</span></div>
-        </section>
-      </div>
+        </section>` : ''}
+      </div>` : ''}
 
-      <div class="grid grid-12 gap-lg">
-        <section class="card span-7">
+      ${showWidget('todos') || showWidget('mood') ? `<div class="grid grid-12 gap-lg">
+        ${showWidget('todos') ? `<section class="card span-${showWidget('mood') ? 7 : 12}">
           <div class="card-head">
             <div><div class="eyebrow">To-dos</div><h2>Next small steps</h2></div>
             <button class="link-btn" data-action="nav" data-view="todos">All to-dos ${icon('arrowRight', 'ic-xs')}</button>
           </div>
           <div class="todo-list">${tasksHtml}</div>
           ${openTasks.length > 4 ? `<div class="card-foot-row"><span class="muted">+ ${openTasks.length - 4} more waiting gently</span></div>` : ''}
-        </section>
+        </section>` : ''}
 
-        <section class="card span-5 mood-card">
+        ${showWidget('mood') ? `<section class="card span-${showWidget('todos') ? 5 : 12} mood-card">
           <div class="card-head compact"><div><div class="eyebrow">A line for today</div><h2>How are you arriving?</h2></div></div>
           ${todayEntry ? `<p class="mood-today">Today you felt <strong>${esc(moodMeta(todayEntry.mood).label.toLowerCase())}</strong>. ${todayEntry.text ? 'Your page is written — you can always add more.' : 'Your page is waiting for a line or two.'}</p>` : `<p class="mood-prompt">${esc(prompt)}</p>`}
           <div class="mood-row">${moodButtons}</div>
           <button class="link-btn" data-action="nav" data-view="journal">${todayEntry ? 'Open today’s page' : 'Write a line in your journal'} ${icon('arrowRight', 'ic-xs')}</button>
-        </section>
-      </div>
+        </section>` : ''}
+      </div>` : ''}
+
+      ${allWidgetsHidden ? `<section class="card today-empty-widgets">${emptyState('settings', 'A clean Today page', 'Every widget is hidden. Bring back the ones you use, or keep just the hero and your greeting.', 'Choose widgets', 'open-today-widgets')}</section>` : ''}
     </div>`;
 }

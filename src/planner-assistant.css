@@ -71,6 +71,32 @@
 .jarvis-icon-btn[aria-pressed="false"] { color: var(--ink-3); }
 .jarvis-icon-btn:disabled { opacity: .45; cursor: not-allowed; }
 
+.jarvis-voice-bar {
+  display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap;
+  padding: 8px 14px; border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-2) 64%, transparent);
+}
+.jarvis-voice-field, .jarvis-volume-field { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.jarvis-voice-field { flex: 1.3 1 176px; }
+.jarvis-volume-field { flex: 1 1 128px; gap: 5px; }
+.jarvis-voice-label {
+  display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
+  font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-2);
+  white-space: nowrap;
+}
+.jarvis-voice-select {
+  flex: 1; min-width: 0; height: 28px; padding: 0 22px 0 9px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+  font-family: inherit; font-size: 10.5px; font-weight: 600; text-overflow: ellipsis; cursor: pointer;
+  transition: border-color .16s, background .16s;
+}
+.jarvis-voice-select:hover { border-color: var(--line-strong); background: var(--surface-2); }
+.jarvis-voice-select:focus-visible, .jarvis-volume-range:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.jarvis-voice-select:disabled, .jarvis-volume-range:disabled { opacity: .5; cursor: not-allowed; }
+.jarvis-volume-range { flex: 1; min-width: 44px; max-width: 104px; height: 20px; accent-color: var(--accent); cursor: pointer; }
+.jarvis-volume-range:disabled { cursor: not-allowed; }
+.jarvis-volume-out { min-width: 32px; font-size: 10.5px; font-weight: 700; color: var(--ink); text-align: right; font-variant-numeric: tabular-nums; }
+
 .jarvis-log {
   flex: 1; min-height: 0; overflow-y: auto; padding: 14px 14px 6px;
   display: flex; flex-direction: column; gap: 10px; overscroll-behavior: contain;

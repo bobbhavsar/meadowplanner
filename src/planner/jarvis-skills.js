@@ -412,7 +412,7 @@ export function handleSkillQuery(cleaned, lower, state, api) {
     if (!/^(?:me|please)$/.test(topic)) {
       const text = skillHelpTopic(topic);
       if (text) return result(text);
-      return result(`I do not have a help topic called “${topic}”. Try tasks, events, habits, wellness, study, gym, money, notes, goals, books, flashcards, journal, timer or settings.`);
+      return result(`I do not have a help topic called “${topic}”. Try tasks, events, habits, wellness, study, gym, money, notes, goals, books, flashcards, journal, timer, settings, today, widgets, art or voice.`);
     }
   }
 
@@ -1625,6 +1625,10 @@ const TOPIC_GROUPS = {
   habits: ['habits', 'wellness'], wellness: ['wellness', 'habits'], health: ['wellness', 'habits'],
   study: ['study'], focus: ['study'], timer: ['study'],
   settings: ['settings'], general: ['settings', 'planning'], setup: ['settings'],
+  today: ['widgets', 'art'], todays: ['widgets', 'art'], home: ['widgets', 'art'], dashboard: ['widgets', 'art'],
+  widgets: ['widgets'], widget: ['widgets'], layout: ['widgets'],
+  art: ['art'], artwork: ['art'], animation: ['art'], animations: ['art'], illustration: ['art'], illustrations: ['art'], scene: ['art'], scenes: ['art'], hero: ['art'], background: ['art'],
+  voice: ['voice'], voices: ['voice'], sound: ['voice'], sounds: ['voice'], speaking: ['voice'], volume: ['voice'], accent: ['voice'],
   planning: ['planning'], brief: ['planning'], day: ['planning'],
   tasks: ['tasks'], task: ['tasks'], todo: ['tasks'], 'to-dos': ['tasks'],
   events: ['events'], event: ['events'], calendar: ['events'],
@@ -1640,13 +1644,13 @@ export function skillHelpTopic(name) {
   const key = String(name || '').toLowerCase().trim().replace(/[^a-z\s-]/g, '').replace(/\s+/g, ' ');
   const groups = TOPIC_GROUPS[key] || TOPIC_GROUPS[key.replace(/\s+/g, '')] || (TOPIC_GROUPS[key.split(/\s+/)[0]] || null);
   if (!groups) return null;
-  const list = SKILL_COMMANDS.filter((c) => groups.includes(c.topic)).slice(0, 8);
+  const list = SKILL_COMMANDS.filter((c) => groups.includes(c.topic)).slice(0, groups.length > 1 ? 12 : 8);
   if (!list.length) return null;
   return `${cap(key)} — you can say:\n${list.map((c) => `• “${c.example}”`).join('\n')}\nMix the words however feels natural. I will do my best to understand.`;
 }
 
 /* ============================================================
-   CATALOG — the 120 new commands (also used by help and tests)
+   CATALOG — the Jarvis command catalog (also used by help and tests)
    ============================================================ */
 export const SKILL_COMMANDS = [
   // Planning and briefing
@@ -1781,5 +1785,30 @@ export const SKILL_COMMANDS = [
   { id: 'query-theme', topic: 'settings', kind: 'query', example: 'what theme am I using?' },
   { id: 'query-xp-next', topic: 'settings', kind: 'query', example: 'how much xp to the next level?' },
   { id: 'query-gym-goal', topic: 'settings', kind: 'query', example: "what's my gym goal?" },
-  { id: 'query-accent', topic: 'settings', kind: 'query', example: "what's my accent colour?" }
+  { id: 'query-accent', topic: 'settings', kind: 'query', example: "what's my accent colour?" },
+  // Today page widgets and living hero illustration
+  { id: 'query-today-widgets', topic: 'widgets', kind: 'query', example: 'what widgets are on today?' },
+  { id: 'hide-today-widget', topic: 'widgets', kind: 'edit', example: 'hide the score widget' },
+  { id: 'hide-today-widgets-many', topic: 'widgets', kind: 'edit', example: 'hide the gym and mood cards' },
+  { id: 'show-today-widget', topic: 'widgets', kind: 'edit', example: 'show the mood widget' },
+  { id: 'show-all-widgets', topic: 'widgets', kind: 'edit', example: 'show all today widgets' },
+  { id: 'hide-all-widgets', topic: 'widgets', kind: 'edit', example: 'hide all widgets' },
+  { id: 'customize-today', topic: 'widgets', kind: 'action', example: 'customize today' },
+  { id: 'query-hero-art', topic: 'art', kind: 'query', example: "what's today's illustration?" },
+  { id: 'set-hero-art', topic: 'art', kind: 'edit', example: "set today's art to aurora" },
+  { id: 'set-hero-art-aliases', topic: 'art', kind: 'edit', example: 'use the star map animation' },
+  { id: 'switch-hero-art', topic: 'art', kind: 'edit', example: 'switch the animation' },
+  // Jarvis voice and volume
+  { id: 'volume-set', topic: 'voice', kind: 'edit', example: 'set volume to 70' },
+  { id: 'volume-up', topic: 'voice', kind: 'edit', example: 'volume up' },
+  { id: 'volume-down', topic: 'voice', kind: 'edit', example: 'quieter' },
+  { id: 'volume-max', topic: 'voice', kind: 'edit', example: 'max volume' },
+  { id: 'query-volume', topic: 'voice', kind: 'query', example: "what's your volume?" },
+  { id: 'query-voice', topic: 'voice', kind: 'query', example: 'what voice do you use?' },
+  { id: 'voice-british', topic: 'voice', kind: 'edit', example: 'use a British voice' },
+  { id: 'voice-change', topic: 'voice', kind: 'edit', example: 'change your voice' },
+  { id: 'voice-pick', topic: 'voice', kind: 'edit', example: 'use voice Daniel' },
+  { id: 'voice-reset', topic: 'voice', kind: 'edit', example: 'reset your voice' },
+  { id: 'voice-mute', topic: 'voice', kind: 'edit', example: 'be quiet' },
+  { id: 'voice-unmute', topic: 'voice', kind: 'edit', example: 'start talking' }
 ];

@@ -271,7 +271,6 @@ html[data-theme="midnight"] .text-btn.danger, html[data-theme="midnight"] .dange
 .hero-rhythm-copy strong { font-size: 12px; font-weight: 600; }
 .hero-rhythm-pct { font-size: 11.5px; font-weight: 700; color: var(--ink-2); }
 .hero-art { position: relative; z-index: 1; height: 300px; border-radius: 170px 170px 26px 26px; overflow: hidden; border: 6px solid color-mix(in srgb, var(--surface) 74%, transparent); box-shadow: 0 26px 48px -28px rgba(45, 30, 20, .55); transform: rotate(.7deg); background: var(--surface-2); }
-.hero-art img { width: 100%; height: 100%; object-fit: cover; object-position: center 62%; }
 .hero-note { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; align-items: flex-start; gap: 7px; padding: 10px 13px; border-radius: 16px; background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 6px 18px -10px rgba(40, 25, 12, .4); border: 1px solid var(--line); font-family: var(--font-serif); font-style: italic; font-size: 14px; line-height: 1.32; color: var(--ink); }
 .hero-note .icon { color: var(--accent); margin-top: 3px; }
 

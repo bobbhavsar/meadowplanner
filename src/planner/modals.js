@@ -3,9 +3,9 @@ import {
   icon, esc, todayKey, fmtDate, fmtLongDate, fmtMoney, fmtNum, fmtMoneyShort, fmtFileSize, relativeDay, pct, getLevelInfo, timeRange,
   computeStreak, TROPHIES, unlockedTrophies, THEMES, STUDY_SUBJECTS, WORKOUT_TYPES, WORKOUT_DATALIST,
   TASK_CATEGORIES, TASK_RECURRENCE, CATEGORY_META, GOAL_AREAS, EXPENSE_CATEGORIES, BOOK_COLORS, NOTE_COLORS, DECK_COLORS,
-  HABIT_COLORS, HABIT_ICONS
+  HABIT_COLORS, HABIT_ICONS, TODAY_WIDGETS
 } from './core.js';
-import { ring, moodFace, moodMeta, MOODS, catPill } from './views-core.js';
+import { ring, moodFace, moodMeta, MOODS, catPill, todayWidgetListHtml, todayWidgetShownCount } from './views-core.js';
 import { searchPlanner } from './search.js';
 
 export function modalShell(inner, opts = {}) {
@@ -457,6 +457,21 @@ export function modalBig3(state) {
     <div class="big3-pick-summary"><span class="soft-count">${picked.length} of 3 chosen</span><span class="tiny-note">${full ? 'Your Big 3 is full. Tap one to remove it and swap it out.' : 'Tap a to-do to add or remove it.'}</span></div>
     ${tasks.length ? `<div class="big3-pick-list">${list || '<p class="muted small center">All done for now. A clear list is a lovely thing.</p>'}</div>` : `<div class="empty-state"><div class="empty-icon">${icon('todo')}</div><h3>No to-dos yet</h3><p>Add a to-do first, then choose up to three to hold close today.</p></div>`}
     <div class="modal-actions"><button type="button" class="btn btn-primary" data-action="close-modal">Done</button></div>`, { size: 'md' });
+}
+
+/* ---------- Today page widgets ---------- */
+export function modalTodayWidgets(state) {
+  const profile = state?.profile || {};
+  const shown = todayWidgetShownCount(profile);
+  return modalShell(`
+    ${mHead('Make Today yours', 'Today page widgets', 'Choose what shows on your Today page. Turn anything off to hide it, and turn it back on any time. The hero, greeting and quick buttons always stay.')}
+    <div class="today-widget-summary"><span class="soft-count">${shown} of ${TODAY_WIDGETS.length} showing</span><span class="tiny-note">Changes save straight away.</span></div>
+    <div class="today-widget-list">${todayWidgetListHtml(profile)}</div>
+    <div class="modal-actions today-widget-actions">
+      <button type="button" class="btn btn-ghost" data-action="today-widgets-reset" ${shown === TODAY_WIDGETS.length ? 'disabled' : ''}>${icon('restart', 'ic-xs')} Show all</button>
+      <span class="push-left"></span>
+      <button type="button" class="btn btn-primary" data-action="close-modal">Done</button>
+    </div>`, { size: 'md' });
 }
 
 /* ---------- Share week card ---------- */

@@ -5,7 +5,7 @@ import {
   getLevelInfo, computeStreak, unlockedTrophies, todayKey, dateKey, parseDateKey, addDays, startOfWeek, weekKeys,
   fmtDate, fmtLongDate, relativeDay, timeLabel, timeRange, timeToMinutes, minutesToTime, weekWorkouts, workoutVolume,
   pct, fmtNum, fmtFileSize, fmtMoney, clamp, round, uid, kgToDisplay, displayToKg, dueFlashcards, nextRecurringDue, TASK_RECURRENCE,
-  snapshotItems, recordDeletions, reconcileRestoredState
+  snapshotItems, recordDeletions, reconcileRestoredState, HERO_ART_OPTIONS, HERO_ART_IDS, TODAY_WIDGETS, TODAY_WIDGET_IDS
 } from './core.js';
 import { parseQuickCapture, parseWorkoutFile, sampleWorkoutCsv, parseCardImport } from './parsers.js';
 import { renderShell, catPill, MOODS, VIEW_TITLES, moodMeta } from './views-core.js';
@@ -14,7 +14,7 @@ import {
   modalShell, modalQuickAdd, modalTask, modalEvent, modalHabit, modalWorkout, modalImport, modalDeck, modalStudy, modalTimerCustom,
   modalReview, modalGoal, modalGoalProgress, modalBook, modalExpense, modalBudget, modalNote, modalTrophies,
   modalReset, modalConfirm, modalPhoto, modalSearch, searchResultsHtml,
-  modalBill, modalIcsImport, modalBig3, modalWeekCard, modalInstallHelp
+  modalBill, modalIcsImport, modalBig3, modalWeekCard, modalInstallHelp, modalTodayWidgets
 } from './modals.js';
 import { firstSearchResult } from './search.js';
 import { buildCalendarIcs, calendarFileName } from './export-ics.js';
@@ -23,6 +23,8 @@ import { makeWeekCardPreview } from './insights.js';
 import { SOUNDSCAPES, getSoundState, toggleSoundscape, setSoundscapeVolume, pauseSoundscapeForPage, resumeSoundscapeForPage } from './focus-sounds.js';
 import { formatClock } from './views-grow.js';
 import { createJarvis } from './jarvis.js';
+import { mountHeroArt } from './hero-art.js';
+import { dailyScore } from './score.js';
 import { openBookReader, isReaderOpen, inspectPdf, isPdfFile, pdfErrorMessage, titleFromPdfFile } from './book-reader.js';
 import { saveBookPdf, deleteBookPdf, clearBookPdfs, pruneBookPdfs, ensurePdfRoom } from './book-storage.js';
 import {
@@ -54,6 +56,7 @@ const freshUi = () => ({
   deckDraft: null, deckEditing: false, deckImportOpen: false, deckImportText: '',
   resetDraft: { step: 0, wentWell: '', canWait: '', next: '' },
   searchQuery: '',
+  notesFilter: 'all', scoreDay: null, scoreDaySetOn: null,
   review: null, pendingLevelUp: null, pendingFocusDone: null, newPRs: null, modalTrigger: null,
   sync: syncStatus(), syncDraft: { step: 'email', email: '', code: '' }, syncNotice: '', syncBackupAvailable: !!getSyncBackup(),
   modal: null
@@ -99,12 +102,53 @@ function isLightHex(hex) {
   return (0.299 * r + 0.587 * g + 0.114 * b) > 165;
 }
 
+let scoreCountRaf = 0;
+let scoreAnimSig = '';
+function animateScoreNumber() {
+  if (scoreCountRaf) { cancelAnimationFrame(scoreCountRaf); scoreCountRaf = 0; }
+  const el = document.querySelector('[data-score-num]');
+  if (!el) { scoreAnimSig = ''; return; }
+  const card = el.closest('[data-score-card]');
+  const target = Math.max(0, Math.min(100, Number(el.dataset.scoreNum) || 0));
+  const ring = card ? card.querySelector('.score-ring-fill') : null;
+  // Only count up and sweep the ring when the day or score really changed.
+  // A re-render for an unrelated tap keeps the finished dial still.
+  const sig = `${card ? card.dataset.scoreSelected || '' : ''}:${target}`;
+  if (sig === scoreAnimSig) {
+    el.textContent = String(target);
+    if (ring) ring.style.animation = 'none';
+    return;
+  }
+  scoreAnimSig = sig;
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) { el.textContent = String(target); if (ring) ring.style.animation = 'none'; return; }
+  const start = performance.now();
+  const dur = 850;
+  el.textContent = '0';
+  const step = (now) => {
+    const k = Math.min(1, (now - start) / dur);
+    const eased = 1 - Math.pow(1 - k, 3);
+    el.textContent = String(Math.round(target * eased));
+    if (k < 1) scoreCountRaf = requestAnimationFrame(step); else scoreCountRaf = 0;
+  };
+  scoreCountRaf = requestAnimationFrame(step);
+}
+
+function scoreSelectedDay() {
+  const today = todayKey();
+  if (ui.scoreDaySetOn !== today) return today;
+  const k = String(ui.scoreDay || '');
+  return /^\d{4}-\d{2}-\d{2}$/.test(k) && k <= today ? k : today;
+}
+
 function renderApp(opts = {}) {
   const preserveScroll = opts.preserveScroll && !opts.scrollTop;
   const y = window.scrollY;
   const content = renderView(state, ui);
   appEl.innerHTML = renderShell(state, ui, content);
   applyTheme();
+  mountHeroArt();
+  animateScoreNumber();
   document.title = `${VIEW_TITLES[ui.view] || 'Today'} · ${APP_NAME}`;
   if (opts.scrollTop) window.scrollTo(0, 0);
   else if (preserveScroll) window.scrollTo(0, y);
@@ -180,6 +224,14 @@ function renderModal() {
     return;
   }
   document.body.classList.add('modal-open');
+  const prevCard = modalRoot.querySelector('.modal-card');
+  let keepFocus = null, keepScroll = 0;
+  if (prevCard && ui.modal.type === 'today-widgets') {
+    const active = document.activeElement;
+    const list = prevCard.querySelector('.today-widget-list');
+    if (list) keepScroll = list.scrollTop;
+    if (active && prevCard.contains(active)) keepFocus = { action: active.getAttribute('data-action'), widget: active.getAttribute('data-widget') };
+  }
   let html = '';
   const m = ui.modal;
   const payload = m.payload || {};
@@ -197,6 +249,7 @@ function renderModal() {
       case 'bill': html = modalBill(payload.id ? state.bills.find((b) => b.id === payload.id) : null, state.profile.currency); break;
       case 'ics-import': html = modalIcsImport(ui.icsImport); break;
       case 'big3': html = modalBig3(state); break;
+      case 'today-widgets': html = modalTodayWidgets(state); break;
       case 'install-help': html = modalInstallHelp(); break;
       case 'week-card': html = modalWeekCard(ui.weekCard); break;
       case 'study': html = modalStudy(); break;
@@ -225,6 +278,17 @@ function renderModal() {
   if (!html) { ui.modal = null; modalRoot.innerHTML = ''; document.body.classList.remove('modal-open'); return; }
   modalRoot.innerHTML = html;
   bindModalDom();
+  if (ui.modal.type === 'today-widgets') {
+    const list = modalRoot.querySelector('.today-widget-list');
+    if (list) list.scrollTop = keepScroll;
+    if (keepFocus) {
+      let target = null;
+      if (keepFocus.widget) target = modalRoot.querySelector(`.today-widget-list [data-widget="${keepFocus.widget}"]`);
+      if (!target && keepFocus.action) target = modalRoot.querySelector(`.today-widget-actions [data-action="${keepFocus.action}"]:not([disabled])`);
+      if (!target) target = modalRoot.querySelector('.today-widget-actions [data-action="close-modal"]');
+      if (target) { try { target.focus({ preventScroll: true }); } catch { /* noop */ } }
+    }
+  }
 }
 
 function bindModalDom() {
@@ -1221,6 +1285,30 @@ function finishBreathing() {
 /* ============================================================
    ACTIONS
    ============================================================ */
+/** Save a new hidden-widget list, refresh the app and modal, and keep keyboard focus. */
+function applyTodayHidden(nextHidden, message, toastIcon) {
+  const active = document.activeElement;
+  const focusWidget = active && active.getAttribute ? active.getAttribute('data-widget') : null;
+  const focusAction = active && active.getAttribute ? active.getAttribute('data-action') : null;
+  const inSettings = !!(active && active.closest && active.closest('#settings-today-widgets'));
+  const hidden = new Set(Array.isArray(nextHidden) ? nextHidden : []);
+  state.profile.todayHidden = TODAY_WIDGET_IDS.filter((id) => hidden.has(id));
+  state.profile.updatedAt = Date.now();
+  commitLocal();
+  renderApp({ preserveScroll: true });
+  if (ui.modal && ui.modal.type === 'today-widgets') renderModal();
+  if (inSettings) {
+    let target = null;
+    if (focusWidget) target = document.querySelector(`#settings-today-widgets [data-widget="${focusWidget}"]`);
+    if (!target && focusAction === 'today-widgets-reset') {
+      target = document.querySelector('#settings-today-widgets [data-action="today-widgets-reset"]:not([disabled])')
+        || document.querySelector('#settings-today-widgets [data-widget="big3"]');
+    }
+    if (target) { try { target.focus({ preventScroll: true }); } catch { /* noop */ } }
+  }
+  if (message) toast(message, toastIcon);
+}
+
 const actions = {
   nav: (d) => navigate(d.view),
   'close-modal': () => closeModal(),
@@ -1743,6 +1831,73 @@ const actions = {
     toast(n.pinned ? 'Note pinned to the top.' : 'Note unpinned.', 'pin');
   },
   'delete-note': (d) => { dismissModal(); removeWithUndo('notes', d.id, 'Note removed.', 'notes'); },
+  'notes-filter': (d) => {
+    const f = ['all', 'reading', 'pinned'].includes(d.filter) ? d.filter : 'all';
+    if ((ui.notesFilter || 'all') === f) return;
+    ui.notesFilter = f;
+    renderApp({ preserveScroll: true });
+  },
+  'score-select-day': (d) => {
+    const today = todayKey();
+    const k = String(d.date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || k > today) return;
+    if (scoreSelectedDay() === k && ui.scoreDaySetOn === today) return;
+    ui.scoreDay = k; ui.scoreDaySetOn = today;
+    renderApp({ preserveScroll: true });
+  },
+  'score-week': (d) => {
+    const today = todayKey();
+    const selected = scoreSelectedDay();
+    const dir = Number(d.dir) < 0 ? -1 : 1;
+    let next = dateKey(addDays(parseDateKey(selected), 7 * dir));
+    if (next > today) {
+      if (selected === today) return;
+      next = today;
+    }
+    if (next === selected) return;
+    ui.scoreDay = next === today ? null : next;
+    ui.scoreDaySetOn = today;
+    renderApp({ preserveScroll: true });
+  },
+  'score-cheer': () => {
+    const k = scoreSelectedDay();
+    const detail = dailyScore(state, k);
+    const card = document.querySelector('.score-card');
+    if (card) {
+      card.classList.remove('cheering');
+      void card.offsetWidth;
+      card.classList.add('cheering');
+      setTimeout(() => card.classList.remove('cheering'), 950);
+    }
+    toast(`${detail.tier.name} · ${detail.score} out of 100. ${detail.tier.message}`, detail.tier.icon);
+  },
+  'score-jump': () => {
+    const today = todayKey();
+    if (scoreSelectedDay() !== today) {
+      ui.scoreDay = null; ui.scoreDaySetOn = today;
+      renderApp({ preserveScroll: true });
+    }
+    const card = document.querySelector('.score-card');
+    if (!card) return;
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    card.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+    card.classList.remove('cheering');
+    void card.offsetWidth;
+    card.classList.add('cheering');
+    setTimeout(() => card.classList.remove('cheering'), 950);
+  },
+  'score-focus': () => {
+    const t = state.focusTimer;
+    const started = !t.running;
+    if (started) {
+      t.mode = 'focus'; t.countUp = false; t.elapsedSec = 0;
+      t.endsAt = null; t.sessionStart = null;
+      t.remainingSec = 25 * 60;
+      focusTimerToggle();
+    }
+    navigate('study');
+    toast(started ? 'Your 25-minute focus session is running. You’ve got this.' : 'A focus session is already running — keep going.', 'play');
+  },
 
   /* weekly reset */
   'reset-back': () => {
@@ -1766,6 +1921,37 @@ const actions = {
   },
   'accent-select': (d) => { state.profile.accent = d.accent || ''; state.profile.updatedAt = Date.now(); commitLocal(); renderApp({ preserveScroll: true }); },
   'accent-reset': () => { state.profile.accent = ''; state.profile.updatedAt = Date.now(); commitLocal(); renderApp({ preserveScroll: true }); },
+  'hero-art-select': (d) => {
+    const opt = HERO_ART_OPTIONS.find((o) => o.id === d.art);
+    if (!opt) return;
+    if ((state.profile.heroArt || 'meadow') === opt.id) return;
+    state.profile.heroArt = opt.id;
+    state.profile.updatedAt = Date.now();
+    commitLocal(); renderApp({ preserveScroll: true });
+    toast(`${opt.name} is now your Today illustration.`, opt.icon);
+  },
+  'hero-art-cycle': () => {
+    const cur = HERO_ART_IDS.includes(state.profile.heroArt) ? state.profile.heroArt : 'meadow';
+    const next = HERO_ART_OPTIONS[(HERO_ART_OPTIONS.findIndex((o) => o.id === cur) + 1) % HERO_ART_OPTIONS.length];
+    state.profile.heroArt = next.id;
+    state.profile.updatedAt = Date.now();
+    commitLocal(); renderApp({ preserveScroll: true });
+    toast(`Today illustration: ${next.name}. Change it any time in Settings.`, next.icon);
+  },
+  'open-today-widgets': () => openModal({ type: 'today-widgets' }),
+  'today-widget-toggle': (d) => {
+    const id = String(d.widget || '');
+    const widget = TODAY_WIDGETS.find((w) => w.id === id);
+    if (!widget) return;
+    const hidden = new Set(Array.isArray(state.profile.todayHidden) ? state.profile.todayHidden : []);
+    const turningOn = hidden.has(id);
+    if (turningOn) hidden.delete(id); else hidden.add(id);
+    applyTodayHidden([...hidden], turningOn ? `${widget.name} is back on Today.` : `${widget.name} hidden from Today.`, widget.icon);
+  },
+  'today-widgets-reset': () => {
+    const hadHidden = Array.isArray(state.profile.todayHidden) && state.profile.todayHidden.length > 0;
+    applyTodayHidden([], hadHidden ? 'All Today widgets are showing again.' : '', 'sparkle');
+  },
   'bg-upload': () => document.getElementById('bg-file-input')?.click(),
   'bg-remove': () => { state.profile.background = ''; state.profile.updatedAt = Date.now(); commitLocal(); renderApp({ preserveScroll: true }); toast('Background photo removed.', 'image'); },
   'export-data': () => {

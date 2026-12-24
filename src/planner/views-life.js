@@ -2,9 +2,11 @@
 import {
   icon, esc, todayKey, dateKey, addDays, parseDateKey, fmtDate, fmtLongDate, fmtMonthYear, relativeDay, pct,
   fmtNum, fmtFileSize, fmtMoney, fmtMoneyShort, monthExpenses, monthKey, GOAL_AREAS, EXPENSE_CATEGORIES, BOOK_COLORS,
-  THEMES, ACCENT_PRESETS, currencySymbol, daysInMonth, billsTotal, billDueInfo, monthSpendingForecast
+  THEMES, ACCENT_PRESETS, currencySymbol, daysInMonth, billsTotal, billDueInfo, monthSpendingForecast,
+  HERO_ART_OPTIONS, HERO_ART_IDS, TODAY_WIDGETS
 } from './core.js';
-import { pageHead, emptyState, moodFace, MOODS, moodMeta, catPill } from './views-core.js';
+import { pageHead, emptyState, moodFace, MOODS, moodMeta, catPill, todayWidgetListHtml, todayWidgetShownCount } from './views-core.js';
+import { heroArtPreviewSvg } from './hero-art.js';
 
 const JOURNAL_PROMPTS = [
   'What made today feel lighter?',
@@ -337,24 +339,114 @@ function noteDateKey(n) {
 
 export function renderNotes(state, ui) {
   const notes = [...(state.notes || [])].sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (noteTime(b) - noteTime(a)));
-  const cards = notes.map((n) => {
-    const linkedBook = n.bookId ? (state.books || []).find((b) => b.id === n.bookId) : null;
-    const pageNum = Math.max(1, Math.round(Number(n.bookPage) || 1));
-    const canJump = !!(linkedBook && linkedBook.pdf);
-    return `<article class="note-card" style="--note:${n.color || '#f4efe7'}">
-      <div class="note-top"><span class="note-pin ${n.pinned ? 'on' : ''}">${n.pinned ? `${icon('pin', 'ic-xs')} Pinned` : 'Note'}</span><button class="icon-btn xs" data-action="toggle-pin" data-id="${esc(n.id)}" aria-label="${n.pinned ? 'Unpin note' : 'Pin note'}">${icon('pin', 'ic-xs')}</button></div>
-      ${n.bookId ? `<div class="note-book-tag">${icon('bookOpen', 'ic-xs')}<span>${esc(n.bookTitle || 'Reading note')}${n.bookPage ? ` · p. ${esc(n.bookPage)}` : ''}</span></div>` : ''}
+  const readingNotes = notes.filter((n) => n.bookId);
+  const otherNotes = notes.filter((n) => !n.bookId);
+  const pinnedNotes = notes.filter((n) => n.pinned);
+  const filter = ['all', 'reading', 'pinned'].includes(ui.notesFilter) ? ui.notesFilter : 'all';
+  const plural = (n) => `${n} note${n === 1 ? '' : 's'}`;
+
+  const regularCard = (n) => `<article class="note-card ${n.pinned ? 'pinned' : ''}" style="--note:${n.color || '#f4efe7'}">
+      <div class="note-top"><span class="note-pin ${n.pinned ? 'on' : ''}">${n.pinned ? `${icon('pin', 'ic-xs')} Pinned` : 'Note'}</span><button type="button" class="icon-btn xs" data-action="toggle-pin" data-id="${esc(n.id)}" aria-label="${n.pinned ? 'Unpin note' : 'Pin note'}">${icon('pin', 'ic-xs')}</button></div>
       <button class="note-open" data-action="edit-note" data-id="${esc(n.id)}">
         <h3 class="serif">${esc(n.title || 'Untitled note')}</h3>
         <p>${esc(n.body || 'Nothing written here yet.')}</p>
       </button>
-      <div class="note-foot"><span>${esc(fmtDate(noteDateKey(n), { month: 'short', day: 'numeric' }))}</span><span class="note-foot-actions">${canJump ? `<button class="text-btn" data-action="read-book" data-id="${esc(linkedBook.id)}" data-page="${pageNum}" title="Open this page in the reader">${icon('bookOpen', 'ic-xs')} Read p. ${pageNum}</button>` : ''}<button class="text-btn" data-action="edit-note" data-id="${esc(n.id)}">Open ${icon('arrowRight', 'ic-xs')}</button></span></div>
+      <div class="note-foot"><span>${esc(fmtDate(noteDateKey(n), { month: 'short', day: 'numeric' }))}</span><span class="note-foot-actions"><button type="button" class="text-btn" data-action="edit-note" data-id="${esc(n.id)}">Open ${icon('arrowRight', 'ic-xs')}</button></span></div>
     </article>`;
-  }).join('');
+
+  const readingCard = (n) => {
+    const linkedBook = n.bookId ? (state.books || []).find((b) => b.id === n.bookId) : null;
+    const pageNum = Math.max(1, Math.round(Number(n.bookPage) || 1));
+    const canJump = !!(linkedBook && linkedBook.pdf);
+    const bookTitle = n.bookTitle || linkedBook?.title || 'Reading note';
+    const bookColor = linkedBook?.color || '#5d9284';
+    const rawTitle = String(n.title || '').trim();
+    const autoTitle = !rawTitle || (rawTitle.toLowerCase().startsWith(bookTitle.toLowerCase()) && /p\.\s*\d+/i.test(rawTitle));
+    const customTitle = autoTitle ? '' : rawTitle;
+    const author = linkedBook?.author || '';
+    return `<article class="note-card reading ${n.pinned ? 'pinned' : ''}" style="--note:${n.color || '#f4efe7'};--book:${bookColor}">
+      <div class="note-reading-head">
+        <span class="reading-kicker">${icon('bookOpen', 'ic-xs')} Reading note</span>
+        <span class="note-reading-actions">${n.pinned ? `<span class="note-pin on">${icon('pin', 'ic-xs')} Pinned</span>` : ''}<button type="button" class="icon-btn xs" data-action="toggle-pin" data-id="${esc(n.id)}" aria-label="${n.pinned ? 'Unpin note' : 'Pin note'}">${icon('pin', 'ic-xs')}</button></span>
+      </div>
+      <button class="note-open reading-open" data-action="edit-note" data-id="${esc(n.id)}">
+        <span class="reading-source">
+          <span class="reading-cover" aria-hidden="true">${icon('bookOpen', 'ic-sm')}</span>
+          <span class="reading-source-text"><strong class="serif">${esc(bookTitle)}</strong><small>${author ? esc(author) : 'Saved while reading'}</small></span>
+          ${n.bookPage ? `<span class="reading-page-badge">p. ${esc(n.bookPage)}</span>` : ''}
+        </span>
+        ${customTitle ? `<h3 class="serif">${esc(customTitle)}</h3>` : ''}
+        <p class="reading-body">${esc(n.body || 'Nothing written here yet.')}</p>
+      </button>
+      <div class="note-foot">
+        <span>${esc(fmtDate(noteDateKey(n), { month: 'short', day: 'numeric' }))}</span>
+        <span class="note-foot-actions">
+          ${canJump ? `<button type="button" class="text-btn reading-jump" data-action="read-book" data-id="${esc(linkedBook.id)}" data-page="${pageNum}" title="Open this page in the reader">${icon('bookOpen', 'ic-xs')} Read p. ${pageNum}</button>` : ''}
+          <button type="button" class="text-btn" data-action="edit-note" data-id="${esc(n.id)}">Open ${icon('arrowRight', 'ic-xs')}</button>
+        </span>
+      </div>
+    </article>`;
+  };
+
+  const readingSection = (list) => `<section class="notes-section reading-section">
+      <div class="notes-section-head">
+        <div><span class="eyebrow">${icon('bookOpen', 'ic-xs')} From your books</span><h2 class="serif">Reading notes</h2></div>
+        <span class="soft-count">${plural(list.length)} · saved with their page</span>
+      </div>
+      <div class="notes-reading-grid">${list.map(readingCard).join('')}</div>
+    </section>`;
+  const otherSection = (list, title = 'Other notes') => `<section class="notes-section">
+      <div class="notes-section-head">
+        <div><span class="eyebrow">${icon('notes', 'ic-xs')} For keeping track</span><h2 class="serif">${esc(title)}</h2></div>
+        <span class="soft-count">${plural(list.length)}</span>
+      </div>
+      <div class="notes-grid">${list.map(regularCard).join('')}</div>
+    </section>`;
+  const readingEmpty = `<section class="notes-section reading-section">
+      <div class="card notes-reading-empty">
+        <span class="notes-empty-ico">${icon('bookOpen', 'ic-md')}</span>
+        <div><strong>Your reading notes will live here, in bigger type.</strong><p>Open a book or PDF, tap Note while you read, and it lands here with the page it came from — easy to reread and remember.</p></div>
+        <button type="button" class="btn btn-soft btn-sm" data-action="nav" data-view="books">${icon('books', 'ic-sm')} Open books</button>
+      </div>
+    </section>`;
+
+  const readingTeaser = `<div class="card notes-reading-teaser">
+      <span class="notes-teaser-ico">${icon('bookOpen', 'ic-sm')}</span>
+      <p><strong>Reading notes will live here, bigger.</strong> Tap <em>Note</em> in a book or PDF to keep one with its page.</p>
+      <button type="button" class="btn btn-soft btn-sm" data-action="nav" data-view="books">${icon('books', 'ic-sm')} Open books</button>
+    </div>`;
+
+  let body = '';
+  if (!notes.length) {
+    body = `<div class="card">${emptyState('notes', 'A blank note, if you need one', 'Jot down a gift idea, a quote you liked, or a list of things that made you laugh.', 'Write a note', 'add-note')}</div>`;
+  } else if (filter === 'reading') {
+    body = readingNotes.length ? readingSection(readingNotes) : readingEmpty;
+  } else if (filter === 'pinned') {
+    if (!pinnedNotes.length) {
+      body = `<div class="card">${emptyState('pin', 'Nothing pinned yet', 'Pin a note and it sits at the top of your list, ready when you come back.', '', '')}</div>`;
+    } else {
+      const pinReading = pinnedNotes.filter((n) => n.bookId);
+      const pinOther = pinnedNotes.filter((n) => !n.bookId);
+      body = `${pinReading.length ? readingSection(pinReading) : ''}${pinOther.length ? otherSection(pinOther, 'Pinned notes') : ''}`;
+    }
+  } else {
+    body = `${readingNotes.length ? readingSection(readingNotes) : readingTeaser}${otherNotes.length ? otherSection(otherNotes) : ''}`;
+  }
+
+  const filterBtn = (id, label, count, ic) => `<button type="button" class="note-filter ${filter === id ? 'active' : ''}" data-action="notes-filter" data-filter="${id}" aria-pressed="${filter === id}">${icon(ic, 'ic-xs')} <span>${label}</span><em>${count}</em></button>`;
+
   return `<div class="view-wrap notes-view">
-    ${pageHead('For keeping track of things', 'Notes', 'Little lists, ideas and half-formed thoughts. Notes from your books land here too, saved with their page.',
+    ${pageHead('For keeping track of things', 'Notes', 'Little lists, ideas and half-formed thoughts. Notes from your books land here too, bigger and saved with their page.',
       `<button class="btn btn-primary btn-sm" data-action="add-note">${icon('plus', 'ic-sm')} New note</button>`)}
-    ${notes.length ? `<div class="notes-grid">${cards}</div>` : `<div class="card">${emptyState('notes', 'A blank note, if you need one', 'Jot down a gift idea, a quote you liked, or a list of things that made you laugh.', 'Write a note', 'add-note')}</div>`}
+    ${notes.length ? `<div class="notes-toolbar">
+      <div class="note-filters" role="group" aria-label="Filter notes">
+        ${filterBtn('all', 'All notes', notes.length, 'notes')}
+        ${filterBtn('reading', 'Reading notes', readingNotes.length, 'bookOpen')}
+        ${filterBtn('pinned', 'Pinned', pinnedNotes.length, 'pin')}
+      </div>
+      <span class="notes-count">${plural(notes.length)}${readingNotes.length ? ` · ${readingNotes.length} from books` : ''}</span>
+    </div>` : ''}
+    ${body}
   </div>`;
 }
 
@@ -413,6 +505,8 @@ export function renderSettings(state, ui) {
   const cur = p.currency || 'USD';
   const theme = THEMES.find((t) => t.id === p.theme) || THEMES[0];
   const accent = p.accent || theme.accent;
+  const artId = HERO_ART_IDS.includes(p.heroArt) ? p.heroArt : 'meadow';
+  const shownWidgets = todayWidgetShownCount(p);
   return `<div class="view-wrap settings-view">
     ${pageHead('Make it feel like your room', 'Settings', 'Your planner, your pace. Choose how Meadow looks, set your weekly rhythms and keep your data safe.')}
     <div class="settings-grid">
@@ -463,6 +557,30 @@ export function renderSettings(state, ui) {
         </div>
       </section>
 
+      <section class="card settings-card span-2 hero-art-settings" id="settings-hero-art">
+        <div class="settings-head"><span class="settings-ico">${icon('image')}</span><div><h2>Today illustration</h2><p>Pick the living art that sits at the top of your Today page. Each one moves, reacts to your pointer and works offline.</p></div></div>
+        <div class="hero-art-options" role="group" aria-label="Today illustration">
+          ${HERO_ART_OPTIONS.map((o) => `<button type="button" class="hero-art-option ${o.id === artId ? 'active' : ''}" data-action="hero-art-select" data-art="${o.id}" aria-pressed="${o.id === artId}">
+            <span class="hero-art-thumb">${heroArtPreviewSvg(o.id)}${o.id === artId ? `<em class="hero-art-check">${icon('check', 'ic-xs')}</em>` : ''}</span>
+            <span class="hero-art-option-copy"><strong>${icon(o.icon, 'ic-xs')} ${esc(o.name)}</strong><small>${esc(o.hint)}</small></span>
+          </button>`).join('')}
+        </div>
+        <p class="tiny-note">${icon('sparkle', 'ic-xs')} Your pick is saved to your profile and synced. With reduced motion turned on, the art shows a calm still picture.</p>
+      </section>
+
+      <section class="card settings-card span-2 today-widgets-settings" id="settings-today-widgets">
+        <div class="settings-head">
+          <span class="settings-ico">${icon('settings')}</span>
+          <div><h2>Today page widgets</h2><p>Choose what shows below the hero on Today. Hide what you do not use, and bring it back any time. Your choices save and sync.</p></div>
+          <span class="soft-count">${shownWidgets} of ${TODAY_WIDGETS.length} showing</span>
+        </div>
+        <div class="today-widget-list settings-list">${todayWidgetListHtml(p)}</div>
+        <div class="today-widget-footer">
+          <button type="button" class="btn btn-soft btn-sm" data-action="today-widgets-reset" ${shownWidgets === TODAY_WIDGETS.length ? 'disabled' : ''}>${icon('restart', 'ic-sm')} Show all widgets</button>
+          <span class="tiny-note">${icon('sparkle', 'ic-xs')} The hero, greeting and quick buttons always stay.</span>
+        </div>
+      </section>
+
       <section class="card settings-card span-2 install-card" id="settings-install">
         <div class="settings-head"><span class="settings-ico">${icon('download')}</span><div><h2>Take Meadow with you</h2><p>Install the app for a full-screen window, a home-screen icon and offline access to your planner.</p></div></div>
         <div class="install-row">
@@ -493,6 +611,8 @@ export function renderSettings(state, ui) {
           <div><strong>${icon('search', 'ic-xs')} Search & shortcuts</strong><p>Use the Search button in the top bar, or press Ctrl+K (Cmd+K on Mac) or / to search everything at once. Press Enter to open the first match, or add what you typed as a new to-do or event straight from the search box.</p></div>
           <div><strong>${icon('calendar', 'ic-xs')} Calendar files</strong><p>Export calendar (.ics) saves your events as a file for Apple Calendar, Google Calendar or Outlook. Import calendar (.ics) brings events from another calendar into Meadow. Importing is a one-time copy; later changes in the other app do not sync back, and recurring events are added once.</p></div>
           <div><strong>${icon('chart', 'ic-xs')} Insights &amp; week card</strong><p>The Insights page shows your week in habits, focus, movement, mood, reading and money. Share week card makes a PNG image and a text summary you can post or send. Nothing leaves your device until you share it.</p></div>
+          <div><strong>${icon('sparkle', 'ic-xs')} Daily score &amp; living art</strong><p>Today shows a productivity score out of 100 built from focus, movement, habits, to-dos, reading and reflection. Tap a day in the week strip to look back, or tap the ring for a cheer. Choose your Today illustration in Today illustration and switch it any time. The animation fills the hero with your greeting on top; the name and Switch button sit in the top-right corner.</p></div>
+          <div><strong>${icon('settings', 'ic-xs')} Today widgets</strong><p>Open Customize in the hero or Settings → Today page widgets to choose what appears below the hero: Big 3, productivity score, schedule, rituals, garden, gym, focus, to-dos and mood. Hidden widgets can be turned back on, or restored with Show all widgets.</p></div>
           <div><strong>${icon('receipt', 'ic-xs')} Bills &amp; forecast</strong><p>Money → Bills &amp; subscriptions keeps rent and monthly subscriptions in one list. Tick each bill off when it is paid. The spending forecast estimates your month-end total from your pace so far.</p></div>
           <div><strong>${icon('gym', 'ic-xs')} Uploading workouts</strong><p>Gym → Upload workouts accepts CSV exports from Hevy or Strong, a spreadsheet CSV with columns like Date, Workout Name, Exercise Name, Set Order, Weight, Reps, plus JSON or plain text such as “Bench Press 3x8 60kg”.</p></div>
           <div><strong>${icon('sparkle', 'ic-xs')} Quick capture</strong><p>Type things the way you would say them: “study bio tomorrow at 4pm #study !high” sets the date, time, category and priority for you.</p></div>

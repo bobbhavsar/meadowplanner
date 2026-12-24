@@ -1,10 +1,14 @@
 // Meadow Planner — Jarvis assistant runtime: chat panel, voice input, spoken replies and undo.
 import { icon, esc } from './core.js';
 import { processAssistantText, stripWake } from './jarvis-engine.js';
+import {
+  DEFAULT_VOLUME, DEFAULT_VOICE_URI, buildJarvisUtterance, englishVoices, findVoiceByKey,
+  normalizePrefs, normalizeVolume, parseVoiceCommand, pickJarvisVoice, voiceKey
+} from './jarvis-voice.js';
 
 const PREFS_KEY = 'meadow_jarvis_prefs_v1';
 const DEFAULT_PLACEHOLDER = 'Ask Jarvis or tell it what to do…';
-const DEFAULT_HINT = 'Try “brief me”, “what should I do next?”, “spent $12 on lunch” or “help with money” — or tap the mic.';
+const DEFAULT_HINT = 'Try “brief me”, “hide the score widget”, “set volume to 70” or “help” — or tap the mic.';
 
 function loadPrefs() {
   try { return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') || {}; } catch { return {}; }
@@ -20,7 +24,7 @@ function fingerprint(value) {
   return `${str.length}:${(h >>> 0).toString(16)}`;
 }
 
-const WELCOME = 'At your service. Tell me what to add, change, log or ask, and I will do it.\nTip: tap the glowing logo to talk straight away. Tap “Jarvis” to open this chat. Type below anytime. Say things your own way — I will work to understand.\nTry “brief me”, “what should I do next?” or “spent $12 on lunch”. Ask “help” or “help with money” to see everything I can do.';
+const WELCOME = 'At your service. I speak with a calm British AI-butler voice; set my voice and volume in the bar above, or say “volume 70” or “change your voice”.\nTell me what to add, change, log or ask, and I will do it. Tap the glowing logo to talk straight away, or tap “Jarvis” to open this chat.\nTry “brief me”, “hide the score widget”, “switch the animation” or “spent $12 on lunch”. Ask “help” for everything, or “help with today” for Today widgets and art.';
 
 export function createJarvis(ctx) {
   const doc = document;
@@ -29,15 +33,16 @@ export function createJarvis(ctx) {
 
   const speechSupported = typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
   const SR = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition || null) : null;
-  const prefs = loadPrefs();
-  if (typeof prefs.voice !== 'boolean') prefs.voice = true;
+  const prefs = normalizePrefs(loadPrefs());
 
   const chips = [
     'Brief me',
     'What should I do next?',
     'Add task study biology tomorrow at 5pm',
     'How much did I spend today?',
-    'Quiz me'
+    'Quiz me',
+    'Customize today',
+    'Switch the animation'
   ];
 
   root.innerHTML = `
@@ -56,6 +61,17 @@ export function createJarvis(ctx) {
           <button type="button" class="jarvis-icon-btn" data-jarvis="voice" aria-pressed="true" aria-label="Mute spoken replies" title="Spoken replies">${icon('volume', 'ic-sm')}</button>
           <button type="button" class="jarvis-icon-btn" data-jarvis="close" aria-label="Close assistant">${icon('close', 'ic-sm')}</button>
         </header>
+        <div class="jarvis-voice-bar" role="group" aria-label="Jarvis voice and volume">
+          <label class="jarvis-voice-field">
+            <span class="jarvis-voice-label">${icon('sparkle', 'ic-xs')} Voice</span>
+            <select class="jarvis-voice-select" data-jarvis="voice-pick" aria-label="Jarvis voice"></select>
+          </label>
+          <label class="jarvis-volume-field">
+            <span class="jarvis-voice-label">Volume</span>
+            <input class="jarvis-volume-range" type="range" min="0" max="100" step="1" value="${prefs.volume}" data-jarvis="volume" aria-label="Jarvis volume">
+            <output class="jarvis-volume-out" data-jarvis="volume-out">${prefs.volume}%</output>
+          </label>
+        </div>
         <div class="jarvis-log" role="log" aria-live="polite" aria-label="Conversation"></div>
         <div class="jarvis-chips" aria-label="Example requests">
           ${chips.map((t) => `<button type="button" class="jarvis-chip" data-jarvis="chip" data-text="${esc(t)}">${esc(t)}</button>`).join('')}
@@ -77,6 +93,9 @@ export function createJarvis(ctx) {
   const formEl = root.querySelector('.jarvis-form');
   const micBtn = root.querySelector('.jarvis-mic');
   const voiceBtn = root.querySelector('[data-jarvis="voice"]');
+  const voiceSelect = root.querySelector('[data-jarvis="voice-pick"]');
+  const volumeInput = root.querySelector('[data-jarvis="volume"]');
+  const volumeOut = root.querySelector('[data-jarvis="volume-out"]');
   const hintEl = root.querySelector('.jarvis-hint');
 
   let messages = [];
@@ -87,15 +106,47 @@ export function createJarvis(ctx) {
   let micBase = '';
   let recognizeToken = 0;
 
+  function currentVoices() {
+    try { return speechSupported && typeof window.speechSynthesis.getVoices === 'function' ? window.speechSynthesis.getVoices() : []; } catch { return []; }
+  }
+  function voiceAudible() { return !!prefs.voice && prefs.volume > 0; }
+  function applyPrefs(next) {
+    Object.assign(prefs, normalizePrefs(next));
+    savePrefs(prefs);
+    renderVoiceBtn();
+    renderVoiceControls();
+  }
   function renderVoiceBtn() {
-    voiceBtn.innerHTML = icon(prefs.voice ? 'volume' : 'volumeOff', 'ic-sm');
-    voiceBtn.setAttribute('aria-pressed', String(!!prefs.voice));
-    voiceBtn.setAttribute('aria-label', prefs.voice ? 'Mute spoken replies' : 'Turn on spoken replies');
-    voiceBtn.title = prefs.voice ? 'Spoken replies on' : 'Spoken replies off';
+    const on = voiceAudible();
+    voiceBtn.innerHTML = icon(on ? 'volume' : 'volumeOff', 'ic-sm');
+    voiceBtn.setAttribute('aria-pressed', String(on));
+    voiceBtn.setAttribute('aria-label', on ? 'Mute spoken replies' : 'Turn on spoken replies');
+    voiceBtn.title = on ? `Spoken replies on · ${prefs.volume}% volume` : prefs.voice ? 'Volume is zero — raise it to hear replies' : 'Spoken replies off';
     if (!speechSupported) {
       voiceBtn.disabled = true;
       voiceBtn.title = 'Spoken replies are not supported in this browser';
     }
+  }
+  function renderVoiceControls() {
+    if (!voiceSelect || !volumeInput || !volumeOut) return;
+    const list = englishVoices(currentVoices());
+    const current = prefs.voiceURI || DEFAULT_VOICE_URI;
+    const opts = [`<option value="${DEFAULT_VOICE_URI}">Auto · JARVIS</option>`];
+    let found = current === DEFAULT_VOICE_URI;
+    for (const v of list) {
+      const key = voiceKey(v);
+      if (key === current) found = true;
+      opts.push(`<option value="${esc(key)}">${esc(v.name)}${v.lang ? ` · ${esc(v.lang)}` : ''}</option>`);
+    }
+    if (!found) opts.push(`<option value="${esc(current)}">${esc(prefs.voiceName || 'Saved voice')} (not available here)</option>`);
+    voiceSelect.innerHTML = opts.join('');
+    voiceSelect.value = current;
+    if (voiceSelect.value !== current) voiceSelect.value = DEFAULT_VOICE_URI;
+    voiceSelect.disabled = !speechSupported || !list.length;
+    voiceSelect.title = list.length ? 'Auto picks the closest British male voice for JARVIS. Choose any English voice to override.' : 'No English voices are loaded yet. Auto uses the system voice with the JARVIS pitch and pace.';
+    volumeInput.value = String(prefs.volume);
+    volumeInput.disabled = !speechSupported;
+    volumeOut.textContent = `${prefs.volume}%`;
   }
   function updateListeningUi() {
     layer.classList.toggle('is-listening', listening);
@@ -111,14 +162,23 @@ export function createJarvis(ctx) {
     try { if (speechSupported) window.speechSynthesis.cancel(); } catch { /* ignore */ }
   }
   function speak(text) {
-    if (!prefs.voice || !speechSupported) return;
-    const clean = String(text || '').replace(/[•“”]/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!clean) return;
+    if (!voiceAudible() || !speechSupported) return;
+    const config = buildJarvisUtterance(text, prefs.volume);
+    if (!config.text) return;
     try {
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(clean.length > 600 ? `${clean.slice(0, 600)}…` : clean);
-      u.lang = 'en-US'; u.rate = 1.03; u.pitch = 1;
-      window.speechSynthesis.speak(u);
+      const synth = window.speechSynthesis;
+      synth.cancel();
+      const u = new SpeechSynthesisUtterance(config.text);
+      u.lang = config.lang;
+      u.rate = config.rate;
+      u.pitch = config.pitch;
+      u.volume = config.volume;
+      const voice = pickJarvisVoice(currentVoices(), prefs.voiceURI);
+      if (voice) {
+        u.voice = voice;
+        if (voice.lang) u.lang = voice.lang;
+      }
+      synth.speak(u);
     } catch { /* ignore */ }
   }
 
@@ -206,6 +266,15 @@ export function createJarvis(ctx) {
     pushJarvis(last.text);
   }
 
+  function handleVoiceCommand(raw) {
+    const res = parseVoiceCommand(raw, prefs, currentVoices());
+    if (!res) return false;
+    applyPrefs(res.prefs || prefs);
+    const silent = !voiceAudible() || res.silent === true;
+    notify(res.reply, { silent });
+    return true;
+  }
+
   function submitText(raw, opts = {}) {
     const text = String(raw || '').trim();
     if (!text) return;
@@ -226,18 +295,20 @@ export function createJarvis(ctx) {
     }
     if (/^(?:be quiet|quiet|silence|stop talking|mute|mute yourself|turn (?:your )?voice off|voice off|no talking|shush)$/.test(stripped)) {
       if (prefs.voice) {
-        prefs.voice = false; savePrefs(prefs); renderVoiceBtn(); stopSpeaking();
+        applyPrefs({ ...prefs, voice: false }); stopSpeaking();
         pushJarvis('Spoken replies are off. Say “start talking” or tap the speaker icon to turn them back on.', { silent: true });
       } else pushJarvis('Spoken replies are already off.', { silent: true });
       return;
     }
     if (/^(?:unmute|start talking|speak(?: to me)?|turn (?:your )?voice on|voice on|spoken replies on)$/.test(stripped)) {
-      if (!prefs.voice) {
-        prefs.voice = true; savePrefs(prefs); renderVoiceBtn();
-        pushJarvis('Spoken replies are on.');
+      if (!prefs.voice || prefs.volume <= 0) {
+        const vol = prefs.volume > 0 ? prefs.volume : DEFAULT_VOLUME;
+        applyPrefs({ ...prefs, voice: true, volume: vol });
+        pushJarvis(`Spoken replies are on at ${vol} percent.`);
       } else pushJarvis('Spoken replies are already on.');
       return;
     }
+    if (handleVoiceCommand(stripped)) return;
     if (/^(?:clear (?:the )?(?:chat|conversation|history|messages)|reset (?:the )?(?:chat|conversation)|new conversation|start (?:a )?new conversation|fresh start)$/.test(stripped)) {
       messages = []; pending = null; renderLog();
       pushJarvis('Fresh start. What can I do for you?');
@@ -256,7 +327,11 @@ export function createJarvis(ctx) {
       startReview: (id) => { if (ctx.startReview) ctx.startReview(id); },
       exportData: () => { if (ctx.exportData) ctx.exportData(); },
       openReset: () => { if (ctx.openReset) ctx.openReset(); },
-      exportCalendar: () => { if (ctx.exportCalendar) ctx.exportCalendar(); }
+      exportCalendar: () => { if (ctx.exportCalendar) ctx.exportCalendar(); },
+      openTodayWidgets: () => {
+        if (ctx.getUi && ctx.getUi().view !== 'today' && ctx.navigate) ctx.navigate('today');
+        if (ctx.openModal) ctx.openModal({ type: 'today-widgets' });
+      }
     };
     let entry;
     try {
@@ -408,10 +483,9 @@ export function createJarvis(ctx) {
   }
   function toggleVoice() {
     if (!speechSupported) { pushJarvis('Spoken replies are not available in this browser. You can still chat by text.'); return; }
-    prefs.voice = !prefs.voice;
-    savePrefs(prefs);
-    renderVoiceBtn();
-    if (!prefs.voice) stopSpeaking();
+    const turningOn = !prefs.voice || prefs.volume <= 0;
+    applyPrefs({ ...prefs, voice: turningOn, volume: turningOn && prefs.volume <= 0 ? DEFAULT_VOLUME : prefs.volume });
+    if (!turningOn) stopSpeaking();
   }
 
   root.addEventListener('click', (e) => {
@@ -428,6 +502,32 @@ export function createJarvis(ctx) {
     else if (act === 'chip') submitText(el.dataset.text || '');
   });
   formEl.addEventListener('submit', (e) => { e.preventDefault(); submitText(inputEl.value); });
+  if (voiceSelect) voiceSelect.addEventListener('change', () => {
+    const uri = voiceSelect.value || DEFAULT_VOICE_URI;
+    const chosen = findVoiceByKey(currentVoices(), uri);
+    applyPrefs({ ...prefs, voiceURI: uri, voiceName: chosen ? chosen.name : '', voice: true, volume: prefs.volume > 0 ? prefs.volume : DEFAULT_VOLUME });
+    speak('At your service. This is how I sound.');
+  });
+  if (volumeInput) {
+    volumeInput.addEventListener('input', () => {
+      const v = normalizeVolume(volumeInput.value);
+      prefs.volume = v;
+      if (v > 0) prefs.voice = true;
+      if (volumeOut) volumeOut.textContent = `${v}%`;
+      savePrefs(prefs);
+      renderVoiceBtn();
+    });
+    volumeInput.addEventListener('change', () => { savePrefs(prefs); });
+  }
+  if (speechSupported) {
+    const synth = window.speechSynthesis;
+    try { if (typeof synth.getVoices === 'function') synth.getVoices(); } catch { /* ignore */ }
+    const refreshVoices = () => renderVoiceControls();
+    try {
+      if (typeof synth.addEventListener === 'function') synth.addEventListener('voiceschanged', refreshVoices);
+      else synth.onvoiceschanged = refreshVoices;
+    } catch { /* ignore */ }
+  }
   // Capture phase: if a modal is open, Escape belongs to the modal. The chat stays open.
   doc.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || e.defaultPrevented) return;
@@ -436,7 +536,9 @@ export function createJarvis(ctx) {
     else if (listening) stopListening();
   }, true);
 
+  savePrefs(prefs);
   renderVoiceBtn();
+  renderVoiceControls();
   updateListeningUi();
   renderLog();
 
@@ -448,6 +550,7 @@ export function createJarvis(ctx) {
     submit: submitText,
     clearHistory: () => { messages = []; pending = null; renderLog(); },
     get isOpen() { return isOpen; },
-    get isListening() { return listening; }
+    get isListening() { return listening; },
+    get voicePrefs() { return { ...prefs }; }
   };
 }

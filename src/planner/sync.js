@@ -138,7 +138,7 @@ const SAMPLE_IDS = {
   books: ['b-overstory', 'b-braiding', 'b-atomic', 'b-piranesi'],
   expenses: ['x-1', 'x-2', 'x-3', 'x-4', 'x-5', 'x-6', 'x-7', 'x-8', 'x-9'],
   bills: ['bill-phone', 'bill-music', 'bill-gym'],
-  notes: ['n-1', 'n-2', 'n-3']
+  notes: ['n-1', 'n-2', 'n-3', 'n-reading-1', 'n-reading-2']
 };
 const SAMPLE_KEY = { task: 'tasks', habit: 'habits', workout: 'workouts', study: 'studySessions', deck: 'decks', bill: 'bills' };
 

@@ -4,7 +4,8 @@ import {
   fmtDate, fmtLongDate, relativeDay, timeLabel, minutesToTime, timeToMinutes, pct, fmtNum, fmtMoney,
   weekWorkouts, weekStudyMinutes, studyMinutesOn, dueFlashcards, habitStreak, habitWeekCount, habitDone,
   getLevelInfo, computeStreak, THEMES, STUDY_SUBJECTS, TASK_CATEGORIES, EXPENSE_CATEGORIES,
-  NOTE_COLORS, BOOK_COLORS, GOAL_AREAS, HABIT_COLORS, DECK_COLORS, displayToKg, TROPHIES, unlockedTrophies
+  NOTE_COLORS, BOOK_COLORS, GOAL_AREAS, HABIT_COLORS, DECK_COLORS, displayToKg, TROPHIES, unlockedTrophies,
+  HERO_ART_OPTIONS, TODAY_WIDGETS, TODAY_WIDGET_IDS
 } from './core.js';
 import { parseQuickCapture } from './parsers.js';
 import { moodMeta } from './views-core.js';
@@ -13,6 +14,7 @@ import {
   extractMinutes, extractNumber, stripDuration, findNumberPhrase, numberFromToken, loosenInput, canonicalWords
 } from './jarvis-utils.js';
 import { handleSkillQuery, handleSkillEdit, handleLooseFallback } from './jarvis-skills.js';
+import { handleTodayDisplayCommand } from './jarvis-today.js';
 
 /* ============================================================
    WAKE WORD
@@ -1159,7 +1161,11 @@ const HELP_TEXT = [
   '• “set theme to midnight”, “set accent to sage”, “set budget to 1500”, “set weekly gym goal to 4”',
   '• “what’s on today?”, “what’s my week?”, “what are my tasks?”, “what’s overdue?”, “how much did I spend on food?”',
   '• “export my data”, “start weekly reset”, “open my calendar” or “open settings”',
-  'New commands (120 more):',
+  'Today page and Jarvis voice:',
+  '• “hide the score widget”, “show the mood widget”, “show all today widgets”, “what widgets are on today?”, “customize today”',
+  '• “switch the animation”, “set today’s art to aurora”, “what illustration is on today?”',
+  '• “set volume to 70”, “volume up”, “quieter”, “change your voice”, “use a British voice” — or use the voice and volume bar at the top of this chat',
+  'More commands:',
   '• “brief me”, “what should I do next?”, “wrap up my day”, “how busy is my week?”, “how many days until Friday?”',
   '• “raise priority of Call Grandma”, “duplicate task …”, “complete all tasks due today”, “focus on task …”',
   '• “set duration of Lunch with Sam to 90 minutes”, “duplicate event …”, “what do I have on Friday?”',
@@ -1167,7 +1173,7 @@ const HELP_TEXT = [
   '• “how much biology have I studied this week?”, “what are my personal records?”, “add 5 minutes to my timer”',
   '• “how much did I spend today?”, “where did my money go?”, “increase my budget by 100”, “search my notes for …”, “duplicate note …”',
   '• “quiz me”, “what page am I on in …?”, “set why for goal … to …”, “help with money”, “export my calendar”',
-  'You can type, or tap the glowing logo to talk straight away. Tap “Jarvis” to open this chat. Say “undo” to reverse the last thing I did. You can also say “say that again”, “be quiet”, “start talking” or “clear chat”. Say things your own way — I will work to understand.'
+  'You can type, or tap the glowing logo to talk straight away. Tap “Jarvis” to open this chat. Say “undo” to reverse the last thing I did. You can also say “say that again”, “be quiet”, “start talking”, “what’s your volume?”, “reset your voice” or “clear chat”. Say things your own way — I will work to understand.'
 ].join('\n');
 
 const GOAL_CATEGORY_WORDS = {
@@ -1297,7 +1303,10 @@ function queryTrophies(state) {
 function querySettings(state) {
   const p = state.profile || {};
   const cur = p.currency || 'USD';
-  return result(`Your rhythms: ${p.weeklyGymGoal ?? 4} workouts a week, ${p.weeklyStudyGoal ?? 300} study minutes a week, a monthly budget of ${fmtMoney(p.monthlyBudget ?? 0, cur, 0)}, and a reading goal of ${p.booksGoal ?? 12} books this year. Currency: ${cur}. Weight unit: ${p.weightUnit || 'kg'}.`);
+  const artOpt = HERO_ART_OPTIONS.find((o) => o.id === p.heroArt) || HERO_ART_OPTIONS[0];
+  const hiddenSet = new Set(Array.isArray(p.todayHidden) ? p.todayHidden : []);
+  const shownCount = TODAY_WIDGET_IDS.filter((id) => !hiddenSet.has(id)).length;
+  return result(`Your rhythms: ${p.weeklyGymGoal ?? 4} workouts a week, ${p.weeklyStudyGoal ?? 300} study minutes a week, a monthly budget of ${fmtMoney(p.monthlyBudget ?? 0, cur, 0)}, and a reading goal of ${p.booksGoal ?? 12} books this year. Currency: ${cur}. Weight unit: ${p.weightUnit || 'kg'}. Today: ${artOpt.name} illustration, ${shownCount} of ${TODAY_WIDGETS.length} widgets showing.`);
 }
 
 function queryAllBooks(state) {
@@ -1943,6 +1952,12 @@ export function processAssistantText(rawInput, options = {}) {
       api.navigate(view);
       return result(`Opening ${VIEW_LABELS[view] || view} for you.`);
     }
+  }
+
+  // Today widgets and hero illustration commands.
+  {
+    const todayDisplay = handleTodayDisplayCommand(cleaned, lower, state, api);
+    if (todayDisplay) return todayDisplay;
   }
 
   // Read-only questions

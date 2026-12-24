@@ -1,5 +1,5 @@
 // Meadow Planner Service Worker — network first, with an offline fallback.
-const CACHE_NAME = 'meadow-planner-v29';
+const CACHE_NAME = 'meadow-planner-v32';
 const ASSETS_TO_CACHE = [
   './',
   './manifest.json',
@@ -11,6 +11,7 @@ const ASSETS_TO_CACHE = [
   './src/planner-assistant.css',
   './src/planner-reader.css',
   './src/planner-extras.css',
+  './src/planner-hero.css',
   './src/planner/main.js',
   './src/planner/core.js',
   './src/planner/parsers.js',
@@ -23,10 +24,14 @@ const ASSETS_TO_CACHE = [
   './src/planner/insights.js',
   './src/planner/import-ics.js',
   './src/planner/focus-sounds.js',
+  './src/planner/hero-art.js',
+  './src/planner/score.js',
   './src/planner/search.js',
   './src/planner/export-ics.js',
   './src/planner/modals.js',
   './src/planner/jarvis.js',
+  './src/planner/jarvis-voice.js',
+  './src/planner/jarvis-today.js',
   './src/planner/jarvis-engine.js',
   './src/planner/jarvis-utils.js',
   './src/planner/jarvis-skills.js',
@@ -35,7 +40,6 @@ const ASSETS_TO_CACHE = [
   './src/planner/sync.js',
   './assets/pdfjs/pdf.min.mjs',
   './assets/pdfjs/pdf.worker.min.mjs',
-  './assets/planner-hero.jpg',
   './assets/icon.svg',
   './assets/icon-192.png',
   './assets/icon-512.png',
