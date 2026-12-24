@@ -126,9 +126,6 @@ export function stripSampleState(state) {
       if ((SAMPLE_KEY[kind] && SAMPLE_IDS[SAMPLE_KEY[kind]].includes(id)) || removed.has(id)) delete copy.xpLog[k];
     }
   }
-  if (copy.wellness && typeof copy.wellness === 'object') {
-    // Keep wellness logs: they hold daily entries, not demo items.
-  }
   return copy;
 }
 
@@ -205,7 +202,14 @@ export function mergeStates(local, remote) {
   const R = plainState(stripSampleState(remote));
   const out = { ...R, ...L };
 
-  out.profile = { ...(R.profile || {}), ...(L.profile || {}) };
+  // The profile changed on both sides: keep the newer edit.
+  {
+    const lp = L.profile || {};
+    const rp = R.profile || {};
+    const lTime = Number(lp.updatedAt) || 0;
+    const rTime = Number(rp.updatedAt) || 0;
+    out.profile = rTime > lTime ? { ...lp, ...rp } : { ...rp, ...lp };
+  }
   out.xpLog = mergeMaps(L.xpLog, R.xpLog);
   out.booksPagesLog = mergeMaps(L.booksPagesLog, R.booksPagesLog);
   out.wellness = {
@@ -249,6 +253,16 @@ export function mergeStates(local, remote) {
 }
 
 function sameData(a, b) { return canonical(a) === canonical(b); }
+
+/** Compare two database times. Postgres returns microseconds and a +00:00
+ *  offset, while the browser sends milliseconds and a Z. Same moment, but
+ *  not the same text. Treat times within 1.5 s as equal. */
+function sameMoment(a, b) {
+  const x = Date.parse(a);
+  const y = Date.parse(b);
+  if (Number.isFinite(x) && Number.isFinite(y)) return Math.abs(x - y) < 1500;
+  return a === b;
+}
 
 /* ============================================================
    BACKUP (revert)
@@ -302,7 +316,6 @@ export async function verifyCode(email, token) {
     status.signedIn = !!data?.session?.user;
     status.email = data?.session?.user?.email || clean;
     startPolling();
-    enablePush(getState());
     syncNow({ silent: true });
     emit();
     return { ok: true, message: 'Signed in. Sync is on.' };
@@ -400,7 +413,8 @@ export async function syncNow({ silent = false } = {}) {
     // Read this device again, in case the user changed something while we waited.
     local = readLocal();
     const localChangedSinceLastSync = sameUserSnap ? !sameData(localSnap.state, local) : true;
-    const remoteIsNewer = !!remoteState && (!sameUserSnap || row.updated_at !== localSnap.at);
+    const snapAt = localSnap ? localSnap.at : null;
+    const remoteIsNewer = !!remoteState && (!sameUserSnap || !sameMoment(row.updated_at, snapAt));
 
     if (remoteState && remoteIsNewer) {
       // Merge so nothing changed on this device is lost by a remote update.
@@ -419,9 +433,6 @@ export async function syncNow({ silent = false } = {}) {
       const merged = mergeStates(local, remoteState);
       if (!sameData(merged, local)) applyRemote(merged);
       await pushRemote(c, user, readLocal());
-    } else if (row.updated_at !== localSnap.at) {
-      // Same content as last sync but the cloud row changed (another device synced): remember it.
-      writeJson(SNAPSHOT_KEY, { at: row.updated_at, userId: user.id, state: plainState(stripSampleState(remoteState)) });
     }
 
     // If this device changed while we were pushing, do one more pass soon.
@@ -469,7 +480,7 @@ export async function startSync(opts = {}) {
     c.auth.onAuthStateChange((event) => {
       if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') {
         refreshStatusFromSession().then(() => {
-          if (status.signedIn) { startPolling(); enablePush(); syncNow({ silent: true }); }
+          if (status.signedIn) { startPolling(); syncNow({ silent: true }); }
           emit();
         });
       }

@@ -921,7 +921,7 @@ export function snapshotIds(state) {
 
 /** Copy each sync item as text, so a change can be spotted after a mutator runs. */
 export function snapshotItems(state) {
-  const items = {};
+  const items = { __profile: JSON.stringify(state?.profile || {}) };
   for (const key of SYNC_ARRAYS) {
     for (const item of state?.[key] || []) {
       if (item && item.id) items[`${key}:${item.id}`] = JSON.stringify(item);
@@ -932,32 +932,34 @@ export function snapshotItems(state) {
 
 /** Compare items before and after a change.
  *  - A removed id gets a deletion mark.
- *  - A changed item gets updatedAt = now, so the newer edit wins in sync. */
+ *  - A changed item gets updatedAt = now, so the newer edit wins in sync.
+ *    If the mutator already set updatedAt, that time is kept (an untick
+ *    sets it to the mark time on purpose). */
 export function recordDeletions(before, state) {
   if (!before || !state) return;
   if (!state.tombstones || typeof state.tombstones !== 'object' || Array.isArray(state.tombstones)) state.tombstones = {};
   const now = Date.now();
+  const live = snapshotIds(state);
   for (const key of Object.keys(before)) {
-    let stillThere = false;
-    const [, id] = key.split(':');
-    for (const collection of SYNC_ARRAYS) {
-      if ((state[collection] || []).some((item) => item && item.id === id)) {
-        // ids are unique per collection; check the right collection name too
-        if (key.startsWith(`${collection}:`)) { stillThere = true; break; }
-      }
-    }
-    if (!stillThere) state.tombstones[key] = now;
+    if (key === '__profile') continue;
+    if (!live[key]) state.tombstones[key] = now;
   }
   for (const collection of SYNC_ARRAYS) {
     for (const item of state[collection] || []) {
       if (!item || !item.id) continue;
       const key = `${collection}:${item.id}`;
       if (!(key in before)) continue;
-      if (JSON.stringify(item) !== before[key]) {
-        if (Number(item.updatedAt) > now) continue;
-        item.updatedAt = now;
-      }
+      if (JSON.stringify(item) === before[key]) continue;
+      let old = {};
+      try { old = JSON.parse(before[key]); } catch { /* treat as changed */ }
+      if (item.updatedAt !== old.updatedAt && item.updatedAt != null) continue;
+      if (Number(item.updatedAt) > now) continue;
+      item.updatedAt = now;
     }
+  }
+  if (before.__profile && JSON.stringify(state.profile || {}) !== before.__profile) {
+    if (!state.profile) state.profile = {};
+    if (!(Number(state.profile.updatedAt) > now)) state.profile.updatedAt = now;
   }
 }
 

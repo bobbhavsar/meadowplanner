@@ -50,6 +50,7 @@ const freshUi = () => ({
 });
 let ui = freshUi();
 let jarvis = null;
+let syncRedrawHook = null;
 
 const appEl = document.getElementById('app');
 const modalRoot = document.getElementById('modal-root');
@@ -142,6 +143,7 @@ function dismissModal() {
   ui.review = null;
   renderModal();
   restoreModalTrigger(trigger);
+  if (syncRedrawHook) syncRedrawHook();
 }
 function closeModal() {
   const pendingFocus = ui.pendingFocusDone;
@@ -158,6 +160,7 @@ function closeModal() {
   if (pendingFocus) setTimeout(() => showFocusDone(pendingFocus), 280);
   else if (pending) setTimeout(() => showLevelUp(pending), 280);
   else restoreModalTrigger(trigger);
+  if (syncRedrawHook) syncRedrawHook();
 }
 function renderModal() {
   if (!ui.modal) {
@@ -508,6 +511,7 @@ function handleBgFile(file) {
   if (!file) return;
   compressImage(file, 1800, 0.76).then((dataUrl) => {
     state.profile.background = dataUrl;
+    state.profile.updatedAt = Date.now();
     const ok = saveState(state);
     if (!ok) { state.profile.background = ''; toast('That photo is too large to save. Try a smaller image.', 'info'); }
     else toast('Background photo added.', 'image');
@@ -1044,6 +1048,7 @@ const actions = {
     const i = THEMES.findIndex((t) => t.id === state.profile.theme);
     const next = THEMES[(i + 1) % THEMES.length];
     state.profile.theme = next.id; state.profile.accent = '';
+    state.profile.updatedAt = Date.now();
     saveState(state); renderApp({ preserveScroll: true });
     toast(`Theme changed to ${next.name}.`, 'palette');
   },
@@ -1146,7 +1151,9 @@ const actions = {
       perform((s) => {
         delete h.completions[key];
         if (!s.tombstones || typeof s.tombstones !== 'object') s.tombstones = {};
-        s.tombstones[`habitday:${h.id}:${key}`] = Date.now();
+        const mark = Date.now();
+        s.tombstones[`habitday:${h.id}:${key}`] = mark;
+        h.updatedAt = mark;
       }, { anchor });
     }
   },
@@ -1446,13 +1453,14 @@ const actions = {
     const t = THEMES.find((x) => x.id === d.theme);
     if (!t) return;
     state.profile.theme = t.id; state.profile.accent = '';
+    state.profile.updatedAt = Date.now();
     saveState(state); renderApp({ preserveScroll: true });
     toast(`${t.name} theme applied.`, 'palette');
   },
-  'accent-select': (d) => { state.profile.accent = d.accent || ''; saveState(state); renderApp({ preserveScroll: true }); },
-  'accent-reset': () => { state.profile.accent = ''; saveState(state); renderApp({ preserveScroll: true }); },
+  'accent-select': (d) => { state.profile.accent = d.accent || ''; state.profile.updatedAt = Date.now(); saveState(state); renderApp({ preserveScroll: true }); },
+  'accent-reset': () => { state.profile.accent = ''; state.profile.updatedAt = Date.now(); saveState(state); renderApp({ preserveScroll: true }); },
   'bg-upload': () => document.getElementById('bg-file-input')?.click(),
-  'bg-remove': () => { state.profile.background = ''; saveState(state); renderApp({ preserveScroll: true }); toast('Background photo removed.', 'image'); },
+  'bg-remove': () => { state.profile.background = ''; state.profile.updatedAt = Date.now(); saveState(state); renderApp({ preserveScroll: true }); toast('Background photo removed.', 'image'); },
   'export-data': () => {
     const payload = { app: 'meadow', version: 1, exportedAt: new Date().toISOString(), state };
     downloadBlob(JSON.stringify(payload, null, 2), 'application/json', `meadow-backup-${todayKey()}.json`);
@@ -1966,7 +1974,7 @@ const forms = {
   },
   'settings-profile': (form) => {
     const name = String(new FormData(form).get('name') || '').trim().slice(0, 30);
-    state.profile.name = name; saveState(state); renderApp({ preserveScroll: true });
+    state.profile.name = name; state.profile.updatedAt = Date.now(); saveState(state); renderApp({ preserveScroll: true });
     toast(name ? `Saved. Lovely to meet you, ${name}.` : 'Profile saved.', 'user');
   },
   'settings-rhythm': (form) => {
@@ -1978,6 +1986,7 @@ const forms = {
     const currency = String(fd.get('currency') || 'USD');
     state.profile.currency = ['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD'].includes(currency) ? currency : 'USD';
     state.profile.weightUnit = String(fd.get('weightUnit')) === 'lb' ? 'lb' : 'kg';
+    state.profile.updatedAt = Date.now();
     saveState(state); renderApp({ preserveScroll: true });
     toast('Your rhythms have been saved.', 'target');
   }
@@ -2049,7 +2058,7 @@ document.addEventListener('change', (e) => {
   }
   if (t.id === 'focus-subject') { state.focusTimer.subject = t.value; saveState(state); return; }
   if (t.id === 'accent-color-input') {
-    state.profile.accent = t.value; saveState(state); renderApp({ preserveScroll: true }); return;
+    state.profile.accent = t.value; state.profile.updatedAt = Date.now(); saveState(state); renderApp({ preserveScroll: true }); return;
   }
   if (ui.modal?.type === 'workout' && t.dataset?.exField) { syncWorkoutDraftFromDom(); return; }
   if (ui.modal?.type === 'deck' && (t.dataset?.cardField || t.name === 'color')) { syncDeckDraftFromDom(); return; }
@@ -2160,7 +2169,9 @@ function init() {
     syncRedrawPending = false;
     renderApp({ preserveScroll: true });
   };
-  document.addEventListener('focusout', () => setTimeout(redrawAfterSync, 0));
+  // Wait a little after a field loses focus, so a click on a button is not
+  // lost to a redraw between mousedown and click.
+  document.addEventListener('focusout', () => setTimeout(redrawAfterSync, 320));
   document.addEventListener('click', () => setTimeout(redrawAfterSync, 0));
   startSync({
     getState: () => state,
@@ -2180,10 +2191,7 @@ function init() {
       setTimeout(redrawAfterSync, 650);
     }
   });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible' || !ui.sync?.signedIn) return;
-    if (Date.now() - (ui.sync.lastSyncAt || 0) > 25000) syncNow({ silent: true });
-  });
+  syncRedrawHook = () => setTimeout(redrawAfterSync, 0);
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
