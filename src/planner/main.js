@@ -1502,7 +1502,7 @@ function syncAiProviderFields(form) {
       if (!cur || isKnownDefault) modelInput.value = p.model;
     }
   }
-  if (note) note.textContent = p ? p.note : 'Jarvis still runs every planner command. Free-form questions get the local reply instead of AI answers.';
+  if (note) note.textContent = p ? p.note : 'AI is off. Basic planner commands run locally; free-form questions get the local reply.';
   if (link) {
     link.hidden = !(p && p.keyUrl);
     if (p && p.keyUrl) link.href = p.keyUrl;

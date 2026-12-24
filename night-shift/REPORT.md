@@ -573,3 +573,36 @@ This section replaces the free-AI details in section 14 (single Pollinations ser
 ### Not checked
 - The command guide’s queries were exercised against seed data, not against a live AI service; the live/mocked AI path was checked earlier in this round and its prompt builder covers the new group.
 - No visual layout changed in this round’s fixes; visual screenshots were not retaken.
+
+---
+
+## 18. One Jarvis brain: AI first, local fallback (uncommitted)
+
+### What changed
+- **Removed local-first interception** (`jarvis.js`, `jarvis-ai.js`): new `chooseJarvisEngine` returns `ask-ai` for the explicit “ask ai …” prefix, `ai` when AI is ready, and `local` only when AI is off or needs a key. With AI on, every normal request now goes to AI first, so a loose local rule can no longer win over the AI and change the wrong thing. The local engine still runs the AI’s chosen commands with the normal checks, undo snapshot and follow-up questions.
+- **Local controls stay local**: undo, repeat, mute/unmute, voice and volume commands, chat reset, and help/help topics (when the local help understands them). Clear planner commands still run locally as a fallback when AI is off, needs a key, or every AI service fails (busy, offline, timeout). The fallback only accepts results the local helper truly understands; a generic “should I save that as a to-do?” route guess is rejected on AI failure, so “tell me a joke” shows the AI error instead of offering to save it. The fallback captures a fresh undo snapshot right before it runs and restores state if local execution throws. The explicit “ask ai …” path never silently falls back to local.
+- **One repair retry** (`jarvis-ai.js`, `jarvis.js`): `commandNeedsRepair` spots a changing AI command that did nothing because the local engine could not carry it out (for example a wrong item name, URL, book, widget, timer state or status). It covers add/edit/delete/log/open/read/show/hide/restore/pause and other changing commands, with “could not find/match” and “isn’t running” style replies, while leaving read-only answers and already-done no-ops alone. When no command took effect, `buildRepairQuestion` sends the original request, the failed command and the app’s exact error back to the AI once; the AI can return a corrected command or a useful answer. Safety checks run again on the repaired command. A refused global command gets a clear Settings answer instead of a vague error, and the app shows the specific local error when the repair does not help. Multi-command runs where an earlier command already changed state are not retried, so nothing is applied twice.
+- **Prompt rules**: the AI is told to act itself with an action (never tell the user to type a command), keep every name, title, amount, date, time and note exact, and not add extra items or change extra fields.
+- **Copy and privacy** (`jarvis-engine.js`, `jarvis.js`, `jarvis-ai.js`, `views-life.js`, `main.js`, `README.md`): help, welcome, status, Settings card and README now describe one Jarvis brain: every request (including planner commands) goes to AI first when AI is on, then the chosen command runs on this device; undo/repeat/voice/help and basic fallback commands stay local. The privacy note and README now say planner commands are sent to AI when it is on. Off/key messages describe local-only mode.
+- **Cache**: `sw.js` is `meadow-planner-v38`.
+
+### Checks
+- `node --check` passes for all `src/planner/*.js` and `sw.js` and `sw.js` has cache v38.
+- New Node suite `/tmp/meadow-v9-test.mjs` passes 5 tests: `chooseJarvisEngine` (AI ready, keyed key/no key, off, explicit ask); `commandNeedsRepair` for wrong names/URLs/books/widgets/timer/status and no false positives for changed, read-only and already-done replies; repair wording for normal and blocked commands; prompt exact-detail/act-yourself rules; status/help copy.
+- All previous suites still pass: v8 18, v7 17, focus 9, v6 18, v5 8, v4 6, plus 9, v3 9 (all exit 0).
+- Browser on the preview with mocked free-AI endpoints and fresh seed (cache `meadow-planner-v38`):
+  - AI on + “add task Review weekly notes tomorrow”: exactly 1 Kilo request; task added with full title, no repeat, with Undo.
+  - Repair: first mocked reply `delete task Totally missing task` failed locally; second request carried the original wording, failed command and local “could not find” error; repaired `delete task Return library books` removed the task with Undo.
+  - AI down: all four free services returned 503; “tell me a joke” showed the AI busy error, made no planner change and set no pending route question; local fallback handled “add task Buy oat milk tomorrow” and added it with Undo; the next clear command still added only its own item.
+  - Local controls: “set volume to 70”, “help” and “undo” made 0 AI requests; help started with the local help text and included the AI-first wording; undo restored the state before the fallback task.
+  - AI off: “add task Local only task” made 0 AI requests and added it locally.
+  - Question: mocked answer displayed for “why is the sky blue?” with 1 AI request.
+  - Blocked repair: `delete all tasks` was refused by the allowlist, the repair request asked for a safe explanation, and the reply pointed to Settings with tasks unchanged.
+  - Follow-up: mocked `add task` asked what to add; next message “Call dentist tomorrow” went to AI and added “Call dentist” for tomorrow (2 AI requests).
+  - Preview reset to fresh sample week (8 tasks, 3 bills, 9 expenses, 5 websites, 5 notes, 4 books, 3 Big 3 picks), default voice prefs; console showed only the preview-host `manifest.json` 403 and the mocked 503s.
+
+### Not checked
+- Real AI service replies were not run in this round; browser tests used mocked endpoints. The live path and free-service chain are unchanged apart from prompt and routing.
+- Gemini, Groq and OpenRouter live replies were not run.
+- Microphone voice input was not tested; the local voice/volume command path was tested.
+- Settings and help copy changes were loaded in the browser but the layout was not visually reviewed with a screenshot.
