@@ -329,7 +329,7 @@ export function renderStudy(state, ui) {
           <div class="timer-ring-wrap">
             <svg class="timer-ring" viewBox="0 0 240 240" aria-hidden="true">
               <circle class="timer-track" cx="120" cy="120" r="${R}" stroke-width="9" fill="none"/>
-              <circle id="timer-ring-fill" class="timer-fill" cx="120" cy="120" r="${R}" stroke-width="9" fill="none" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C * (1 - Math.max(0, Math.min(1, t.running ? progress : 0)))).toFixed(2)}" transform="rotate(-90 120 120)"/>
+              <circle id="timer-ring-fill" class="timer-fill" cx="120" cy="120" r="${R}" stroke-width="9" fill="none" stroke-dasharray="${C.toFixed(2)}" stroke-dashoffset="${(C * (1 - Math.max(0, Math.min(1, progress)))).toFixed(2)}" transform="rotate(-90 120 120)"/>
             </svg>
             <div class="timer-center"><span class="eyebrow" id="timer-mode-label">${timerLabel}</span><strong id="timer-display" class="timer-digits">${formatClock(remain)}</strong><span class="timer-sub" id="timer-sub">${timerSub}</span></div>
           </div>
@@ -340,6 +340,7 @@ export function renderStudy(state, ui) {
           <button class="btn btn-ghost icon-text" data-action="timer-countup-toggle" aria-pressed="${countUp ? 'true' : 'false'}">${icon('timer', 'ic-sm')} ${countUp ? 'Countdown' : 'Count up'}</button>
           ${countUp ? `<button class="btn btn-soft icon-text" data-action="timer-finish">${icon('check', 'ic-sm')} Finish &amp; log</button>` : ''}
           <button class="btn btn-ghost icon-text" data-action="timer-custom">${icon('timer', 'ic-sm')} Set my time</button>
+          <button class="btn btn-soft icon-text" data-action="timer-fullscreen" title="Open the focus timer in full screen">${icon('expand', 'ic-sm')} Full screen</button>
           <label class="timer-subject"><span class="sr-only">Subject</span>${icon('study', 'ic-xs')}<select id="focus-subject" aria-label="Subject for this focus session">${STUDY_SUBJECTS.map((s) => `<option ${s === (t.subject || 'Biology') ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
         </div>
         <div class="timer-extras">

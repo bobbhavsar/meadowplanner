@@ -8,7 +8,7 @@ Meadow is a calm, offline-first life planner that runs entirely in the browser w
 - **Goals** — track progress toward bigger aims.
 - **Habits & wellness** — daily rituals, water, sleep and a breathing exercise.
 - **Gym** — workout log, program import and personal records.
-- **Study** — focus timer (countdown or count up), manual study logs and flashcard decks with spaced repetition.
+- **Study** — focus timer (countdown or count up) with a **Full screen** room: a clean, minimal view with a big ring and timer, Reset, Pause and Exit, and an animated meadow-night backdrop (slow aurora glow, twinkling stars, drifting fireflies and dark hills). It asks the browser for full screen where supported, keeps the timer running the same way as the Study page, uses Space to start or pause and Esc (or Exit) to leave, and respects reduced-motion settings. Manual study logs and flashcard decks with spaced repetition.
 - **Journal** — daily prompts, mood and gratitude notes.
 - **Books** — shelf with reading progress, PDF upload and a full-screen reader.
 - **Money** — expenses, categories and a monthly budget.

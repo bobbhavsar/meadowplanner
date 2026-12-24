@@ -24,6 +24,7 @@ import { parseIcsEvents } from './import-ics.js';
 import { makeWeekCardPreview } from './insights.js';
 import { SOUNDSCAPES, getSoundState, toggleSoundscape, setSoundscapeVolume, pauseSoundscapeForPage, resumeSoundscapeForPage } from './focus-sounds.js';
 import { formatClock } from './views-grow.js';
+import { focusRoomHtml, updateFocusRoom, enterNativeFullscreen, exitNativeFullscreen, isNativeFullscreen, FOCUS_RING_C } from './focus-room.js';
 import { createJarvis } from './jarvis.js';
 import { AI_PROVIDERS, normalizeAiConfig, saveAiConfig, askJarvisAi, aiStatus } from './jarvis-ai.js';
 import { mountHeroArt } from './hero-art.js';
@@ -60,13 +61,14 @@ const freshUi = () => ({
   resetDraft: { step: 0, wentWell: '', canWait: '', next: '' },
   searchQuery: '',
   notesFilter: 'all', webCategory: 'all', webQuery: '', scoreDay: null, scoreDaySetOn: null,
-  review: null, pendingLevelUp: null, pendingFocusDone: null, newPRs: null, modalTrigger: null,
+  review: null, pendingLevelUp: null, pendingFocusDone: null, newPRs: null, modalTrigger: null, focusRoomOpen: false,
   sync: syncStatus(), syncDraft: { step: 'email', email: '', code: '' }, syncNotice: '', syncBackupAvailable: !!getSyncBackup(),
   modal: null
 });
 let ui = freshUi();
 let jarvis = null;
 let syncRedrawHook = null;
+let focusRoomTrigger = null;
 
 const appEl = document.getElementById('app');
 const modalRoot = document.getElementById('modal-root');
@@ -156,6 +158,7 @@ function renderApp(opts = {}) {
   if (opts.scrollTop) window.scrollTo(0, 0);
   else if (preserveScroll) window.scrollTo(0, y);
   updateTimerDom();
+  if (ui.focusRoomOpen) updateFocusRoomDom();
 }
 
 function navigate(view, opts = {}) {
@@ -1188,8 +1191,8 @@ function logFocusSession({ minutes, subject, mode }) {
     levelNumber: res.newLevel + 1,
     levelName: LEVELS[res.newLevel]?.name || ''
   };
-  // Never cover a dialog or the book reader; show the celebration when they close.
-  if (ui.modal || isReaderOpen()) {
+  // Never cover a dialog, the book reader or the full-screen timer; show the celebration when they close.
+  if (ui.modal || isReaderOpen() || ui.focusRoomOpen) {
     ui.pendingFocusDone = info;
     toast(`${minutes} minute${minutes === 1 ? '' : 's'} complete · +80 XP`, 'sparkle');
   } else {
@@ -1213,15 +1216,133 @@ function updateTimerDom() {
   const t = state.focusTimer;
   if (!t || !t.running) return;
   const remain = t.countUp ? focusTimerElapsed(t) : timerRemaining(t);
+  const clock = formatClock(remain);
   const display = document.getElementById('timer-display');
-  if (display) display.textContent = formatClock(remain);
+  if (display) display.textContent = clock;
+  const focusDisplay = document.getElementById('focus-display');
+  if (focusDisplay) focusDisplay.textContent = clock;
+  const durations = focusDurations(t);
+  const total = t.countUp ? 0 : (durations[t.mode] || 25) * 60;
+  const p = total ? 1 - remain / total : 0;
   const fill = document.getElementById('timer-ring-fill');
-  if (fill) {
-    if (t.countUp) { fill.setAttribute('stroke-dashoffset', TIMER_C.toFixed(2)); return; }
-    const durations = focusDurations(t);
-    const total = (durations[t.mode] || 25) * 60;
-    const p = total ? 1 - remain / total : 0;
-    fill.setAttribute('stroke-dashoffset', (TIMER_C * (1 - clamp(p, 0, 1))).toFixed(2));
+  if (fill) fill.setAttribute('stroke-dashoffset', t.countUp ? TIMER_C.toFixed(2) : (TIMER_C * (1 - clamp(p, 0, 1))).toFixed(2));
+  const focusFill = document.getElementById('focus-ring-fill');
+  if (focusFill) focusFill.setAttribute('stroke-dashoffset', (FOCUS_RING_C * (1 - clamp(p, 0, 1))).toFixed(2));
+  const focusFinish = document.querySelector('#focus-root [data-action="focus-finish"]');
+  if (focusFinish) focusFinish.hidden = !(t.countUp && focusTimerElapsed(t) >= 60);
+}
+
+/* ---------------- Full-screen focus timer ---------------- */
+function focusRoomSnapshot() {
+  const t = state.focusTimer || {};
+  const durations = focusDurations(t);
+  const mode = ['focus', 'deep', 'break', 'custom'].includes(t.mode) ? t.mode : 'focus';
+  const countUp = !!t.countUp;
+  const running = !!t.running;
+  const totalSec = countUp ? 0 : (durations[mode] || 25) * 60;
+  const remain = countUp ? 0 : timerRemaining(t);
+  const elapsed = countUp ? focusTimerElapsed(t) : 0;
+  const progress = totalSec ? clamp(1 - remain / totalSec, 0, 1) : 0;
+  const isBreak = mode === 'break' && !countUp;
+  const labels = { focus: 'Focus', deep: 'Deep work', break: 'Short break', custom: 'My time' };
+  const label = countUp ? 'Count up' : labels[mode];
+  const sub = running
+    ? (countUp ? 'Counting up — stay as long as you like.' : 'In session — you’re doing it.')
+    : countUp
+      ? (elapsed > 0 ? 'Paused — finish and log when ready.' : 'No finish line. Stop when you like.')
+      : isBreak ? 'Breathe, stretch, look away.' : 'Small block, full attention.';
+  const task = (state.tasks || []).find((x) => x.id === t.taskId && !x.done) || null;
+  const toggleLabel = running ? 'Pause' : countUp ? (elapsed > 0 ? 'Resume' : 'Start counting') : isBreak ? 'Start break' : 'Begin focus';
+  return {
+    running, countUp, canFinish: countUp && elapsed >= 60, isBreak, mode, label, sub,
+    display: formatClock(countUp ? elapsed : remain),
+    progress, subject: t.subject || 'Biology', taskTitle: task ? String(task.title || '') : '', toggleLabel
+  };
+}
+function refreshFocusRoom() {
+  const rootEl = document.getElementById('focus-root');
+  if (!rootEl) return;
+  if (!ui.focusRoomOpen) { rootEl.innerHTML = ''; return; }
+  const active = document.activeElement && rootEl.contains(document.activeElement) ? document.activeElement : null;
+  const activeAction = active?.closest?.('[data-action]')?.dataset.action || '';
+  const snapshot = focusRoomSnapshot();
+  rootEl.innerHTML = focusRoomHtml(snapshot);
+  updateFocusRoom(snapshot);
+  if (activeAction) {
+    const next = rootEl.querySelector(`[data-action="${activeAction}"]`);
+    if (next) { try { next.focus({ preventScroll: true }); } catch { /* noop */ } }
+  }
+}
+function updateFocusRoomDom() {
+  if (!ui.focusRoomOpen) return;
+  updateFocusRoom(focusRoomSnapshot());
+}
+function setPlannerInert(on) {
+  for (const id of ['app', 'assistant-root']) {
+    const el = document.getElementById(id);
+    if (el) { try { el.inert = !!on; } catch { /* older browsers */ } }
+  }
+}
+function handleNativeFullscreenChange() {
+  if (!ui.focusRoomOpen) return;
+  if (!isNativeFullscreen()) closeFocusRoom({ fromFullscreenChange: true });
+}
+function openFocusRoom() {
+  if (ui.focusRoomOpen || isReaderOpen()) return;
+  const rootEl = document.getElementById('focus-root');
+  if (!rootEl) return;
+  if (ui.modal) closeModal();
+  if (jarvis && jarvis.isOpen) jarvis.close();
+  focusRoomTrigger = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+  ui.focusRoomOpen = true;
+  document.body.classList.add('focus-room-open');
+  setPlannerInert(true);
+  window.addEventListener('fullscreenchange', handleNativeFullscreenChange);
+  window.addEventListener('webkitfullscreenchange', handleNativeFullscreenChange);
+  refreshFocusRoom();
+  enterNativeFullscreen(rootEl).then(() => {
+    if (!ui.focusRoomOpen && isNativeFullscreen()) exitNativeFullscreen();
+  });
+  const room = rootEl.querySelector('.focus-room');
+  if (room) setTimeout(() => { if (ui.focusRoomOpen && document.contains(room)) { try { room.focus({ preventScroll: true }); } catch { /* noop */ } } }, 30);
+}
+function closeFocusRoom(opts = {}) {
+  if (!ui.focusRoomOpen) return;
+  const rootEl = document.getElementById('focus-root');
+  const wasNative = isNativeFullscreen();
+  ui.focusRoomOpen = false;
+  window.removeEventListener('fullscreenchange', handleNativeFullscreenChange);
+  window.removeEventListener('webkitfullscreenchange', handleNativeFullscreenChange);
+  if (wasNative && !opts.fromFullscreenChange) {
+    exitNativeFullscreen().then((ok) => {
+      if (ok || ui.focusRoomOpen || !isNativeFullscreen()) return;
+      // One retry if the browser refused the first exit request.
+      setTimeout(() => { if (!ui.focusRoomOpen && isNativeFullscreen()) exitNativeFullscreen(); }, 100);
+    });
+  }
+  if (rootEl) rootEl.innerHTML = '';
+  document.body.classList.remove('focus-room-open');
+  setPlannerInert(false);
+  const trigger = focusRoomTrigger;
+  focusRoomTrigger = null;
+  const pendingFocus = ui.pendingFocusDone;
+  const restoreFocus = () => {
+    if (ui.focusRoomOpen || ui.modal) return;
+    if (trigger && document.contains(trigger) && !trigger.inert) {
+      try { trigger.focus({ preventScroll: true }); return; } catch { /* noop */ }
+    }
+    const fallback = document.querySelector('[data-action="timer-fullscreen"]');
+    if (fallback) { try { fallback.focus({ preventScroll: true }); } catch { /* noop */ } }
+  };
+  if (pendingFocus) {
+    ui.pendingFocusDone = null;
+    setTimeout(() => showFocusDone(pendingFocus), 260);
+  } else {
+    restoreFocus();
+    // Leaving browser full screen moves focus back to <body>; restore it once that settles.
+    if (wasNative && !opts.fromFullscreenChange) {
+      setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) restoreFocus(); }, 90);
+    }
   }
 }
 
@@ -1246,9 +1367,11 @@ function completeTimerSession() {
     t.mode = 'focus'; t.remainingSec = (durations.focus || 25) * 60;
     commitLocal();
     renderApp({ preserveScroll: true });
+    if (ui.focusRoomOpen) closeFocusRoom();
     toast('Break is over — come back when you are ready.', 'sunrise');
     return;
   }
+  if (ui.focusRoomOpen) closeFocusRoom();
   logFocusSession({ minutes, subject, mode });
 }
 
@@ -1666,20 +1789,41 @@ const actions = {
     const durations = focusDurations(t);
     const mode = ['focus', 'deep', 'break', 'custom'].includes(d.mode) ? d.mode : 'focus';
     t.mode = mode; t.countUp = false; t.elapsedSec = 0; t.running = false; t.endsAt = null; t.remainingSec = (durations[mode] || 25) * 60; t.sessionStart = null;
-    commitLocal(); renderApp({ preserveScroll: true });
+    commitLocal(); renderApp({ preserveScroll: true }); updateFocusRoomDom();
   },
   'timer-toggle': () => {
     focusTimerToggle();
     renderApp({ preserveScroll: true });
+    updateFocusRoomDom();
   },
   'timer-reset': () => {
     focusTimerReset();
     renderApp({ preserveScroll: true });
+    updateFocusRoomDom();
   },
   'timer-custom': () => openModal({ type: 'timer-custom' }),
+  'timer-fullscreen': () => openFocusRoom(),
+  'focus-exit': () => closeFocusRoom(),
+  'focus-toggle': () => {
+    focusTimerToggle();
+    renderApp({ preserveScroll: true });
+    updateFocusRoomDom();
+  },
+  'focus-reset': () => {
+    focusTimerReset();
+    renderApp({ preserveScroll: true });
+    updateFocusRoomDom();
+  },
+  'focus-finish': () => {
+    const res = focusTimerFinish();
+    if (res && res.minutes > 0 && ui.focusRoomOpen) { closeFocusRoom(); return; }
+    renderApp({ preserveScroll: true });
+    updateFocusRoomDom();
+  },
   'timer-countup-toggle': () => {
     focusTimerSetCountUp(!state.focusTimer.countUp);
     renderApp({ preserveScroll: true });
+    updateFocusRoomDom();
   },
   'timer-finish': () => {
     focusTimerFinish();
@@ -2809,6 +2953,30 @@ document.addEventListener('keydown', (e) => {
   const target = e.target;
   const targetTag = String(target?.tagName || '').toLowerCase();
   const typingInField = targetTag === 'input' || targetTag === 'textarea' || targetTag === 'select' || !!target?.isContentEditable;
+  // The full-screen focus timer owns the keyboard while it is open.
+  if (ui.focusRoomOpen) {
+    if (e.key === 'Escape') { e.preventDefault(); closeFocusRoom(); return; }
+    if (e.key === 'Tab') {
+      const rootEl = document.getElementById('focus-root');
+      const room = rootEl ? rootEl.querySelector('.focus-room') : null;
+      const focusables = rootEl ? [...rootEl.querySelectorAll('button:not([disabled]):not([hidden]), [href], [tabindex]:not([tabindex="-1"])')].filter((el) => el.offsetParent !== null || el === document.activeElement) : [];
+      if (focusables.length) {
+        const first = focusables[0], last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        const inRoom = !!room && rootEl.contains(active) && active !== room;
+        if (e.shiftKey && (!inRoom || active === first)) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && (!inRoom || active === last)) { e.preventDefault(); first.focus(); }
+      }
+      return;
+    }
+    if ((e.key === ' ' || e.code === 'Space') && !typingInField && !target?.closest?.('button, a')) {
+      e.preventDefault();
+      if (e.repeat) return; // holding Space must not flip the timer on every repeat
+      actions['focus-toggle']();
+      return;
+    }
+    return;
+  }
   // Search: Ctrl/Cmd+K anywhere, "/" when no dialog is open and not typing.
   if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) {
     e.preventDefault();

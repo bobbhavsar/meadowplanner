@@ -1,0 +1,273 @@
+/* Meadow Planner — full-screen focus timer room */
+body.focus-room-open { overflow: hidden; overscroll-behavior: none; }
+#focus-root { position: relative; z-index: 1900; }
+#focus-root:fullscreen { width: 100vw; height: 100vh; background: #0e1714; }
+#focus-root:-webkit-full-screen { width: 100vw; height: 100vh; background: #0e1714; }
+
+.focus-room {
+  --fr-ink: #fbf3e6;
+  --fr-muted: rgba(251, 243, 230, .7);
+  --fr-faint: rgba(251, 243, 230, .58);
+  --fr-line: rgba(255, 246, 232, .16);
+  --fr-glass: rgba(16, 24, 21, .34);
+  --fr-ring: #f4d3a6;
+  --fr-warm: #221a12;
+  position: fixed; inset: 0; z-index: 1900;
+  display: grid; place-items: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  isolation: isolate; overflow: hidden;
+  color: var(--fr-ink); font-family: var(--font-sans); text-align: center;
+  background: #0e1714;
+  outline: none;
+  animation: focusRoomIn .45s var(--ease) both;
+}
+.focus-room [hidden] { display: none !important; }
+@keyframes focusRoomIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* Animated meadow-night backdrop */
+.focus-room-bg {
+  position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none;
+  background:
+    radial-gradient(120% 90% at 50% 112%, color-mix(in srgb, var(--accent) 24%, #12201b) 0%, transparent 64%),
+    linear-gradient(165deg, #172520 0%, #101b17 48%, #0a110f 100%);
+}
+.focus-aurora { position: absolute; inset: -12%; }
+.focus-aurora-blob {
+  position: absolute; display: block; border-radius: 50%; opacity: .8;
+  will-change: transform; mix-blend-mode: screen;
+}
+.focus-aurora-blob.a {
+  width: 76vmax; height: 60vmax; left: -16vmax; top: -20vmax;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 74%, transparent) 0%, color-mix(in srgb, var(--accent) 34%, transparent) 42%, transparent 74%);
+  animation: focusAuroraA 26s ease-in-out infinite alternate;
+}
+.focus-aurora-blob.b {
+  width: 70vmax; height: 56vmax; right: -18vmax; bottom: -22vmax; opacity: .74;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--blue) 68%, transparent) 0%, color-mix(in srgb, var(--blue) 28%, transparent) 45%, transparent 76%);
+  animation: focusAuroraB 33s ease-in-out infinite alternate;
+}
+.focus-aurora-blob.c {
+  width: 50vmax; height: 40vmax; right: 4vmax; top: -14vmax; opacity: .66;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--gold) 64%, transparent) 0%, color-mix(in srgb, var(--gold) 24%, transparent) 45%, transparent 74%);
+  animation: focusAuroraC 39s ease-in-out infinite alternate;
+}
+@keyframes focusAuroraA {
+  from { transform: translate3d(-4%, -2%, 0) rotate(-8deg) scale(1); }
+  to { transform: translate3d(10%, 7%, 0) rotate(10deg) scale(1.12); }
+}
+@keyframes focusAuroraB {
+  from { transform: translate3d(5%, 6%, 0) rotate(8deg) scale(1.06); }
+  to { transform: translate3d(-9%, -5%, 0) rotate(-9deg) scale(.96); }
+}
+@keyframes focusAuroraC {
+  from { transform: translate3d(0, 0, 0) scale(.96); opacity: .42; }
+  to { transform: translate3d(-14%, 12%, 0) scale(1.14); opacity: .72; }
+}
+
+.focus-stars { position: absolute; inset: 0; }
+.focus-star {
+  position: absolute; width: var(--sz, 2px); height: var(--sz, 2px); border-radius: 50%;
+  background: rgba(255, 244, 224, .88); opacity: 0; will-change: opacity, transform;
+  animation: focusTwinkle var(--dur, 6s) ease-in-out var(--delay, 0s) infinite alternate;
+}
+.focus-star.blue { background: rgba(200, 224, 240, .92); }
+.focus-star.gold { background: rgba(255, 224, 170, .95); }
+@keyframes focusTwinkle {
+  from { opacity: 0; transform: scale(.7); }
+  to { opacity: var(--o, .7); transform: scale(1); }
+}
+
+.focus-motes { position: absolute; inset: 0; }
+.focus-mote {
+  position: absolute; width: var(--sz, 3px); height: var(--sz, 3px); border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 244, 220, .98) 0%, rgba(255, 226, 178, .48) 46%, transparent 72%);
+  box-shadow: 0 0 8px 1px rgba(255, 230, 180, .22);
+  opacity: 0; will-change: transform, opacity;
+  animation: focusMote var(--dur, 12s) ease-in-out var(--delay, 0s) infinite;
+}
+.focus-mote.gold {
+  background: radial-gradient(circle, rgba(255, 224, 168, 1) 0%, rgba(240, 186, 112, .52) 48%, transparent 74%);
+  box-shadow: 0 0 12px 2px rgba(255, 205, 140, .34);
+}
+.focus-mote.blue {
+  background: radial-gradient(circle, rgba(220, 236, 246, .98) 0%, rgba(160, 200, 215, .44) 48%, transparent 74%);
+  box-shadow: 0 0 10px 1px rgba(180, 216, 232, .28);
+}
+@keyframes focusMote {
+  0% { opacity: 0; transform: translate3d(0, 26px, 0) scale(.75); }
+  18% { opacity: var(--o, .6); }
+  55% { opacity: var(--o, .6); }
+  100% { opacity: 0; transform: translate3d(var(--dx, 8px), -70px, 0) scale(1.06); }
+}
+
+.focus-hills {
+  position: absolute; left: 0; right: 0; bottom: 0; width: 100%;
+  height: min(42vh, 380px); display: block;
+}
+.focus-hill { transform-origin: 50% 100%; }
+.focus-hill.back { fill: color-mix(in srgb, var(--sage) 26%, #0c1512); opacity: .62; animation: focusHill 18s ease-in-out infinite alternate; }
+.focus-hill.mid { fill: #0c1512; opacity: .82; animation: focusHill 22s ease-in-out -6s infinite alternate-reverse; }
+.focus-hill.front { fill: #070d0b; animation: focusHill 26s ease-in-out -12s infinite alternate; }
+@keyframes focusHill {
+  from { transform: translateY(0) scaleX(1); }
+  to { transform: translateY(-6px) scaleX(1.02); }
+}
+
+.focus-vignette {
+  position: absolute; inset: 0;
+  background: radial-gradient(95% 75% at 50% 46%, transparent 38%, rgba(3, 8, 7, .48) 100%);
+}
+
+/* Exit pill */
+.focus-exit {
+  position: absolute; top: max(18px, env(safe-area-inset-top)); right: max(18px, env(safe-area-inset-right)); z-index: 3;
+  display: inline-flex; align-items: center; gap: 7px; height: 40px; padding: 0 14px 0 11px;
+  border-radius: 999px; border: 1px solid var(--fr-line); background: var(--fr-glass); color: var(--fr-ink);
+  font: inherit; font-size: 12px; font-weight: 600; letter-spacing: .02em;
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  transition: background .2s, border-color .2s, transform .16s;
+}
+.focus-exit:hover { background: rgba(35, 48, 42, .62); border-color: rgba(255, 246, 232, .3); transform: translateY(-1px); }
+.focus-exit kbd {
+  font: inherit; font-size: 10px; font-weight: 600; color: var(--fr-faint);
+  border: 1px solid var(--fr-line); border-radius: 6px; padding: 1px 5px; margin-left: 2px;
+}
+
+/* Center content */
+.focus-content {
+  position: relative; z-index: 1;
+  display: flex; flex-direction: column; align-items: center;
+  gap: clamp(12px, 2.4vh, 22px);
+  width: min(100%, 620px); margin-top: -2vh;
+  animation: focusContentIn .7s var(--ease) both;
+}
+@keyframes focusContentIn {
+  from { opacity: 0; transform: translateY(14px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+.focus-eyebrow {
+  display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 14px;
+  border-radius: 999px; border: 1px solid var(--fr-line); background: rgba(16, 24, 21, .28);
+  color: var(--fr-ink); font-size: 10.5px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase;
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.focus-dot {
+  width: 6px; height: 6px; border-radius: 50%; background: var(--fr-ring);
+  box-shadow: 0 0 10px 2px color-mix(in srgb, var(--fr-ring) 55%, transparent);
+  animation: focusDot 3.6s ease-in-out infinite;
+}
+.focus-room:not(.is-running) .focus-dot { animation: none; opacity: .62; }
+@keyframes focusDot {
+  0%, 100% { opacity: .55; transform: scale(.86); }
+  50% { opacity: 1; transform: scale(1.12); }
+}
+
+.focus-ring-wrap {
+  position: relative; width: min(70vmin, 60vh, 440px); aspect-ratio: 1;
+  display: grid; place-items: center;
+}
+.focus-ring-wrap::before {
+  content: ''; position: absolute; inset: 14%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--accent) 28%, transparent), transparent 72%);
+  filter: blur(18px); opacity: .85;
+}
+.focus-ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.focus-ring-track { stroke: rgba(255, 246, 232, .11); }
+.focus-ring-fill {
+  stroke: var(--fr-ring); stroke-linecap: round; transition: stroke-dashoffset .5s linear;
+  filter: drop-shadow(0 0 9px color-mix(in srgb, var(--fr-ring) 48%, transparent));
+}
+.focus-room.is-break .focus-ring-fill { stroke: #b9d3a8; filter: drop-shadow(0 0 9px rgba(185, 211, 168, .4)); }
+.focus-center {
+  position: relative; display: flex; flex-direction: column; align-items: center;
+  gap: clamp(6px, 1.4vh, 12px); padding: 0 6%;
+}
+.focus-digits {
+  font-family: var(--font-serif); font-weight: 400;
+  font-size: clamp(52px, min(17vmin, 14vh), 118px);
+  line-height: .92; letter-spacing: .005em; font-variant-numeric: tabular-nums;
+  color: var(--fr-ink); text-shadow: 0 2px 30px rgba(0, 0, 0, .35);
+}
+.focus-sub {
+  font-size: clamp(11px, 1.5vmin, 13px); line-height: 1.45; color: var(--fr-muted); max-width: 210px;
+}
+
+.focus-meta {
+  display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap;
+  min-height: 28px; max-width: min(100%, 480px);
+  color: var(--fr-muted); font-size: 12.5px; font-weight: 500; letter-spacing: .01em;
+}
+.focus-subject, .focus-task-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.focus-subject .icon, .focus-task-chip .icon { opacity: .7; }
+.focus-task-chip {
+  max-width: 270px; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid var(--fr-line); background: rgba(16, 24, 21, .25); color: var(--fr-ink);
+}
+.focus-task-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.focus-controls {
+  display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap;
+  margin-top: clamp(2px, 1vh, 8px);
+}
+.focus-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 46px; padding: 0 18px; border-radius: 999px;
+  border: 1px solid var(--fr-line); background: rgba(16, 24, 21, .3); color: var(--fr-ink);
+  font-family: inherit; font-size: 13px; font-weight: 600; letter-spacing: .01em;
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  transition: background .2s, border-color .2s, transform .16s, box-shadow .2s;
+}
+.focus-btn:hover { transform: translateY(-1px); background: rgba(35, 48, 42, .6); border-color: rgba(255, 246, 232, .3); }
+.focus-btn:focus-visible, .focus-exit:focus-visible { outline: 2px solid var(--fr-ring); outline-offset: 3px; }
+.focus-btn.ghost { padding: 0 14px; border-color: transparent; background: transparent; color: var(--fr-muted); }
+.focus-btn.ghost:hover { color: var(--fr-ink); background: rgba(255, 246, 232, .08); border-color: var(--fr-line); }
+.focus-btn.primary {
+  height: 54px; padding: 0 26px; border: none; background: var(--fr-ring); color: var(--fr-warm);
+  font-size: 14px;
+  box-shadow: 0 14px 34px -14px rgba(244, 211, 166, .55), inset 0 1px 0 rgba(255, 255, 255, .35);
+}
+.focus-btn.primary:hover { background: #f8dfb9; box-shadow: 0 16px 38px -12px rgba(244, 211, 166, .62); }
+.focus-btn.soft { padding: 0 15px; color: var(--fr-ink); }
+.focus-room.is-break .focus-btn.primary {
+  background: #b9d3a8; color: #172212;
+  box-shadow: 0 14px 34px -14px rgba(185, 211, 168, .45), inset 0 1px 0 rgba(255, 255, 255, .3);
+}
+.focus-room.is-break .focus-btn.primary:hover { background: #c6ddb6; }
+.focus-hint {
+  margin: 0; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--fr-faint); font-weight: 600;
+}
+
+/* Short screens and phones */
+@media (max-height: 560px) {
+  .focus-content { gap: 6px; margin-top: 0; }
+  .focus-ring-wrap { width: min(50vmin, 56vh, 340px); }
+  .focus-sub, .focus-hint { display: none; }
+  .focus-eyebrow { height: 28px; font-size: 10px; }
+  .focus-meta { min-height: 24px; font-size: 12px; }
+  .focus-btn { height: 42px; font-size: 12.5px; }
+  .focus-btn.primary { height: 48px; }
+}
+@media (max-width: 520px) {
+  .focus-exit kbd { display: none; }
+  .focus-exit {
+    top: max(14px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right));
+    height: 38px; padding: 0 13px 0 10px;
+  }
+  .focus-content { gap: clamp(10px, 2vh, 18px); }
+  .focus-hint { display: none; }
+  .focus-meta { font-size: 12px; }
+  .focus-controls { gap: 8px; }
+  .focus-btn { height: 44px; padding: 0 14px; font-size: 12.5px; }
+  .focus-btn.primary { height: 50px; padding: 0 24px; font-size: 13.5px; }
+  .focus-btn.ghost { padding: 0 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .focus-room, .focus-content { animation: none; }
+  .focus-aurora-blob, .focus-hill, .focus-dot, .focus-mote, .focus-star { animation: none !important; }
+  .focus-mote { opacity: var(--o, .5); transform: none; }
+  .focus-star { opacity: calc(var(--o, .6) * .7); transform: none; }
+  .focus-ring-fill { transition: none; }
+  .focus-btn, .focus-exit { transition: none; }
+}
