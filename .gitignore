@@ -1,2 +1,1 @@
-# Local secrets — keep on your computer only.
-sync-config.json
+# sync-config.json is public (URL + publishable key) and must be served by the site.
