@@ -236,16 +236,22 @@ export function renderMoney(state, ui) {
    ============================================================ */
 export function renderNotes(state, ui) {
   const notes = [...(state.notes || [])].sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || ((b.updatedAt || 0) - (a.updatedAt || 0)));
-  const cards = notes.map((n) => `<article class="note-card" style="--note:${n.color || '#f4efe7'}">
+  const cards = notes.map((n) => {
+    const linkedBook = n.bookId ? (state.books || []).find((b) => b.id === n.bookId) : null;
+    const pageNum = Math.max(1, Math.round(Number(n.bookPage) || 1));
+    const canJump = !!(linkedBook && linkedBook.pdf);
+    return `<article class="note-card" style="--note:${n.color || '#f4efe7'}">
       <div class="note-top"><span class="note-pin ${n.pinned ? 'on' : ''}">${n.pinned ? `${icon('pin', 'ic-xs')} Pinned` : 'Note'}</span><button class="icon-btn xs" data-action="toggle-pin" data-id="${esc(n.id)}" aria-label="${n.pinned ? 'Unpin note' : 'Pin note'}">${icon('pin', 'ic-xs')}</button></div>
+      ${n.bookId ? `<div class="note-book-tag">${icon('bookOpen', 'ic-xs')}<span>${esc(n.bookTitle || 'Reading note')}${n.bookPage ? ` · p. ${esc(n.bookPage)}` : ''}</span></div>` : ''}
       <button class="note-open" data-action="edit-note" data-id="${esc(n.id)}">
         <h3 class="serif">${esc(n.title || 'Untitled note')}</h3>
         <p>${esc(n.body || 'Nothing written here yet.')}</p>
       </button>
-      <div class="note-foot"><span>${esc(fmtDate(n.updatedAt ? dateKey(new Date(n.updatedAt)) : todayKey(), { month: 'short', day: 'numeric' }))}</span><button class="text-btn" data-action="edit-note" data-id="${esc(n.id)}">Open ${icon('arrowRight', 'ic-xs')}</button></div>
-    </article>`).join('');
+      <div class="note-foot"><span>${esc(fmtDate(n.updatedAt ? dateKey(new Date(n.updatedAt)) : todayKey(), { month: 'short', day: 'numeric' }))}</span><span class="note-foot-actions">${canJump ? `<button class="text-btn" data-action="read-book" data-id="${esc(linkedBook.id)}" data-page="${pageNum}" title="Open this page in the reader">${icon('bookOpen', 'ic-xs')} Read p. ${pageNum}</button>` : ''}<button class="text-btn" data-action="edit-note" data-id="${esc(n.id)}">Open ${icon('arrowRight', 'ic-xs')}</button></span></div>
+    </article>`;
+  }).join('');
   return `<div class="view-wrap notes-view">
-    ${pageHead('For keeping track of things', 'Notes', 'Little lists, ideas and half-formed thoughts. Nothing here needs to be tidy.',
+    ${pageHead('For keeping track of things', 'Notes', 'Little lists, ideas and half-formed thoughts. Notes from your books land here too, saved with their page.',
       `<button class="btn btn-primary btn-sm" data-action="add-note">${icon('plus', 'ic-sm')} New note</button>`)}
     ${notes.length ? `<div class="notes-grid">${cards}</div>` : `<div class="card">${emptyState('notes', 'A blank note, if you need one', 'Jot down a gift idea, a quote you liked, or a list of things that made you laugh.', 'Write a note', 'add-note')}</div>`}
   </div>`;

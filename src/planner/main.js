@@ -604,7 +604,7 @@ async function handleBookPdfUpload(file) {
   }
 }
 
-function openBookForReading(bookId) {
+function openBookForReading(bookId, atPage = null) {
   const book = state.books.find((x) => x.id === bookId);
   if (!book) return;
   if (!book.pdf) { toast('This book has no PDF attached yet. Open Edit book to add one.', 'bookOpen'); return; }
@@ -615,12 +615,18 @@ function openBookForReading(bookId) {
       if (x) { x.status = 'reading'; x.startedAt = x.startedAt || todayKey(); }
     });
   }
-  const startProgress = Number(book.currentPage) || 0;
+  const totalKnown = Math.max(1, Number(book.totalPages) || 1);
+  const jump = Number(atPage) > 0 ? clamp(Math.round(Number(atPage)), 1, totalKnown) : null;
+  // Pages are logged from the page the session started on.
+  const startProgress = jump || Number(book.currentPage) || 0;
   // A finished book opens from page 1 for a re-read and keeps its finished progress.
-  const reread = book.status === 'finished';
-  const readerBook = reread ? { ...book, currentPage: 1 } : book;
+  const finished = book.status === 'finished';
+  const openAt = jump || (finished ? 1 : book.currentPage);
+  const readerBook = { ...book, currentPage: openAt };
+  // Jumping from a note does not count every page before it as read.
+  let skipFirstPage = !!jump && !finished;
   openBookReader(readerBook, {
-    onLoad: reread ? undefined : (info) => {
+    onLoad: finished ? undefined : (info) => {
       const x = state.books.find((y) => y.id === bookId);
       if (!x || !info?.totalPages) return;
       const total = Math.max(1, Number(info.totalPages) || 1);
@@ -632,7 +638,8 @@ function openBookForReading(bookId) {
       }
       if (changed) saveState(state);
     },
-    onPage: reread ? undefined : (page) => {
+    onPage: finished ? undefined : (page) => {
+      if (skipFirstPage) { skipFirstPage = false; if (page === jump) return; }
       const x = state.books.find((y) => y.id === bookId);
       if (!x) return;
       const current = Number(x.currentPage) || 0;
@@ -642,7 +649,7 @@ function openBookForReading(bookId) {
       if (next !== current) { x.currentPage = next; saveState(state); }
     },
     onClose: (info) => {
-      if (reread) renderApp({ preserveScroll: true });
+      if (finished) renderApp({ preserveScroll: true });
       else finishReadingSession(bookId, startProgress, info);
       const pendingFocus = ui.pendingFocusDone;
       if (pendingFocus && !isReaderOpen()) {
@@ -651,6 +658,37 @@ function openBookForReading(bookId) {
       }
     },
     onError: (message) => toast(message, 'info'),
+    notify: (message, iconName) => toast(message, iconName || 'notes'),
+    notes: {
+      list: () => (state.notes || []).filter((n) => n.bookId === bookId),
+      save: (entry) => {
+        const now = Date.now();
+        let noteId = entry.id || null;
+        const title = `${book.title || 'Book'} · p. ${entry.page}`;
+        perform((s) => {
+          let n = noteId ? s.notes.find((x) => x.id === noteId) : null;
+          if (!n) {
+            noteId = uid('n');
+            n = {
+              id: noteId, title, body: entry.text, color: NOTE_COLORS[0], pinned: false,
+              bookId, bookTitle: book.title || 'Untitled', bookPage: entry.page, createdAt: now, updatedAt: now
+            };
+            s.notes.push(n);
+          } else {
+            n.title = title;
+            n.body = entry.text;
+            n.bookId = bookId;
+            n.bookTitle = book.title || n.bookTitle || 'Untitled';
+            n.bookPage = entry.page;
+            n.updatedAt = now;
+          }
+        }, { render: false, noTrophies: true, silent: true });
+        return noteId;
+      },
+      remove: (id) => {
+        perform((s) => { s.notes = s.notes.filter((n) => n.id !== id); }, { render: false, noTrophies: true, silent: true });
+      }
+    },
     timer: {
       get: focusTimerSnapshot,
       toggle: focusTimerToggle,
@@ -679,7 +717,7 @@ function finishReadingSession(bookId, startProgress, info = {}) {
   perform((s) => {
     const x = s.books.find((y) => y.id === bookId);
     if (!x) return;
-    x.currentPage = furthest;
+    x.currentPage = Math.max(Number(x.currentPage) || 0, furthest);
     s.booksPagesLog[today] = (Number(s.booksPagesLog[today]) || 0) + delta;
     if (newlyFinished) { x.status = 'finished'; x.finishedAt = today; }
   }, { active: true, xp: 20, key: `book-log:${today}` });
@@ -1301,7 +1339,7 @@ const actions = {
     if (status) status.textContent = 'PDF will be removed when you save.';
     btn?.remove();
   },
-  'read-book': (d) => openBookForReading(d.id),
+  'read-book': (d) => openBookForReading(d.id, d.page ? Number(d.page) : null),
   'delete-book': (d) => {
     const b = state.books.find((x) => x.id === d.id);
     if (!b) return;

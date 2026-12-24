@@ -13,6 +13,9 @@
 .color-choice span { width: 26px; height: 26px; border-radius: 50%; display: block; cursor: pointer; border: 2px solid var(--surface); box-shadow: 0 0 0 1px var(--line); transition: transform .16s; }
 .color-choice input:checked + span { box-shadow: 0 0 0 2px var(--ink); transform: scale(1.08); }
 .note-color-choice span { border-radius: 8px; width: 30px; height: 24px; }
+.note-source { display: flex; align-items: flex-start; gap: 6px; padding: 8px 11px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); font-size: 11.5px; color: var(--ink-2); line-height: 1.45; }
+.note-source strong { color: var(--ink); font-weight: 600; }
+.note-source .icon { color: var(--accent); flex: 0 0 auto; margin-top: 2px; }
 .category-choice-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .cat-choice span { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px 4px 7px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--surface-2); font-size: 10.5px; font-weight: 600; color: var(--ink-2); cursor: pointer; transition: all .16s; }
 .cat-choice input:checked + span { border-color: var(--cat); background: color-mix(in srgb, var(--cat) 13%, transparent); color: color-mix(in srgb, var(--cat) 76%, var(--ink)); }

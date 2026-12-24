@@ -327,6 +327,7 @@ export function modalNote(note) {
   return modalShell(`
     ${mHead(editing ? 'A little corner for thoughts' : 'A blank page', editing ? 'Edit note' : 'New note')}
     <form data-form="note-form" data-id="${esc(n.id || '')}" class="modal-form" autocomplete="off">
+      ${n.bookId ? `<div class="note-source">${icon('bookOpen', 'ic-xs')}<span>From <strong>${esc(n.bookTitle || 'a book')}</strong>${n.bookPage ? ` · page ${esc(n.bookPage)}` : ''}. Edit it here or in the reader.</span></div>` : ''}
       <label class="field"><span>Title</span><input name="title" type="text" maxlength="90" value="${esc(n.title || '')}" placeholder="Untitled note"></label>
       <label class="field"><span>Note</span><textarea name="body" rows="8" maxlength="6000" placeholder="Lists, ideas, tiny observations…">${esc(n.body || '')}</textarea></label>
       <div class="form-grid two">

@@ -145,8 +145,12 @@
 .note-open { text-align: left; background: none; border: none; padding: 0; display: flex; flex-direction: column; gap: 6px; flex: 1; color: inherit; }
 .note-open h3 { font-family: var(--font-serif); font-weight: 400; font-size: 24px; line-height: 1.08; color: #3a3029; }
 .note-open p { font-size: 12.5px; line-height: 1.58; color: rgba(58, 48, 41, .78); white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
-.note-foot { display: flex; align-items: center; justify-content: space-between; padding-top: 8px; border-top: 1px solid rgba(58, 48, 41, .1); font-size: 10.5px; color: rgba(58, 48, 41, .55); }
-.note-foot .text-btn { color: rgba(58, 48, 41, .72); font-size: 11.5px; }
+.note-book-tag { display: inline-flex; align-items: center; gap: 5px; align-self: flex-start; max-width: 100%; padding: 3px 8px; border-radius: 999px; background: rgba(58, 48, 41, .07); font-size: 10px; font-weight: 600; letter-spacing: .02em; color: rgba(58, 48, 41, .64); }
+.note-book-tag span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.note-book-tag .icon { flex: 0 0 auto; }
+.note-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid rgba(58, 48, 41, .1); font-size: 10.5px; color: rgba(58, 48, 41, .55); }
+.note-foot-actions { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; }
+.note-foot .text-btn { display: inline-flex; align-items: center; gap: 4px; color: rgba(58, 48, 41, .72); font-size: 11.5px; }
 .note-foot .text-btn:hover { color: #3a3029; }
 
 /* Settings */
