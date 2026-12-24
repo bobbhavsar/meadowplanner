@@ -4,7 +4,7 @@
 // to the cloud and merges changes back, keeping a backup so any sync can be
 // undone. The whole feature can be removed by deleting this file, the sync
 // card in Settings, the calls in main.js, and supabase-schema.sql.
-import { uid } from './core.js';
+import { uid, reconcileRestoredState } from './core.js';
 
 const SYNC_URL = './sync-config.json';
 const BACKUP_KEY = 'meadow_sync_backup_v1';      // last state before a remote change was applied
@@ -54,8 +54,43 @@ function plainState(state) {
   return copy;
 }
 
+/** Shallow copy without the top-level sync bookkeeping fields. */
+function withoutMeta(state) {
+  const copy = { ...(state || {}) };
+  delete copy.updatedAt;
+  delete copy.rev;
+  return copy;
+}
+
 function canonical(state) {
-  return JSON.stringify(plainState(state));
+  return JSON.stringify(withoutMeta(state));
+}
+
+/** Text used to compare planner states for sync. The focus timer runs on each
+ *  device on its own, so it must not make two matching planners look different. */
+function comparable(state) {
+  const copy = withoutMeta(state);
+  delete copy.focusTimer;
+  return JSON.stringify(copy);
+}
+
+/** Short fingerprint of a whole planner state. Used to remember what was last
+ *  pushed without keeping a second full copy (with photos) in localStorage. */
+function stateSig(state) {
+  const text = comparable(state);
+  let h = 2166136261, g = 5381;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h ^= c; h = Math.imul(h, 16777619);
+    g = (Math.imul(g, 33) + c) >>> 0;
+  }
+  return `${text.length}:${(h >>> 0).toString(16)}:${g.toString(16)}`;
+}
+
+function friendlySyncError(err) {
+  const m = String((err && err.message) || '');
+  if (!m || /failed to fetch|networkerror|network request failed|load failed|fetch/i.test(m)) return 'Could not reach sync. Your data is still on this device.';
+  return m;
 }
 
 /* ============================================================
@@ -102,9 +137,10 @@ const SAMPLE_IDS = {
   journal: ['j-1', 'j-2', 'j-3'],
   books: ['b-overstory', 'b-braiding', 'b-atomic', 'b-piranesi'],
   expenses: ['x-1', 'x-2', 'x-3', 'x-4', 'x-5', 'x-6', 'x-7', 'x-8', 'x-9'],
+  bills: ['bill-phone', 'bill-music', 'bill-gym'],
   notes: ['n-1', 'n-2', 'n-3']
 };
-const SAMPLE_KEY = { task: 'tasks', habit: 'habits', workout: 'workouts', study: 'studySessions', deck: 'decks' };
+const SAMPLE_KEY = { task: 'tasks', habit: 'habits', workout: 'workouts', study: 'studySessions', deck: 'decks', bill: 'bills' };
 
 /** Return a deep copy of the state with all demo/sample items removed. */
 export function stripSampleState(state) {
@@ -133,13 +169,37 @@ export function stripSampleState(state) {
    MERGE LOGIC (plain data, safe for Node tests)
    ============================================================ */
 function mergeMaps(local = {}, remote = {}) {
-  const out = { ...remote };
-  for (const key of Object.keys(local || {})) {
-    const l = local[key];
+  const a = local && typeof local === 'object' && !Array.isArray(local) ? local : {};
+  const b = remote && typeof remote === 'object' && !Array.isArray(remote) ? remote : {};
+  const out = { ...b };
+  for (const key of Object.keys(a)) {
+    const l = a[key];
     const r = out[key];
     if (r == null) out[key] = l;
     else if (typeof l === 'number' && typeof r === 'number') out[key] = Math.max(l, r);
     else out[key] = r;
+  }
+  return out;
+}
+
+/** Water and sleep can go down as well as up. The side with the newer edit
+ *  for that day wins; days without an edit mark keep the old highest value. */
+function mergeWellnessMap(localMap, remoteMap, localMarks, remoteMarks, key) {
+  const a = localMap && typeof localMap === 'object' && !Array.isArray(localMap) ? localMap : {};
+  const b = remoteMap && typeof remoteMap === 'object' && !Array.isArray(remoteMap) ? remoteMap : {};
+  const lm = localMarks && typeof localMarks === 'object' ? localMarks : {};
+  const rm = remoteMarks && typeof remoteMarks === 'object' ? remoteMarks : {};
+  const out = {};
+  for (const day of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const l = a[day];
+    const r = b[day];
+    if (l == null) { out[day] = r; continue; }
+    if (r == null) { out[day] = l; continue; }
+    const lt = Number(lm[`${key}:${day}`]) || 0;
+    const rt = Number(rm[`${key}:${day}`]) || 0;
+    if (lt || rt) out[day] = rt > lt ? r : l;
+    else if (typeof l === 'number' && typeof r === 'number') out[day] = Math.max(l, r);
+    else out[day] = r;
   }
   return out;
 }
@@ -169,10 +229,69 @@ function mergeArrays(local = [], remote = []) {
   return [...out.values()];
 }
 
-/** Habit ticks are kept per day. Join both sides so a tick on one device
- *  is never lost when the other device ticked a different day. An untick
- *  writes a mark (habitday:<habitId>:<day>) so it stays off, unless a newer
- *  tick on another device is made after the mark. */
+/** A day's Big 3 is at most three tasks. If two devices each picked three
+ *  different tasks before syncing, keep the three most recently chosen and
+ *  clear the rest (same order on both devices). */
+function normalizeTop3Picks(tasks) {
+  const groups = new Map();
+  for (const task of tasks || []) {
+    if (!task || !task.top3Date) continue;
+    const key = String(task.top3Date);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(task);
+  }
+  for (const list of groups.values()) {
+    if (list.length <= 3) continue;
+    list.sort((a, b) => (stampOf(b) - stampOf(a)) || String(a.id || '').localeCompare(String(b.id || '')));
+    for (const extra of list.slice(3)) extra.top3Date = null;
+  }
+  return tasks;
+}
+
+/** Merge each bill's monthly paid marks from both devices, even when the
+ *  newer copy of the bill came from only one side. A later un-pay mark
+ *  (`paidOff`) beats an older paid mark; a newer paid mark beats an older
+ *  un-pay mark. This keeps one device's payment or bill edit from erasing
+ *  the other device's change. */
+function mergeBillPaidMarks(localBills, remoteBills, mergedBills) {
+  const toMap = (list) => new Map((list || []).filter((b) => b && b.id).map((b) => [b.id, b]));
+  const lMap = toMap(localBills), rMap = toMap(remoteBills);
+  return (mergedBills || []).map((bill) => {
+    if (!bill || !bill.id) return bill;
+    const l = lMap.get(bill.id) || {}, r = rMap.get(bill.id) || {};
+    const lp = l.paid && typeof l.paid === 'object' ? l.paid : {};
+    const rp = r.paid && typeof r.paid === 'object' ? r.paid : {};
+    const lo = l.paidOff && typeof l.paidOff === 'object' ? l.paidOff : {};
+    const ro = r.paidOff && typeof r.paidOff === 'object' ? r.paidOff : {};
+    const months = new Set([...Object.keys(lp), ...Object.keys(rp), ...Object.keys(lo), ...Object.keys(ro)]);
+    const paid = {}, paidOff = {};
+    for (const month of months) {
+      const paidAt = Math.max(Number(lp[month]) || 0, Number(rp[month]) || 0);
+      const offAt = Math.max(Number(lo[month]) || 0, Number(ro[month]) || 0);
+      if (paidAt > 0 || offAt > 0) {
+        if (paidAt >= offAt) paid[month] = paidAt; else paidOff[month] = offAt;
+      } else if (month in lp || month in rp) {
+        paid[month] = lp[month] || rp[month] || true;
+      }
+    }
+    const next = { ...bill, paid };
+    if (Object.keys(paidOff).length) next.paidOff = paidOff; else delete next.paidOff;
+    return next;
+  });
+}
+
+/** Time of one day's tick. Newer copies store the tick time; older copies
+ *  stored just "true", so use the habit's own edit time for those. */
+function tickTime(value, fallback) {
+  if (!value) return null;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  return fallback;
+}
+
+/** Habit ticks are kept per day and compared one day at a time. A tick on
+ *  another day never changes whether this day is ticked. An untick writes a
+ *  mark (habitday:<habitId>:<day>); a tick at or before that mark stays off,
+ *  and a later tick on this day wins. */
 function mergeHabitTicks(localHabits = [], remoteHabits = [], mergedHabits = [], tombstones = {}) {
   const localById = new Map((localHabits || []).map((h) => [h.id, h]));
   const remoteById = new Map((remoteHabits || []).map((h) => [h.id, h]));
@@ -181,15 +300,27 @@ function mergeHabitTicks(localHabits = [], remoteHabits = [], mergedHabits = [],
     const l = localById.get(habit.id);
     const r = remoteById.get(habit.id);
     if (!l || !r) return habit;
-    const completions = { ...(r.completions || {}) };
-    for (const [day, done] of Object.entries(l.completions || {})) {
-      if (done) completions[day] = true;
-      else if (!(day in completions)) completions[day] = done;
-    }
-    const edited = stampOf(habit);
-    for (const day of Object.keys(completions)) {
+    const fallback = stampOf(habit);
+    const lDone = l.completions || {};
+    const rDone = r.completions || {};
+    const completions = {};
+    const days = new Set([...Object.keys(lDone), ...Object.keys(rDone)]);
+    for (const day of days) {
+      const lVal = lDone[day];
+      const rVal = rDone[day];
+      const lTime = tickTime(lVal, fallback);
+      const rTime = tickTime(rVal, fallback);
+      let value = null;
+      let time = null;
+      if (lVal && rVal) {
+        if (rTime > lTime) { value = rVal; time = rTime; }
+        else { value = lVal; time = lTime; }
+      } else if (lVal) { value = lVal; time = lTime; }
+      else if (rVal) { value = rVal; time = rTime; }
+      if (value == null) continue;
       const mark = Number(tombstones[`habitday:${habit.id}:${day}`]) || 0;
-      if (mark && !(edited > mark)) delete completions[day];
+      if (mark && !(time > mark)) continue;
+      completions[day] = value;
     }
     return { ...habit, completions };
   });
@@ -212,11 +343,19 @@ export function mergeStates(local, remote) {
   }
   out.xpLog = mergeMaps(L.xpLog, R.xpLog);
   out.booksPagesLog = mergeMaps(L.booksPagesLog, R.booksPagesLog);
-  out.wellness = {
-    water: mergeMaps(L.wellness?.water, R.wellness?.water),
-    sleep: mergeMaps(L.wellness?.sleep, R.wellness?.sleep),
-    breathing: mergeMaps(L.wellness?.breathing, R.wellness?.breathing)
-  };
+  {
+    const lw = L.wellness && typeof L.wellness === 'object' ? L.wellness : {};
+    const rw = R.wellness && typeof R.wellness === 'object' ? R.wellness : {};
+    const lMarks = lw.updated && typeof lw.updated === 'object' && !Array.isArray(lw.updated) ? lw.updated : {};
+    const rMarks = rw.updated && typeof rw.updated === 'object' && !Array.isArray(rw.updated) ? rw.updated : {};
+    const mergedMarks = mergeMaps(lMarks, rMarks);
+    out.wellness = {
+      water: mergeWellnessMap(lw.water, rw.water, lMarks, rMarks, 'water'),
+      sleep: mergeWellnessMap(lw.sleep, rw.sleep, lMarks, rMarks, 'sleep'),
+      breathing: mergeMaps(lw.breathing, rw.breathing)
+    };
+    if (Object.keys(mergedMarks).length) out.wellness.updated = mergedMarks;
+  }
   out.focusTimer = { ...(R.focusTimer || {}), ...(L.focusTimer || {}) };
 
   // Deletion marks: a removed item stays removed on every device unless a
@@ -227,11 +366,11 @@ export function mergeStates(local, remote) {
       out.tombstones[key] = Math.max(Number(out.tombstones[key]) || 0, Number(ts) || 0);
     }
   }
-  for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'notes', 'resets']) {
+  for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets']) {
     out[key] = mergeArrays(L[key], R[key]);
   }
   out.habits = mergeHabitTicks(L.habits, R.habits, out.habits, out.tombstones);
-  for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'notes', 'resets']) {
+  for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets']) {
     out[key] = out[key].filter((item) => {
       if (!item || !item.id) return true;
       const mark = `${key}:${item.id}`;
@@ -241,18 +380,39 @@ export function mergeStates(local, remote) {
       return false;
     });
   }
+  normalizeTop3Picks(out.tasks);
+  out.bills = mergeBillPaidMarks(L.bills, R.bills, out.bills);
   out.activeDays = [...new Set([...(L.activeDays || []), ...(R.activeDays || [])])].sort();
   out.coveredDates = [...new Set([...(L.coveredDates || []), ...(R.coveredDates || [])])].sort();
   out.activeDayCount = Math.max(Number(L.activeDayCount) || 0, Number(R.activeDayCount) || 0, out.activeDays.length);
-  out.freeDays = Number(L.freeDays) || 0;
+  // Day-off tokens: a device's saved count plus the days it covered is what
+  // it has banked. Take the larger banked count (so a token or a covered day
+  // from either device counts), take away the covered days now shared by
+  // both, and keep the result in the 0..5 range. This gives the same answer
+  // on both devices and keeps all 5 saved days at the cap.
+  const lCovered = new Set(L.coveredDates || []).size;
+  const rCovered = new Set(R.coveredDates || []).size;
+  const banked = Math.max((Number(L.freeDays) || 0) + lCovered, (Number(R.freeDays) || 0) + rCovered);
+  out.freeDays = Math.max(0, Math.min(5, banked - out.coveredDates.length));
   out.xp = Math.max(Number(L.xp) || 0, Number(R.xp) || 0);
   out.createdAt = Math.min(Number(L.createdAt) || 0, Number(R.createdAt) || 0) || L.createdAt;
-  out.lastBackupAt = L.lastBackupAt || R.lastBackupAt || null;
+  out.lastBackupAt = newerStamp(L.lastBackupAt, R.lastBackupAt);
   out.version = L.version;
   return out;
 }
 
-function sameData(a, b) { return canonical(a) === canonical(b); }
+function sameData(a, b) { return comparable(a) === comparable(b); }
+
+/** Keep the later of two saved times, even if one is a number and one is text. */
+function newerStamp(a, b) {
+  if (a == null) return b ?? null;
+  if (b == null) return a;
+  const ta = typeof a === 'number' ? a : Date.parse(a);
+  const tb = typeof b === 'number' ? b : Date.parse(b);
+  if (!Number.isFinite(ta)) return b;
+  if (!Number.isFinite(tb)) return a;
+  return tb > ta ? b : a;
+}
 
 /** Compare two database times. Postgres returns microseconds and a +00:00
  *  offset, while the browser sends milliseconds and a Z. Same moment, but
@@ -375,7 +535,7 @@ async function pushRemote(c, user, state) {
   const row = { user_id: user.id, state: clean, updated_at: now, device: deviceId() };
   const { error } = await c.from('meadow_planner').upsert(row, { onConflict: 'user_id' });
   if (error) throw new Error(error.message || 'Could not save to sync.');
-  writeJson(SNAPSHOT_KEY, { at: now, userId: user.id, state: clean });
+  writeJson(SNAPSHOT_KEY, { at: now, userId: user.id, sig: stateSig(clean) });
   setStatus({ lastSyncAt: Date.now(), error: '' });
 }
 
@@ -408,13 +568,26 @@ export async function syncNow({ silent = false } = {}) {
     const { user, row } = await fetchRemote(c);
     const remoteState = row?.state || null;
     const localSnap = readJson(SNAPSHOT_KEY, null);
-    const sameUserSnap = localSnap && localSnap.userId === user.id;
+    // Older copies kept a full state in the snapshot. Turn it into a short
+    // fingerprint once, so the old copy is not kept in storage any more.
+    if (localSnap && !localSnap.sig && localSnap.state) {
+      localSnap.sig = stateSig(localSnap.state);
+      writeJson(SNAPSHOT_KEY, { at: localSnap.at, userId: localSnap.userId, sig: localSnap.sig });
+    }
+    const sameUserSnap = !!(localSnap && localSnap.userId === user.id);
+    const snapSig = localSnap ? (localSnap.sig || '') : '';
 
     // Read this device again, in case the user changed something while we waited.
     local = readLocal();
-    const localChangedSinceLastSync = sameUserSnap ? !sameData(localSnap.state, local) : true;
+    const localChangedSinceLastSync = sameUserSnap ? stateSig(local) !== snapSig : true;
     const snapAt = localSnap ? localSnap.at : null;
     const remoteIsNewer = !!remoteState && (!sameUserSnap || !sameMoment(row.updated_at, snapAt));
+
+    // Remember that this device already matches the cloud copy, without a new upload.
+    const markInSync = (at) => {
+      writeJson(SNAPSHOT_KEY, { at, userId: user.id, sig: stateSig(readLocal()) });
+      setStatus({ lastSyncAt: Date.now(), error: '' });
+    };
 
     if (remoteState && remoteIsNewer) {
       // Merge so nothing changed on this device is lost by a remote update.
@@ -423,24 +596,39 @@ export async function syncNow({ silent = false } = {}) {
         saveSyncBackup(local);
         applyRemote(merged);
       }
-      await pushRemote(c, user, readLocal());
-      result = { ok: true, merged: true };
+      // Upload only when this device adds something the cloud does not have.
+      // If the cloud copy already holds the merge, just remember it. This
+      // stops two devices from pushing the same planner back and forth.
+      if (!sameData(merged, remoteState)) {
+        await pushRemote(c, user, readLocal());
+        result = { ok: true, merged: true };
+      } else {
+        markInSync(row.updated_at);
+        result = { ok: true, merged: true };
+      }
     } else if (!remoteState) {
       // First device on this account: start the cloud copy from what is here.
       await pushRemote(c, user, readLocal());
     } else if (localChangedSinceLastSync) {
       // This device changed after the last sync: merge with the cloud copy, then upload.
       const merged = mergeStates(local, remoteState);
-      if (!sameData(merged, local)) applyRemote(merged);
-      await pushRemote(c, user, readLocal());
+      if (!sameData(merged, local)) {
+        saveSyncBackup(local);
+        applyRemote(merged);
+      }
+      if (!sameData(merged, remoteState)) await pushRemote(c, user, readLocal());
+      else markInSync(row.updated_at);
     }
 
     // If this device changed while we were pushing, do one more pass soon.
     const snapNow = readJson(SNAPSHOT_KEY, null);
-    if (!snapNow || !sameData(snapNow.state, readLocal())) syncAgain = true;
+    const snapNowSig = snapNow ? (snapNow.sig || (snapNow.state ? stateSig(snapNow.state) : '')) : '';
+    const nowSig = stateSig(readLocal());
+    if (!snapNow || snapNowSig !== nowSig) syncAgain = true;
   } catch (err) {
-    result = { ok: false, error: err.message || 'Sync did not finish.' };
-    setStatus({ error: err.message || 'Sync did not finish. Your data is still on this device.' });
+    const message = friendlySyncError(err);
+    result = { ok: false, error: message };
+    setStatus({ error: message });
   } finally {
     syncing = false;
     setStatus({ busy: false });
@@ -502,14 +690,20 @@ export async function startSync(opts = {}) {
 export async function revertLastSync() {
   const backup = getSyncBackup();
   if (!backup?.state) return { ok: false, message: 'There is no sync backup to restore.' };
-  const restored = plainState(stripSampleState(backup.state));
+  // Make the old copy safe for sync before it goes back: items that leave
+  // this device get deletion marks so they stay gone on the other devices,
+  // and items that come back get a fresh edit time so they survive.
+  const current = getState();
+  const reconciled = current ? reconcileRestoredState(current, backup.state) : backup.state;
+  const restored = plainState(stripSampleState(reconciled));
   applyRemote(JSON.parse(JSON.stringify(restored)));
   clearSyncBackup();
   if (status.configured && status.signedIn) {
     try {
       const c = await getClient();
       const { user } = await fetchRemote(c);
-      await pushRemote(c, user, getState());
+      // Push the state the app actually holds (after its own streak check).
+      await pushRemote(c, user, getState() || restored);
     } catch { /* keep the local revert even if offline */ }
   }
   return { ok: true, message: 'Restored your planner from the sync backup. The demo items are removed too.' };
@@ -523,6 +717,21 @@ export function turnOffSync() {
   if (client) { try { client.auth.signOut({ scope: 'local' }); } catch { /* ignore */ } }
   emit();
   return { ok: true, message: 'Sync is off. Your planner stays on this device.' };
+}
+
+/** For tests: connect a fake client with a signed-in user, without loading
+ *  the config file or starting timers. */
+export function connectForTests(opts = {}) {
+  stopTimers();
+  if (opts.client) client = opts.client;
+  if (opts.getState) getState = opts.getState;
+  if (opts.applyRemote) applyRemote = opts.applyRemote;
+  if (opts.onChange) onChange = opts.onChange;
+  config = { url: 'https://test.supabase.co', anonKey: 'test' };
+  status = { enabled: false, configured: true, signedIn: true, email: 'test@example.com', lastSyncAt: 0, error: '', busy: false };
+  syncing = false;
+  syncAgain = false;
+  return { syncNow, enablePush, syncStatus };
 }
 
 /** For tests: reset module state without touching local data. */

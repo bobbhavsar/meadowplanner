@@ -2,7 +2,7 @@
 import {
   icon, esc, todayKey, dateKey, addDays, parseDateKey, fmtDate, fmtLongDate, fmtMonthYear, relativeDay, pct,
   fmtNum, fmtFileSize, fmtMoney, fmtMoneyShort, monthExpenses, monthKey, GOAL_AREAS, EXPENSE_CATEGORIES, BOOK_COLORS,
-  THEMES, ACCENT_PRESETS, currencySymbol
+  THEMES, ACCENT_PRESETS, currencySymbol, daysInMonth, billsTotal, billDueInfo, monthSpendingForecast
 } from './core.js';
 import { pageHead, emptyState, moodFace, MOODS, moodMeta, catPill } from './views-core.js';
 
@@ -45,7 +45,7 @@ export function renderJournal(state, ui) {
 
   const historyHtml = past.length ? past.map((e) => {
     const meta = moodMeta(e.mood);
-    return `<article class="journal-entry" style="--mood:${meta.color}">
+    return `<article class="journal-entry" id="journal-entry-${esc(e.id)}" style="--mood:${meta.color}">
       <div class="je-head">
         <span class="je-mood">${moodFace(e.mood, 28)}</span>
         <div class="je-date"><strong>${esc(fmtDate(e.date, { weekday: 'short', month: 'long', day: 'numeric' }))}</strong><span>${esc(meta.label)}${e.energy ? ` · energy ${'●'.repeat(e.energy)}${'○'.repeat(5 - e.energy)}` : ''}</span></div>
@@ -173,14 +173,81 @@ export function renderMoney(state, ui) {
   const monthLabel = fmtMonthYear(monthDate.getFullYear(), monthDate.getMonth());
   const list = [...monthExpenses(state.expenses || [], month)].sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.id).localeCompare(String(a.id)));
   const spent = list.reduce((n, e) => n + (Number(e.amount) || 0), 0);
+  const isCurrent = month === curMonth;
   const budget = Number(state.profile.monthlyBudget) || 0;
   const remaining = budget - spent;
   const usedPct = pct(spent, budget);
-  const isCurrent = month === curMonth;
+  const now = new Date();
+  const daysLeft = Math.max(1, daysInMonth(now.getFullYear(), now.getMonth()) - now.getDate() + 1);
+  const perDay = remaining > 0 ? remaining / daysLeft : 0;
 
   const byCat = {};
   for (const e of list) { byCat[e.category] = (byCat[e.category] || 0) + (Number(e.amount) || 0); }
   const breakdown = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+
+  const billList = [...(state.bills || [])].sort((a, b) => (Number(a.dueDay) || 1) - (Number(b.dueDay) || 1) || String(a.name || '').localeCompare(String(b.name || '')));
+  const billInfos = billList.map((b) => ({ bill: b, info: billDueInfo(b, now) }));
+  const monthlyBills = billsTotal(billList);
+  const billsPaid = billInfos.filter((x) => x.info.paid).length;
+  const billsLeft = billInfos.filter((x) => !x.info.paid).reduce((n, x) => n + (Number(x.bill.amount) || 0), 0);
+  const billRows = billInfos.map(({ bill: b, info }) => {
+    const meta = EXPENSE_CATEGORIES[b.category] || EXPENSE_CATEGORIES.bills;
+    const dueText = info.paid ? 'Paid this month' : info.diff === 0 ? 'Due today' : info.diff === 1 ? 'Due tomorrow' : info.diff > 1 ? `Due in ${info.diff} days · ${fmtDate(info.dueKey, { month: 'short', day: 'numeric' })}` : `Due ${fmtDate(info.dueKey, { month: 'short', day: 'numeric' })}`;
+    return `<div class="bill-row ${info.paid ? 'paid' : ''}">
+      <button class="bill-check ${info.paid ? 'done' : ''}" data-action="bill-toggle-paid" data-id="${esc(b.id)}" aria-label="${info.paid ? 'Mark not paid' : 'Mark paid'}: ${esc(b.name)}" aria-pressed="${info.paid}">${info.paid ? icon('check', 'ic-xs') : ''}</button>
+      <span class="bill-ico" style="--cat:${meta.color}">${icon(meta.icon, 'ic-sm')}</span>
+      <div class="bill-main"><strong>${esc(b.name)}</strong><span>${esc(dueText)}${b.notes ? ` · ${esc(b.notes)}` : ''}</span></div>
+      <span class="bill-amount">${esc(fmtMoney(b.amount, currency, 2))}</span>
+      <button class="icon-btn xs" data-action="edit-bill" data-id="${esc(b.id)}" aria-label="Edit ${esc(b.name)}">${icon('edit', 'ic-xs')}</button>
+    </div>`;
+  }).join('');
+
+  const forecast = monthSpendingForecast(state.expenses || [], month, budget, now);
+  let forecastBody = '';
+  if (forecast.isCurrent) {
+    const spentCopy = forecast.spent > 0
+      ? `About <strong>${esc(fmtMoneyShort(forecast.avgPerDay, currency))}</strong> a day so far across ${forecast.daysElapsed} day${forecast.daysElapsed === 1 ? '' : 's'}.`
+      : 'No spending logged yet this month. Log as you go and this learns your pace.';
+    const paceLine = forecast.spent > 0 ? `At this pace by ${fmtDate(forecast.monthEnd, { month: 'short', day: 'numeric' })}` : `Projected for ${fmtDate(forecast.monthEnd, { month: 'short', day: 'numeric' })}`;
+    let compare;
+    if (forecast.prevSamePoint > 0) {
+      const dir = forecast.prevDelta > 0 ? 'more' : forecast.prevDelta < 0 ? 'less' : 'the same';
+      const tail = forecast.prevPct == null || dir === 'the same' ? '' : ` (${Math.abs(forecast.prevPct)}% ${dir})`;
+      compare = `<div class="forecast-row"><span>Same time last month</span><strong>${esc(fmtMoneyShort(forecast.prevSamePoint, currency))}${esc(tail)}</strong></div>`;
+    } else {
+      compare = `<div class="forecast-row"><span>Same time last month</span><strong>Nothing logged</strong></div>`;
+    }
+    let budgetRow;
+    if (forecast.budget > 0) {
+      const over = forecast.projectedDelta > 0;
+      budgetRow = `<div class="forecast-row ${over ? 'warn' : 'good'}"><span>Monthly budget</span><strong>${over ? `About ${esc(fmtMoneyShort(Math.abs(forecast.projectedDelta), currency))} over at this pace` : forecast.projectedDelta < 0 ? `${esc(fmtMoneyShort(Math.abs(forecast.projectedDelta), currency))} under at this pace` : 'Right on budget at this pace'}</strong></div>`;
+    } else {
+      budgetRow = `<div class="forecast-row"><span>Monthly budget</span><button class="text-btn" data-action="edit-budget">Set a budget</button></div>`;
+    }
+    forecastBody = `
+      <div class="forecast-main">
+        <span class="eyebrow">${icon('chart', 'ic-xs')} ${esc(paceLine)}</span>
+        <strong class="forecast-big serif">~${esc(fmtMoney(forecast.projected, currency, forecast.projected % 1 ? 2 : 0))}</strong>
+        <p class="forecast-sub">${spentCopy}</p>
+      </div>
+      <div class="forecast-bars"><div class="progress-bar lg"><span style="width:${forecast.budget ? Math.min(100, pct(forecast.spent, forecast.budget)) : 0}%"></span></div><div class="forecast-bar-labels"><span>Spent ${esc(fmtMoneyShort(forecast.spent, currency))}</span><span>${forecast.budget ? `Budget ${esc(fmtMoneyShort(forecast.budget, currency))}` : ''}</span></div></div>
+      <div class="forecast-rows">${compare}${budgetRow}</div>
+      ${forecast.overBudget ? `<p class="forecast-note">${icon('leaf', 'ic-xs')} A little above budget at this pace. One small pause can shift it — no guilt needed.</p>` : ''}`;
+  } else {
+    const pastDelta = forecast.spent - forecast.prevFull;
+    const pastPct = forecast.prevFull > 0 ? Math.round((pastDelta / forecast.prevFull) * 100) : null;
+    const topCat = breakdown.length ? (EXPENSE_CATEGORIES[breakdown[0][0]] || EXPENSE_CATEGORIES.other) : null;
+    forecastBody = `
+      <div class="forecast-main">
+        <span class="eyebrow">${icon('chart', 'ic-xs')} ${esc(monthLabel)} total</span>
+        <strong class="forecast-big serif">${esc(fmtMoney(forecast.spent, currency, forecast.spent % 1 ? 2 : 0))}</strong>
+        <p class="forecast-sub">${list.length ? `${list.length} expense${list.length === 1 ? '' : 's'} logged this month.` : 'No spending logged this month.'}</p>
+      </div>
+      <div class="forecast-rows">
+        <div class="forecast-row ${pastDelta <= 0 ? 'good' : ''}"><span>Previous month</span><strong>${forecast.prevFull > 0 ? `${esc(fmtMoneyShort(forecast.prevFull, currency))}${pastPct != null && pastPct !== 0 ? ` (${pastDelta > 0 ? '+' : ''}${pastPct}%)` : ''}` : 'Nothing logged'}</strong></div>
+        ${topCat ? `<div class="forecast-row"><span>Top category</span><strong>${esc(topCat.label)} · ${esc(fmtMoneyShort(breakdown[0][1], currency))}</strong></div>` : ''}
+      </div>`;
+  }
 
   const txHtml = list.length ? list.map((e) => {
     const meta = EXPENSE_CATEGORIES[e.category] || EXPENSE_CATEGORIES.other;
@@ -209,13 +276,29 @@ export function renderMoney(state, ui) {
         ${budget > 0 ? `<h2 class="serif budget-number">${remaining >= 0 ? esc(fmtMoney(remaining, currency, remaining % 1 ? 2 : 0)) : `Over by ${esc(fmtMoney(Math.abs(remaining), currency, 2))}`}</h2>
         <p class="budget-sub">You've spent <strong>${esc(fmtMoney(spent, currency, 2))}</strong> of your <strong>${esc(fmtMoney(budget, currency, 0))}</strong> monthly budget${isCurrent ? '' : ` in ${esc(monthLabel)}`}.</p>
         <div class="progress-bar xl"><span style="width:${Math.min(100, usedPct)}%"></span></div>
-        <div class="budget-foot"><span>${remaining >= 0 ? `${esc(fmtMoney(Math.max(0, remaining), currency, 2))} still yours to spend` : 'A new month is a fresh start.'}</span><button class="text-btn" data-action="edit-budget">${icon('edit', 'ic-xs')} Set monthly budget</button></div>` : `<h2 class="serif budget-number">${esc(fmtMoney(spent, currency, 2))}</h2><p class="budget-sub">spent this month. Set a monthly budget to see what's left at a glance.</p><button class="btn btn-soft btn-sm" data-action="edit-budget">${icon('wallet', 'ic-xs')} Set monthly budget</button>`}
+        <div class="budget-foot"><span>${remaining >= 0 ? `${esc(fmtMoney(Math.max(0, remaining), currency, 2))} still yours to spend` : 'A new month is a fresh start.'}</span><button class="text-btn" data-action="edit-budget">${icon('edit', 'ic-xs')} Set monthly budget</button></div>${isCurrent && remaining > 0 && perDay > 0 ? `<p class="budget-a-day">${icon('calendar', 'ic-xs')} About <strong>${esc(fmtMoneyShort(perDay, currency))}</strong> a day for the ${daysLeft} day${daysLeft === 1 ? '' : 's'} left this month.</p>` : ''}` : `<h2 class="serif budget-number">${esc(fmtMoney(spent, currency, 2))}</h2><p class="budget-sub">spent this month. Set a monthly budget to see what's left at a glance.</p><button class="btn btn-soft btn-sm" data-action="edit-budget">${icon('wallet', 'ic-xs')} Set monthly budget</button>`}
       </div>
       <div class="budget-ring-wrap">
         <div class="budget-donut" style="--used:${budget > 0 ? Math.min(100, usedPct) : 0}"><div class="budget-donut-inner"><strong>${budget > 0 ? `${usedPct}%` : '—'}</strong><span>${budget > 0 ? 'of budget used' : 'no budget set'}</span></div></div>
         <small>${list.length} expense${list.length === 1 ? '' : 's'} logged</small>
       </div>
     </section>
+
+    <div class="money-smart-grid">
+      <section class="card bills-card">
+        <div class="card-head">
+          <div><div class="eyebrow">On the horizon</div><h2>Bills &amp; subscriptions</h2></div>
+          <div class="bills-head-actions">${billList.length ? `<span class="soft-count">${esc(fmtMoneyShort(monthlyBills, currency))} / mo</span>` : ''}<button class="btn btn-soft btn-sm" data-action="add-bill">${icon('plus', 'ic-xs')} Add bill</button></div>
+        </div>
+        ${billList.length ? `<div class="bill-list">${billRows}</div><div class="bills-foot"><span>${billsPaid} of ${billList.length} paid this month</span><span>${billsLeft > 0 ? `${esc(fmtMoneyShort(billsLeft, currency))} still to come` : 'All settled for this month'}</span></div>` : `<div class="bills-empty"><span class="bills-empty-ico">${icon('receipt', 'ic-md')}</span><p>Add rent, your phone plan or a streaming subscription so nothing takes you by surprise.</p><button class="btn btn-soft btn-sm" data-action="add-bill">${icon('plus', 'ic-xs')} Add your first bill</button></div>`}
+        <p class="tiny-note">${icon('info', 'ic-xs')} Bills are reminders only. They do not change your spending totals.</p>
+      </section>
+
+      <section class="card forecast-card ${forecast.isCurrent && forecast.overBudget ? 'over' : ''}">
+        <div class="card-head"><div><div class="eyebrow">${forecast.isCurrent ? 'At this pace' : 'Month in view'}</div><h2>${forecast.isCurrent ? 'Spending forecast' : 'Month at a glance'}</h2></div><span class="forecast-ico">${icon('chart')}</span></div>
+        ${forecastBody}
+      </section>
+    </div>
 
     <div class="money-layout">
       <section class="card tx-card">
@@ -234,8 +317,26 @@ export function renderMoney(state, ui) {
 /* ============================================================
    NOTES
    ============================================================ */
+// Notes can hold a numeric time or an old date-only text like "2026-12-22".
+function noteTime(n) {
+  const v = n.updatedAt ?? n.createdAt;
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) return parseDateKey(v).getTime();
+  if (typeof v === 'string') { const t = Date.parse(v); if (Number.isFinite(t)) return t; }
+  const c = n.createdAt;
+  if (typeof c === 'number' && Number.isFinite(c)) return c;
+  if (typeof c === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c)) return parseDateKey(c).getTime();
+  return 0;
+}
+function noteDateKey(n) {
+  const v = n.updatedAt ?? n.createdAt;
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v)) return v.slice(0, 10);
+  const t = typeof v === 'number' ? v : Date.parse(v);
+  return Number.isFinite(t) ? dateKey(new Date(t)) : todayKey();
+}
+
 export function renderNotes(state, ui) {
-  const notes = [...(state.notes || [])].sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || ((b.updatedAt || 0) - (a.updatedAt || 0)));
+  const notes = [...(state.notes || [])].sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (noteTime(b) - noteTime(a)));
   const cards = notes.map((n) => {
     const linkedBook = n.bookId ? (state.books || []).find((b) => b.id === n.bookId) : null;
     const pageNum = Math.max(1, Math.round(Number(n.bookPage) || 1));
@@ -247,7 +348,7 @@ export function renderNotes(state, ui) {
         <h3 class="serif">${esc(n.title || 'Untitled note')}</h3>
         <p>${esc(n.body || 'Nothing written here yet.')}</p>
       </button>
-      <div class="note-foot"><span>${esc(fmtDate(n.updatedAt ? dateKey(new Date(n.updatedAt)) : todayKey(), { month: 'short', day: 'numeric' }))}</span><span class="note-foot-actions">${canJump ? `<button class="text-btn" data-action="read-book" data-id="${esc(linkedBook.id)}" data-page="${pageNum}" title="Open this page in the reader">${icon('bookOpen', 'ic-xs')} Read p. ${pageNum}</button>` : ''}<button class="text-btn" data-action="edit-note" data-id="${esc(n.id)}">Open ${icon('arrowRight', 'ic-xs')}</button></span></div>
+      <div class="note-foot"><span>${esc(fmtDate(noteDateKey(n), { month: 'short', day: 'numeric' }))}</span><span class="note-foot-actions">${canJump ? `<button class="text-btn" data-action="read-book" data-id="${esc(linkedBook.id)}" data-page="${pageNum}" title="Open this page in the reader">${icon('bookOpen', 'ic-xs')} Read p. ${pageNum}</button>` : ''}<button class="text-btn" data-action="edit-note" data-id="${esc(n.id)}">Open ${icon('arrowRight', 'ic-xs')}</button></span></div>
     </article>`;
   }).join('');
   return `<div class="view-wrap notes-view">
@@ -362,18 +463,37 @@ export function renderSettings(state, ui) {
         </div>
       </section>
 
+      <section class="card settings-card span-2 install-card" id="settings-install">
+        <div class="settings-head"><span class="settings-ico">${icon('download')}</span><div><h2>Take Meadow with you</h2><p>Install the app for a full-screen window, a home-screen icon and offline access to your planner.</p></div></div>
+        <div class="install-row">
+          <div class="install-copy">
+            <strong>${ui.installStandalone ? 'You are using the installed app.' : ui.installReady ? 'Meadow is ready to install.' : 'Install on your phone or computer.'}</strong>
+            <span>${ui.installStandalone ? 'Everything you need is already in its own calm window.' : ui.installReady ? 'One tap and Meadow sits on your home screen or dock. It works offline too.' : 'On iPhone or iPad: tap Share, then Add to Home Screen. On a computer: look for the install icon in the address bar, or open the browser menu and choose Install.'}</span>
+          </div>
+          ${ui.installStandalone ? `<span class="install-done">${icon('check', 'ic-sm')} Installed</span>` : `<button class="btn btn-primary btn-sm" data-action="install-app">${icon('download', 'ic-sm')} Install Meadow</button>`}
+        </div>
+        <p class="tiny-note">${icon('lock', 'ic-xs')} Your planner still lives in this browser. PDF books stay on this device. Sync is optional.</p>
+      </section>
+
       ${syncCardHtml(ui)}
 
       <section class="card settings-card span-2 data-card">
-        <div class="settings-head"><span class="settings-ico">${icon('lock')}</span><div><h2>Your data</h2><p>Everything stays in this browser on this device. No account, no cloud, no peeking.</p></div></div>
+        <div class="settings-head"><span class="settings-ico">${icon('lock')}</span><div><h2>Your data</h2><p>Saved in this browser on this device. Export a backup any time, or turn on sync above to share it with your other devices.</p></div></div>
         <div class="data-actions">
           <button class="btn btn-soft btn-sm" data-action="export-data">${icon('download', 'ic-sm')} Export everything</button>
+          <button class="btn btn-soft btn-sm" data-action="export-calendar">${icon('calendar', 'ic-sm')} Export calendar (.ics)</button>
+          <input type="file" id="ics-file-input" accept=".ics,text/calendar,application/octet-stream" hidden>
+          <button class="btn btn-soft btn-sm" data-action="import-calendar">${icon('upload', 'ic-sm')} Import calendar (.ics)</button>
           <input type="file" id="backup-file-input" accept="application/json,.json" hidden>
           <button class="btn btn-soft btn-sm" data-action="import-data">${icon('upload', 'ic-sm')} Import a backup</button>
           <button class="btn btn-ghost btn-sm" data-action="restore-sample">${icon('reset', 'ic-sm')} Restore sample week</button>
           <button class="btn btn-ghost btn-sm danger-text" data-action="start-fresh">${icon('leaf', 'ic-sm')} Start fresh</button>
         </div>
         <div class="settings-help">
+          <div><strong>${icon('search', 'ic-xs')} Search & shortcuts</strong><p>Use the Search button in the top bar, or press Ctrl+K (Cmd+K on Mac) or / to search everything at once. Press Enter to open the first match, or add what you typed as a new to-do or event straight from the search box.</p></div>
+          <div><strong>${icon('calendar', 'ic-xs')} Calendar files</strong><p>Export calendar (.ics) saves your events as a file for Apple Calendar, Google Calendar or Outlook. Import calendar (.ics) brings events from another calendar into Meadow. Importing is a one-time copy; later changes in the other app do not sync back, and recurring events are added once.</p></div>
+          <div><strong>${icon('chart', 'ic-xs')} Insights &amp; week card</strong><p>The Insights page shows your week in habits, focus, movement, mood, reading and money. Share week card makes a PNG image and a text summary you can post or send. Nothing leaves your device until you share it.</p></div>
+          <div><strong>${icon('receipt', 'ic-xs')} Bills &amp; forecast</strong><p>Money → Bills &amp; subscriptions keeps rent and monthly subscriptions in one list. Tick each bill off when it is paid. The spending forecast estimates your month-end total from your pace so far.</p></div>
           <div><strong>${icon('gym', 'ic-xs')} Uploading workouts</strong><p>Gym → Upload workouts accepts CSV exports from Hevy or Strong, a spreadsheet CSV with columns like Date, Workout Name, Exercise Name, Set Order, Weight, Reps, plus JSON or plain text such as “Bench Press 3x8 60kg”.</p></div>
           <div><strong>${icon('sparkle', 'ic-xs')} Quick capture</strong><p>Type things the way you would say them: “study bio tomorrow at 4pm #study !high” sets the date, time, category and priority for you.</p></div>
           <div><strong>${icon('mic', 'ic-xs')} Jarvis assistant</strong><p>Tap the glowing logo in the corner to talk straight away — it listens and does what you say without opening the chat. Tap “Jarvis” to open the chat and type. Add, change, log and delete to-dos, events, habits, study, workouts, expenses, notes, goals, books, flashcards, journal pages and settings. Ask “what’s on today?” or say “help” to see everything, and “undo” to reverse the last thing Jarvis did.</p></div>

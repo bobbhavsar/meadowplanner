@@ -3,10 +3,12 @@ import { renderToday } from './views-core.js';
 import { renderCalendar, renderTodos, renderGoals } from './views-plan.js';
 import { renderHabits, renderGym, renderStudy } from './views-grow.js';
 import { renderJournal, renderBooks, renderMoney, renderNotes, renderSettings } from './views-life.js';
+import { renderInsights } from './views-insights.js';
 
 export function renderView(state, ui) {
   switch (ui.view) {
     case 'today': return renderToday(state, ui);
+    case 'insights': return renderInsights(state, ui);
     case 'calendar': return renderCalendar(state, ui);
     case 'todos': return renderTodos(state, ui);
     case 'goals': return renderGoals(state, ui);

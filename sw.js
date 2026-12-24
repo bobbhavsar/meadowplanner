@@ -1,5 +1,5 @@
 // Meadow Planner Service Worker — network first, with an offline fallback.
-const CACHE_NAME = 'meadow-planner-v22';
+const CACHE_NAME = 'meadow-planner-v29';
 const ASSETS_TO_CACHE = [
   './',
   './manifest.json',
@@ -10,6 +10,7 @@ const ASSETS_TO_CACHE = [
   './src/planner-modals.css',
   './src/planner-assistant.css',
   './src/planner-reader.css',
+  './src/planner-extras.css',
   './src/planner/main.js',
   './src/planner/core.js',
   './src/planner/parsers.js',
@@ -18,21 +19,33 @@ const ASSETS_TO_CACHE = [
   './src/planner/views-plan.js',
   './src/planner/views-grow.js',
   './src/planner/views-life.js',
+  './src/planner/views-insights.js',
+  './src/planner/insights.js',
+  './src/planner/import-ics.js',
+  './src/planner/focus-sounds.js',
+  './src/planner/search.js',
+  './src/planner/export-ics.js',
   './src/planner/modals.js',
   './src/planner/jarvis.js',
   './src/planner/jarvis-engine.js',
+  './src/planner/jarvis-utils.js',
+  './src/planner/jarvis-skills.js',
   './src/planner/book-storage.js',
   './src/planner/book-reader.js',
   './src/planner/sync.js',
   './assets/pdfjs/pdf.min.mjs',
   './assets/pdfjs/pdf.worker.min.mjs',
   './assets/planner-hero.jpg',
-  './assets/icon.svg'
+  './assets/icon.svg',
+  './assets/icon-192.png',
+  './assets/icon-512.png',
+  './assets/icon-maskable-512.png',
+  './assets/apple-touch-icon.png'
 ];
 
-self.addEventListener('install', () => {
+self.addEventListener('install', (event) => {
   self.skipWaiting();
-  caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS_TO_CACHE).catch(() => {}));
+  event.waitUntil(caches.open(CACHE_NAME).then((cache) => Promise.allSettled(ASSETS_TO_CACHE.map((url) => cache.add(url)))));
 });
 
 self.addEventListener('activate', (event) => {
@@ -62,6 +75,6 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(event.request).then((cached) => cached || caches.match('./')))
+      .catch(() => caches.match(event.request).then((cached) => cached || (event.request.mode === 'navigate' ? caches.match('./') : Response.error())))
   );
 });

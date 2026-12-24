@@ -906,6 +906,8 @@ export function openBookReader(book, hooks = {}) {
 
   function onKey(e) {
     if (state.closed) return;
+    // A dialog opened above the reader (for example Search) owns the keyboard.
+    if (document.querySelector('.modal-overlay')) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();

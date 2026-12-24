@@ -5,16 +5,22 @@ import {
   getLevelInfo, computeStreak, unlockedTrophies, todayKey, dateKey, parseDateKey, addDays, startOfWeek, weekKeys,
   fmtDate, fmtLongDate, relativeDay, timeLabel, timeRange, timeToMinutes, minutesToTime, weekWorkouts, workoutVolume,
   pct, fmtNum, fmtFileSize, fmtMoney, clamp, round, uid, kgToDisplay, displayToKg, dueFlashcards, nextRecurringDue, TASK_RECURRENCE,
-  snapshotItems, recordDeletions
+  snapshotItems, recordDeletions, reconcileRestoredState
 } from './core.js';
-import { parseQuickCapture, parseWorkoutFile, sampleWorkoutCsv } from './parsers.js';
+import { parseQuickCapture, parseWorkoutFile, sampleWorkoutCsv, parseCardImport } from './parsers.js';
 import { renderShell, catPill, MOODS, VIEW_TITLES, moodMeta } from './views-core.js';
 import { renderView } from './views.js';
 import {
   modalShell, modalQuickAdd, modalTask, modalEvent, modalHabit, modalWorkout, modalImport, modalDeck, modalStudy, modalTimerCustom,
   modalReview, modalGoal, modalGoalProgress, modalBook, modalExpense, modalBudget, modalNote, modalTrophies,
-  modalReset, modalConfirm, modalPhoto
+  modalReset, modalConfirm, modalPhoto, modalSearch, searchResultsHtml,
+  modalBill, modalIcsImport, modalBig3, modalWeekCard, modalInstallHelp
 } from './modals.js';
+import { firstSearchResult } from './search.js';
+import { buildCalendarIcs, calendarFileName } from './export-ics.js';
+import { parseIcsEvents } from './import-ics.js';
+import { makeWeekCardPreview } from './insights.js';
+import { SOUNDSCAPES, getSoundState, toggleSoundscape, setSoundscapeVolume, pauseSoundscapeForPage, resumeSoundscapeForPage } from './focus-sounds.js';
 import { formatClock } from './views-grow.js';
 import { createJarvis } from './jarvis.js';
 import { openBookReader, isReaderOpen, inspectPdf, isPdfFile, pdfErrorMessage, titleFromPdfFile } from './book-reader.js';
@@ -31,6 +37,7 @@ let state = loadState();
 reconcileStreak(state);
 saveState(state);
 
+const pwaState = { prompt: null, ready: false, standalone: false };
 const freshUi = () => ({
   view: 'today',
   moreOpen: false,
@@ -41,9 +48,12 @@ const freshUi = () => ({
   breathRunning: false, breathInterval: null, breathStartAt: 0, breathEndAt: 0,
   workoutDraft: null, workoutEditing: false, workoutOriginal: null,
   importState: null,
+  icsImport: null, weekCard: null,
+  installReady: pwaState.ready, installStandalone: pwaState.standalone || isStandaloneMode(),
   bookPdfDraft: null, bookPdfRemove: false, bookBusy: false,
-  deckDraft: null, deckEditing: false,
+  deckDraft: null, deckEditing: false, deckImportOpen: false, deckImportText: '',
   resetDraft: { step: 0, wentWell: '', canWait: '', next: '' },
+  searchQuery: '',
   review: null, pendingLevelUp: null, pendingFocusDone: null, newPRs: null, modalTrigger: null,
   sync: syncStatus(), syncDraft: { step: 'email', email: '', code: '' }, syncNotice: '', syncBackupAvailable: !!getSyncBackup(),
   modal: null
@@ -127,6 +137,7 @@ function navigate(view, opts = {}) {
    ============================================================ */
 function openModal(config) {
   if (config.type === 'book') { ui.bookPdfDraft = null; ui.bookPdfRemove = false; }
+  if (config.type === 'deck') { ui.deckImportOpen = false; ui.deckImportText = ''; }
   if (!ui.modal && document.activeElement && document.activeElement !== document.body) ui.modalTrigger = document.activeElement;
   ui.modal = config;
   renderModal();
@@ -176,12 +187,18 @@ function renderModal() {
     switch (m.type) {
       case 'custom': html = m.html; break;
       case 'quickadd': html = modalQuickAdd(); break;
+      case 'search': html = modalSearch(state, ui.searchQuery || ''); break;
       case 'task': html = modalTask(payload.id ? state.tasks.find((t) => t.id === payload.id) : null, payload.defaults || {}); break;
       case 'event': html = modalEvent(payload.id ? state.events.find((e) => e.id === payload.id) : null, payload.defaults || {}); break;
       case 'habit': html = modalHabit(payload.id ? state.habits.find((h) => h.id === payload.id) : null); break;
       case 'workout': html = modalWorkout(ui.workoutDraft || {}, state.profile.weightUnit || 'kg', !!ui.workoutEditing); break;
       case 'import': html = modalImport(ui.importState); break;
-      case 'deck': html = modalDeck(ui.deckDraft || { name: '', color: '#6c86a3', cards: [] }, !!ui.deckEditing); break;
+      case 'deck': html = modalDeck(ui.deckDraft || { name: '', color: '#6c86a3', cards: [] }, !!ui.deckEditing, !!ui.deckImportOpen, ui.deckImportText || ''); break;
+      case 'bill': html = modalBill(payload.id ? state.bills.find((b) => b.id === payload.id) : null, state.profile.currency); break;
+      case 'ics-import': html = modalIcsImport(ui.icsImport); break;
+      case 'big3': html = modalBig3(state); break;
+      case 'install-help': html = modalInstallHelp(); break;
+      case 'week-card': html = modalWeekCard(ui.weekCard); break;
       case 'study': html = modalStudy(); break;
       case 'timer-custom': html = modalTimerCustom(state.focusTimer.durations || {}); break;
       case 'review': html = ui.review ? modalReview(state, ui.review) : ''; break;
@@ -227,15 +244,25 @@ function bindModalDom() {
 /* ============================================================
    FEEDBACK: TOASTS, FLOATING XP, CONFETTI, LEVEL UP
    ============================================================ */
-function toast(message, iconName = 'sparkle', tone = '') {
+function toast(message, iconName = 'sparkle', tone = '', action = null) {
   if (!toastRoot) return;
   while (toastRoot.children.length >= 4) toastRoot.firstElementChild.remove();
   const el = document.createElement('div');
   el.className = `toast ${tone}`;
-  el.innerHTML = `<span class="toast-ico">${icon(iconName, 'ic-sm')}</span><span>${esc(message)}</span>`;
-  el.addEventListener('click', () => el.remove());
+  el.innerHTML = `<span class="toast-ico">${icon(iconName, 'ic-sm')}</span><span>${esc(message)}</span>${action ? `<button type="button" class="toast-action">${esc(action.label || 'Undo')}</button>` : ''}`;
+  el.addEventListener('click', (e) => {
+    const btn = e.target.closest?.('.toast-action');
+    if (btn && action) {
+      e.stopPropagation();
+      el.remove();
+      try { action.onClick(); } catch (err) { console.error('Meadow toast action error', err); }
+      return;
+    }
+    el.remove();
+  });
   toastRoot.appendChild(el);
-  setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 320); }, 3600);
+  const life = action ? 7000 : 3600;
+  setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 320); }, life);
 }
 
 function anchorRect(el) {
@@ -357,6 +384,38 @@ function perform(mutator, opts = {}) {
   return { awarded, newLevel, prevLevel, tokenEarned };
 }
 
+/** Save a change made outside perform() and tell sync about it. */
+function commitLocal() {
+  const ok = saveState(state);
+  enablePush();
+  return ok;
+}
+
+/** Remove one item and offer a short Undo in the toast. Undo puts the item
+ *  back with a fresh edit time and clears its deletion mark, so sync keeps it. */
+function removeWithUndo(collection, id, message, iconName) {
+  const list = state[collection] || [];
+  const index = list.findIndex((x) => x.id === id);
+  if (index < 0) return;
+  const item = JSON.parse(JSON.stringify(list[index]));
+  perform((s) => { s[collection] = s[collection].filter((x) => x.id !== id); });
+  toast(message, iconName, '', {
+    label: 'Undo',
+    onClick: () => {
+      perform((s) => {
+        const key = `${collection}:${item.id}`;
+        const mark = Number(s.tombstones?.[key]) || 0;
+        if (!s[collection].some((x) => x.id === item.id)) {
+          const at = Math.min(index, s[collection].length);
+          s[collection].splice(at, 0, { ...item, updatedAt: Math.max(Date.now(), mark + 1) });
+        }
+        if (s.tombstones) delete s.tombstones[key];
+      }, { silent: true, noTrophies: true });
+      toast('Put back.', 'undo');
+    }
+  });
+}
+
 /* ============================================================
    QUICK PREVIEW + JOURNAL
    ============================================================ */
@@ -407,6 +466,93 @@ function addParsedTask(text, anchor) {
   return task;
 }
 
+function addEventFromText(text, anchor) {
+  const raw = String(text || '').trim();
+  if (!raw) return null;
+  const parsed = parseQuickCapture(raw);
+  if (!parsed.title) return null;
+  const date = parsed.due || todayKey();
+  const start = parsed.time || '';
+  const end = start ? minutesToTime(Math.min(23 * 60 + 59, timeToMinutes(start) + 60)) : '';
+  const event = {
+    id: uid('e'), title: parsed.title, date, start, end,
+    category: CATEGORY_META[parsed.category] ? parsed.category : 'personal', location: '', notes: ''
+  };
+  ui.calSelected = date;
+  if (ui.view === 'calendar') {
+    if ((ui.calMode || 'month') === 'week') {
+      if (!weekKeys(parseDateKey(ui.calCursor || date)).includes(date)) ui.calCursor = date;
+    } else if (String(ui.calCursor || '').slice(0, 7) !== date.slice(0, 7)) ui.calCursor = date;
+  }
+  perform((s) => { s.events.push(event); }, { anchor });
+  toast(`Added to your calendar · ${relativeDay(date)}${start ? ` · ${timeLabel(start)}` : ''}`, 'calendar');
+  return event;
+}
+
+function updateSearchResultsDom() {
+  const box = document.getElementById('search-results');
+  if (!box) return;
+  box.innerHTML = searchResultsHtml(state, ui.searchQuery || '');
+  const hasQuery = !!(ui.searchQuery || '').trim();
+  modalRoot.querySelectorAll('.search-add').forEach((btn) => { btn.disabled = !hasQuery; });
+}
+
+function openSearchResult(kind, id) {
+  const trigger = ui.modalTrigger;
+  const reopen = (config) => { dismissModal(); openModal(config); ui.modalTrigger = trigger; };
+  const has = (list) => (list || []).some((x) => x.id === id);
+  const editors = { task: ['tasks', 'task'], event: ['events', 'event'], habit: ['habits', 'habit'], goal: ['goals', 'goal'], note: ['notes', 'note'] };
+  if (editors[kind]) {
+    const [collection, type] = editors[kind];
+    if (has(state[collection])) reopen({ type, payload: { id } });
+    return;
+  }
+  if (kind === 'workout') {
+    const w = (state.workouts || []).find((x) => x.id === id);
+    if (!w) return;
+    dismissModal(); openWorkoutModal(w); ui.modalTrigger = trigger;
+    return;
+  }
+  if (kind === 'deck') {
+    const deck = (state.decks || []).find((x) => x.id === id);
+    if (!deck) return;
+    ui.deckEditing = true;
+    ui.deckDraft = { id: deck.id, name: deck.name, color: deck.color || '#6c86a3', cards: (deck.cards || []).map((c) => ({ ...c })) };
+    reopen({ type: 'deck' });
+    return;
+  }
+  if (kind === 'book') {
+    const book = (state.books || []).find((b) => b.id === id);
+    if (!book) return;
+    dismissModal();
+    if (book.pdf) openBookForReading(book.id); else { openModal({ type: 'book', payload: { id } }); ui.modalTrigger = trigger; }
+    return;
+  }
+  if (kind === 'journal') {
+    const entry = (state.journal || []).find((j) => j.id === id);
+    if (!entry) return;
+    dismissModal();
+    navigate('journal');
+    if (entry.date !== todayKey()) {
+      requestAnimationFrame(() => {
+        const el = document.getElementById(`journal-entry-${id}`);
+        if (!el) return;
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el.classList.add('search-hit');
+        setTimeout(() => el.classList.remove('search-hit'), 2200);
+      });
+    }
+    return;
+  }
+  if (kind === 'expense') {
+    const exp = (state.expenses || []).find((e) => e.id === id);
+    if (!exp) return;
+    dismissModal();
+    ui.moneyMonth = String(exp.date || '').slice(0, 7) || ui.moneyMonth;
+    navigate('money');
+  }
+}
+
 function shiftCalendar(delta) {
   const cursor = parseDateKey(ui.calCursor || todayKey());
   if ((ui.calMode || 'month') === 'month') ui.calCursor = dateKey(new Date(cursor.getFullYear(), cursor.getMonth() + delta, 1, 12));
@@ -447,6 +593,44 @@ function handleDrop(e) {
 /* ============================================================
    FILES: WORKOUT IMPORT, PHOTOS, BACKGROUND, BACKUP
    ============================================================ */
+function isStandaloneMode() {
+  try {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  } catch { return false; }
+}
+
+function handleIcsFile(file) {
+  if (!file) return;
+  const name = file.name || 'calendar.ics';
+  if (file.size > 5 * 1024 * 1024) { toast('That calendar file is larger than 5 MB. Try exporting a smaller date range.', 'info'); return; }
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const res = parseIcsEvents(String(reader.result || ''));
+      const eventKey = (e) => `${String(e.title || '').trim().toLowerCase()}|${e.date}|${String(e.start || '')}`;
+      const existingKeys = new Set((state.events || []).map(eventKey));
+      const fresh = res.events.filter((ev) => !existingKeys.has(eventKey(ev)));
+      const duplicates = res.events.length - fresh.length;
+      const freshRecurring = fresh.filter((ev) => /Recurring event — added once/i.test(ev.notes || '')).length;
+      if (!fresh.length) {
+        const why = [
+          duplicates ? `${duplicates} event${duplicates === 1 ? ' is' : 's are'} already in your calendar` : '',
+          res.skipped ? `${res.skipped} entr${res.skipped === 1 ? 'y' : 'ies'} could not be read` : ''
+        ].filter(Boolean).join(' and ');
+        toast(why ? `Nothing new to import: ${why}.` : 'No events were found in that file.', 'calendar');
+        return;
+      }
+      ui.icsImport = { fileName: name, events: fresh, skipped: res.skipped, duplicates, recurring: freshRecurring, total: res.total };
+      openModal({ type: 'ics-import' });
+    } catch (err) {
+      console.error('ICS import error', err);
+      toast('That file could not be read as a calendar (.ics) file.', 'info');
+    }
+  };
+  reader.onerror = () => toast('That file could not be opened. Please try again.', 'info');
+  reader.readAsText(file);
+}
+
 function handleImportFile(file) {
   if (!file) return;
   const name = file.name || 'workout';
@@ -512,7 +696,7 @@ function handleBgFile(file) {
   compressImage(file, 1800, 0.76).then((dataUrl) => {
     state.profile.background = dataUrl;
     state.profile.updatedAt = Date.now();
-    const ok = saveState(state);
+    const ok = commitLocal();
     if (!ok) { state.profile.background = ''; toast('That photo is too large to save. Try a smaller image.', 'info'); }
     else toast('Background photo added.', 'image');
     renderApp({ preserveScroll: true });
@@ -528,11 +712,9 @@ function handleBackupFile(file) {
       const next = importStateFromBackup(parsed);
       if (!next) { toast('That file does not look like a Meadow backup.', 'info'); return; }
       saveSyncBackup(state);
-      state = next;
-      saveState(state);
-      enablePush();
+      state = reconcileRestoredState(state, next);
+      commitLocal();
       ui.syncBackupAvailable = true;
-      const keepProfile = state.profile;
       ui = freshUi();
       ui.sync = syncStatus();
       ui.syncBackupAvailable = !!getSyncBackup();
@@ -654,7 +836,7 @@ function openBookForReading(bookId, atPage = null) {
       if (x.status === 'reading' && (Number(x.currentPage) || 0) >= total) {
         x.status = 'finished'; x.finishedAt = x.finishedAt || todayKey(); changed = true;
       }
-      if (changed) saveState(state);
+      if (changed) { x.updatedAt = Date.now(); commitLocal(); }
     },
     onPage: finished ? undefined : (page) => {
       if (skipFirstPage) { skipFirstPage = false; if (page === jump) return; }
@@ -664,7 +846,7 @@ function openBookForReading(bookId, atPage = null) {
       // Do not count page 1 as read just because the book was opened.
       if (page <= Math.max(1, current)) return;
       const next = Math.min(Number(x.totalPages) || page, Math.max(current, page));
-      if (next !== current) { x.currentPage = next; saveState(state); }
+      if (next !== current) { x.currentPage = next; x.updatedAt = Date.now(); commitLocal(); }
     },
     onClose: (info) => {
       if (finished) renderApp({ preserveScroll: true });
@@ -863,7 +1045,7 @@ function focusTimerToggle() {
     }
     t.running = true;
   }
-  saveState(state);
+  commitLocal();
   return focusTimerSnapshot();
 }
 function focusTimerReset() {
@@ -873,7 +1055,7 @@ function focusTimerReset() {
   t.elapsedSec = 0;
   if (t.countUp) t.remainingSec = 0;
   else t.remainingSec = (durations[t.mode] || (t.mode === 'custom' ? durations.custom : 25)) * 60;
-  saveState(state);
+  commitLocal();
   return focusTimerSnapshot();
 }
 function focusTimerSetMinutes(raw) {
@@ -883,7 +1065,7 @@ function focusTimerSetMinutes(raw) {
   t.durations.custom = minutes;
   t.mode = 'custom'; t.countUp = false; t.elapsedSec = 0;
   t.running = false; t.endsAt = null; t.sessionStart = null; t.remainingSec = minutes * 60;
-  saveState(state);
+  commitLocal();
   return focusTimerSnapshot();
 }
 function focusTimerSetCountUp(on = true) {
@@ -898,15 +1080,19 @@ function focusTimerSetCountUp(on = true) {
     const durations = focusDurations(t);
     t.remainingSec = (durations[t.mode] || 25) * 60;
   }
-  saveState(state);
+  commitLocal();
   return focusTimerSnapshot();
 }
 function logFocusSession({ minutes, subject, mode }) {
+  const t = state.focusTimer || {};
+  const linked = (state.tasks || []).find((task) => task.id === t.taskId && !task.done) || null;
   const session = { id: uid('s'), date: todayKey(), minutes, subject, mode, completedAt: Date.now() };
+  if (linked) { session.taskId = linked.id; session.taskTitle = linked.title; }
   const res = perform((s) => { s.studySessions.push(session); }, { active: true, xp: 80, key: `study:${session.id}`, deferLevelUp: true });
   ui.pendingLevelUp = null;
   const info = {
     minutes, subject, mode,
+    taskId: linked?.id || '', taskTitle: linked?.title || '',
     leveled: res.newLevel > res.prevLevel,
     levelNumber: res.newLevel + 1,
     levelName: LEVELS[res.newLevel]?.name || ''
@@ -967,7 +1153,7 @@ function completeTimerSession() {
   t.running = false; t.endsAt = null; t.remainingSec = minutes * 60; t.sessionStart = null;
   if (mode === 'break') {
     t.mode = 'focus'; t.remainingSec = (durations.focus || 25) * 60;
-    saveState(state);
+    commitLocal();
     renderApp({ preserveScroll: true });
     toast('Break is over — come back when you are ready.', 'sunrise');
     return;
@@ -976,7 +1162,8 @@ function completeTimerSession() {
 }
 
 function showFocusDone(info = {}) {
-  const { minutes = 25, subject = 'Biology', mode = 'focus', leveled = false, levelNumber = '', levelName = '' } = info;
+  const { minutes = 25, subject = 'Biology', mode = 'focus', leveled = false, levelNumber = '', levelName = '', taskId = '', taskTitle = '' } = info;
+  const taskShort = String(taskTitle || '').length > 42 ? `${String(taskTitle).slice(0, 41).trimEnd()}…` : String(taskTitle || '');
   openModal({
     type: 'custom',
     html: modalShell(`<div class="focus-done-card">
@@ -986,6 +1173,7 @@ function showFocusDone(info = {}) {
       <p>You stayed with <strong>${esc(subject)}</strong> for ${minutes} minute${minutes === 1 ? '' : 's'}. That kind of attention adds up.</p>
       <div class="focus-reward-row"><span class="focus-reward">${icon('sparkle', 'ic-sm')} +80 XP</span><span class="focus-reward ghost">${esc(subject)} · ${minutes} min</span></div>
       ${leveled ? `<p class="focus-levelup">${icon('flower', 'ic-sm')} A new bloom — you reached <strong>Level ${levelNumber} · ${esc(levelName)}</strong>.</p>` : ''}
+      ${taskId ? `<div class="focus-task-done"><span>${icon('target', 'ic-xs')} You stayed with “${esc(taskShort)}”.</span><button class="btn btn-soft btn-sm" data-action="focus-complete-task" data-id="${esc(taskId)}">${icon('check', 'ic-sm')} Mark task done</button></div>` : ''}
       <div class="modal-actions center"><button class="btn btn-soft" data-action="focus-take-break">${icon('wind', 'ic-sm')} Take a 5-minute break</button><button class="btn btn-primary" data-action="close-modal">Lovely, I'm done</button></div>
     </div>`, { size: 'sm' })
   });
@@ -1039,17 +1227,44 @@ const actions = {
   'open-more': () => { ui.moreOpen = true; renderApp({ preserveScroll: true }); },
   'close-more': () => { ui.moreOpen = false; renderApp({ preserveScroll: true }); },
   'open-quick-add': () => openModal({ type: 'quickadd' }),
+  'open-search': () => {
+    ui.searchQuery = '';
+    if (ui.moreOpen) { ui.moreOpen = false; renderApp({ preserveScroll: true }); }
+    openModal({ type: 'search' });
+  },
+  'search-open': (d) => openSearchResult(d.kind, d.id),
+  'search-add-task': () => {
+    const text = (ui.searchQuery || '').trim();
+    if (!text) return;
+    dismissModal();
+    addParsedTask(text, anchorRect(document.getElementById('topbar-xp')));
+  },
+  'search-add-event': () => {
+    const text = (ui.searchQuery || '').trim();
+    if (!text) return;
+    dismissModal();
+    addEventFromText(text, anchorRect(document.getElementById('topbar-xp')));
+  },
   'fill-example': (d) => {
     const input = document.getElementById('quick-add-modal-input');
     if (input) { input.value = d.text || ''; input.focus(); updateQuickPreview(input); }
   },
-  'dismiss-welcome': () => { state.profile.welcomeDismissed = true; saveState(state); renderApp({ preserveScroll: true }); },
+  'quick-add-event': () => {
+    const input = document.getElementById('quick-add-modal-input');
+    const text = (input?.value || '').trim();
+    if (!text) { input?.focus(); return; }
+    const parsed = parseQuickCapture(text);
+    if (!parsed.title) { toast('Add a few words for the event.', 'info'); return; }
+    dismissModal();
+    addEventFromText(text, anchorRect(document.getElementById('topbar-xp')));
+  },
+  'dismiss-welcome': () => { state.profile.welcomeDismissed = true; state.profile.updatedAt = Date.now(); commitLocal(); renderApp({ preserveScroll: true }); },
   'cycle-theme': () => {
     const i = THEMES.findIndex((t) => t.id === state.profile.theme);
     const next = THEMES[(i + 1) % THEMES.length];
     state.profile.theme = next.id; state.profile.accent = '';
     state.profile.updatedAt = Date.now();
-    saveState(state); renderApp({ preserveScroll: true });
+    commitLocal(); renderApp({ preserveScroll: true });
     toast(`Theme changed to ${next.name}.`, 'palette');
   },
   'open-trophies': () => openModal({ type: 'trophies' }),
@@ -1082,6 +1297,7 @@ const actions = {
       }
       perform((s) => {
         t.done = true; t.completedAt = Date.now();
+        if (s.focusTimer && s.focusTimer.taskId === t.id) s.focusTimer.taskId = null;
         if (nextTask) { s.tasks.push(nextTask); t.nextId = nextTask.id; }
       }, { active: true, xp: 15, key: `task:${t.id}`, anchor });
       if (nextTask) {
@@ -1094,11 +1310,28 @@ const actions = {
   'edit-task': (d) => openModal({ type: 'task', payload: { id: d.id } }),
   'delete-task': (d) => {
     dismissModal();
-    perform((s) => { s.tasks = s.tasks.filter((t) => t.id !== d.id); });
-    toast('To-do removed.', 'trash');
+    removeWithUndo('tasks', d.id, 'To-do removed.', 'trash');
   },
   'task-filter': (d) => { ui.taskFilter = d.filter || 'all'; renderApp({ preserveScroll: true }); },
   'quick-mood': (d) => navigate('journal', { mood: Number(d.mood) }),
+  'open-big3': () => openModal({ type: 'big3' }),
+  'big3-toggle': (d) => {
+    const t = (state.tasks || []).find((x) => x.id === d.id);
+    if (!t) return;
+    const today = todayKey();
+    const picked = (state.tasks || []).filter((x) => x.top3Date === today);
+    const isPicked = t.top3Date === today;
+    if (!isPicked && picked.length >= 3) { toast('Your Big 3 is full. Remove one first to swap it out.', 'star'); return; }
+    const fromModal = ui.modal?.type === 'big3';
+    perform((s) => {
+      const task = s.tasks.find((x) => x.id === t.id);
+      if (!task) return;
+      if (isPicked) task.top3Date = null; else task.top3Date = today;
+      task.updatedAt = Date.now();
+    });
+    if (ui.modal?.type === 'big3') renderModal();
+    if (!fromModal) toast(isPicked ? 'Removed from today’s Big 3.' : 'Added to today’s Big 3.', 'star');
+  },
 
   /* calendar */
   'cal-prev': () => shiftCalendar(-1),
@@ -1130,8 +1363,7 @@ const actions = {
   'edit-event': (d) => openModal({ type: 'event', payload: { id: d.id } }),
   'delete-event': (d) => {
     dismissModal();
-    perform((s) => { s.events = s.events.filter((e) => e.id !== d.id); });
-    toast('Event removed.', 'calendar');
+    removeWithUndo('events', d.id, 'Event removed.', 'calendar');
   },
 
   /* habits + wellness */
@@ -1144,8 +1376,12 @@ const actions = {
     const anchor = anchorRect(el);
     if (!h.completions[key]) {
       perform((s) => {
-        h.completions[key] = true;
-        if (s.tombstones) delete s.tombstones[`habitday:${h.id}:${key}`];
+        const dayKey = `habitday:${h.id}:${key}`;
+        const oldMark = Number(s.tombstones?.[dayKey]) || 0;
+        const stamp = Math.max(Date.now(), oldMark + 1);
+        h.completions[key] = stamp;
+        if (s.tombstones) delete s.tombstones[dayKey];
+        h.updatedAt = stamp;
       }, { active: key === todayKey(), xp: 10, key: `habit:${h.id}:${key}`, anchor });
     } else {
       perform((s) => {
@@ -1161,8 +1397,7 @@ const actions = {
   'edit-habit': (d) => openModal({ type: 'habit', payload: { id: d.id } }),
   'delete-habit': (d) => {
     dismissModal();
-    perform((s) => { s.habits = s.habits.filter((h) => h.id !== d.id); });
-    toast('Habit removed.', 'habits');
+    removeWithUndo('habits', d.id, 'Habit removed.', 'habits');
   },
   'water-set': (d, el) => {
     const today = todayKey();
@@ -1170,7 +1405,11 @@ const actions = {
     const count = Number(d.count) || 1;
     const next = current === count ? count - 1 : count;
     const anchor = anchorRect(el);
-    perform((s) => { s.wellness.water[today] = Math.max(0, next); }, { active: next > 0, xp: next >= 8 ? 10 : 0, key: `water:${today}`, anchor });
+    perform((s) => {
+      s.wellness.water[today] = Math.max(0, next);
+      if (!s.wellness.updated) s.wellness.updated = {};
+      s.wellness.updated[`water:${today}`] = Date.now();
+    }, { active: next > 0, xp: next >= 8 ? 10 : 0, key: `water:${today}`, anchor });
     if (next === 8 && current < 8) toast('Eight glasses — beautifully hydrated.', 'droplet');
   },
   'sleep-step': (d, el) => {
@@ -1178,7 +1417,11 @@ const actions = {
     const prev = Number(state.wellness.sleep[today]) || 0;
     const next = clamp(round(prev + (Number(d.delta) || 0), 1), 0, 14);
     if (next === prev) return;
-    perform((s) => { s.wellness.sleep[today] = next; }, { active: next > 0, xp: 5, key: `sleep:${today}`, anchor: anchorRect(el) });
+    perform((s) => {
+      s.wellness.sleep[today] = next;
+      if (!s.wellness.updated) s.wellness.updated = {};
+      s.wellness.updated[`sleep:${today}`] = Date.now();
+    }, { active: next > 0, xp: 5, key: `sleep:${today}`, anchor: anchorRect(el) });
   },
   'breathe-toggle': () => {
     if (ui.breathRunning) stopBreathingRuntime(true);
@@ -1188,7 +1431,7 @@ const actions = {
   /* gym */
   'open-import': () => { ui.importState = {}; openModal({ type: 'import' }); },
   'import-pick': () => { const input = document.getElementById('import-file-input'); if (input) input.click(); },
-  'import-reset': () => { ui.importState = {}; renderModal(); bindModalDom(); const dz = modalRoot.querySelector('#import-dropzone'); if (dz) dz.focus(); },
+  'import-reset': () => { ui.importState = {}; renderModal(); const dz = modalRoot.querySelector('#import-dropzone'); if (dz) dz.focus(); },
   'download-sample-csv': () => {
     downloadBlob(sampleWorkoutCsv(), 'text/csv;charset=utf-8', 'meadow-sample-workouts.csv');
     toast('Sample CSV downloaded — open it to see the format.', 'download');
@@ -1210,8 +1453,7 @@ const actions = {
   },
   'delete-workout': (d) => {
     dismissModal();
-    perform((s) => { s.workouts = s.workouts.filter((w) => w.id !== d.id); });
-    toast('Workout removed.', 'gym');
+    removeWithUndo('workouts', d.id, 'Workout removed.', 'gym');
   },
   'view-photo': (d) => openModal({ type: 'photo', payload: { id: d.id } }),
   'w-add-exercise': () => {
@@ -1233,7 +1475,23 @@ const actions = {
     const t = state.focusTimer;
     const durations = focusDurations(t);
     t.mode = 'break'; t.countUp = false; t.elapsedSec = 0; t.running = false; t.endsAt = null; t.remainingSec = (durations.break || 5) * 60;
-    dismissModal(); saveState(state); navigate('study');
+    dismissModal(); commitLocal(); navigate('study');
+  },
+  'focus-complete-task': (d) => {
+    const task = (state.tasks || []).find((x) => x.id === d.id);
+    closeModal();
+    if (!task) return;
+    if (task.done) { toast('That to-do is already done.', 'check'); return; }
+    actions['toggle-task']({ id: task.id }, null);
+    const short = String(task.title || '').length > 44 ? `${String(task.title).slice(0, 43).trimEnd()}…` : String(task.title || '');
+    setTimeout(() => toast(`“${short}” marked done.`, 'check'), 300);
+  },
+  'soundscape-toggle': (d) => {
+    const res = toggleSoundscape(d.sound);
+    if (res.error) { toast(res.error, 'info'); return; }
+    const sc = SOUNDSCAPES.find((x) => x.id === res.activeId);
+    renderApp({ preserveScroll: true });
+    toast(res.playing ? `${sc?.name || 'Ambient sound'} playing softly.` : 'Ambient sound paused.', res.playing ? 'wind' : 'volumeOff');
   },
 
   /* study */
@@ -1242,7 +1500,7 @@ const actions = {
     const durations = focusDurations(t);
     const mode = ['focus', 'deep', 'break', 'custom'].includes(d.mode) ? d.mode : 'focus';
     t.mode = mode; t.countUp = false; t.elapsedSec = 0; t.running = false; t.endsAt = null; t.remainingSec = (durations[mode] || 25) * 60; t.sessionStart = null;
-    saveState(state); renderApp({ preserveScroll: true });
+    commitLocal(); renderApp({ preserveScroll: true });
   },
   'timer-toggle': () => {
     focusTimerToggle();
@@ -1264,11 +1522,11 @@ const actions = {
   'log-study': () => openModal({ type: 'study' }),
 
   /* decks + review */
-  'add-deck': () => { ui.deckEditing = false; ui.deckDraft = { id: null, name: '', color: '#6c86a3', cards: [{ front: '', back: '' }] }; openModal({ type: 'deck' }); },
+  'add-deck': () => { ui.deckEditing = false; ui.deckImportOpen = false; ui.deckImportText = ''; ui.deckDraft = { id: null, name: '', color: '#6c86a3', cards: [{ front: '', back: '' }] }; openModal({ type: 'deck' }); },
   'edit-deck': (d) => {
     const deck = state.decks.find((x) => x.id === d.id);
     if (!deck) return;
-    ui.deckEditing = true;
+    ui.deckEditing = true; ui.deckImportOpen = false; ui.deckImportText = '';
     ui.deckDraft = { id: deck.id, name: deck.name, color: deck.color || '#6c86a3', cards: (deck.cards || []).map((c) => ({ ...c })) };
     openModal({ type: 'deck' });
   },
@@ -1285,10 +1543,30 @@ const actions = {
     ui.deckDraft.cards.splice(Number(d.index), 1);
     renderModal();
   },
+  'deck-import-toggle': () => {
+    syncDeckDraftFromDom();
+    const ta = document.getElementById('deck-import-text');
+    if (ta) ui.deckImportText = ta.value;
+    ui.deckImportOpen = !ui.deckImportOpen;
+    renderModal();
+    if (ui.deckImportOpen) setTimeout(() => document.getElementById('deck-import-text')?.focus(), 40);
+  },
+  'deck-import-add': () => {
+    syncDeckDraftFromDom();
+    const ta = document.getElementById('deck-import-text');
+    const text = ta ? ta.value : (ui.deckImportText || '');
+    const res = parseCardImport(text, 500);
+    if (!res.cards.length) { toast('Add at least one line like “Front | Back” to import.', 'cards'); if (ta) ta.focus(); return; }
+    if (!ui.deckDraft) ui.deckDraft = { id: null, name: '', color: '#6c86a3', cards: [] };
+    ui.deckDraft.cards.push(...res.cards);
+    ui.deckImportOpen = false;
+    ui.deckImportText = '';
+    renderModal();
+    toast(`Added ${res.cards.length} card${res.cards.length === 1 ? '' : 's'}${res.skipped ? ` · skipped ${res.skipped} line${res.skipped === 1 ? '' : 's'}` : ''}.`, 'cards');
+  },
   'delete-deck': (d) => {
     dismissModal();
-    perform((s) => { s.decks = s.decks.filter((x) => x.id !== d.id); });
-    toast('Deck removed.', 'cards');
+    removeWithUndo('decks', d.id, 'Deck removed.', 'cards');
   },
   'start-review': (d) => {
     const deck = state.decks.find((x) => x.id === d.id);
@@ -1330,7 +1608,8 @@ const actions = {
       const key = `card:${card.id}:${card.reps}`;
       if (!state.xpLog[key]) { state.xpLog[key] = 5; state.xp += 5; awarded = 5; }
     }
-    saveState(state);
+    deck.updatedAt = Date.now();
+    commitLocal();
     r.index += 1; r.flipped = false;
     renderApp({ preserveScroll: true });
     if (awarded) floatXp(awarded, anchorRect(document.getElementById('topbar-xp')));
@@ -1345,7 +1624,7 @@ const actions = {
   /* goals */
   'add-goal': () => openModal({ type: 'goal' }),
   'edit-goal': (d) => openModal({ type: 'goal', payload: { id: d.id } }),
-  'delete-goal': (d) => { dismissModal(); perform((s) => { s.goals = s.goals.filter((g) => g.id !== d.id); }); toast('Goal removed.', 'target'); },
+  'delete-goal': (d) => { dismissModal(); removeWithUndo('goals', d.id, 'Goal removed.', 'target'); },
   'log-goal': (d) => openModal({ type: 'goal-progress', payload: { id: d.id } }),
   'goal-bump': (d) => {
     const goal = state.goals.find((g) => g.id === ui.modal?.payload?.id);
@@ -1369,7 +1648,7 @@ const actions = {
     ui.journalDraft.energy = Number(d.energy) || 3;
     document.querySelectorAll('.journal-editor .energy-dot').forEach((b) => b.classList.toggle('on', Number(b.dataset.energy) === ui.journalDraft.energy));
   },
-  'delete-journal': (d) => { perform((s) => { s.journal = s.journal.filter((j) => j.id !== d.id); }); toast('Journal page removed.', 'feather'); },
+  'delete-journal': (d) => { removeWithUndo('journal', d.id, 'Journal page removed.', 'feather'); },
 
   /* books */
   'add-book': () => openModal({ type: 'book' }),
@@ -1403,7 +1682,7 @@ const actions = {
       });
     } else {
       dismissModal();
-      remove();
+      removeWithUndo('books', d.id, 'Book removed from your shelf.', 'books');
     }
   },
   'start-book': (d) => {
@@ -1423,8 +1702,36 @@ const actions = {
     const defaultDate = month === cur ? todayKey() : `${month}-15`;
     openModal({ type: 'expense', payload: { date: defaultDate } });
   },
-  'delete-expense': (d) => { perform((s) => { s.expenses = s.expenses.filter((e) => e.id !== d.id); }); toast('Expense removed.', 'money'); },
+  'delete-expense': (d) => { removeWithUndo('expenses', d.id, 'Expense removed.', 'money'); },
   'edit-budget': () => openModal({ type: 'budget' }),
+  'add-bill': () => openModal({ type: 'bill' }),
+  'edit-bill': (d) => openModal({ type: 'bill', payload: { id: d.id } }),
+  'delete-bill': (d) => { dismissModal(); removeWithUndo('bills', d.id, 'Bill removed.', 'receipt'); },
+  'bill-toggle-paid': (d, el) => {
+    const b = (state.bills || []).find((x) => x.id === d.id);
+    if (!b) return;
+    const key = todayKey().slice(0, 7);
+    const paying = !(b.paid && b.paid[key]);
+    const anchor = anchorRect(el);
+    const now = Date.now();
+    perform((s) => {
+      const bill = s.bills.find((x) => x.id === b.id);
+      if (!bill) return;
+      if (!bill.paid || typeof bill.paid !== 'object') bill.paid = {};
+      if (paying) {
+        bill.paid[key] = now;
+        if (bill.paidOff && typeof bill.paidOff === 'object') {
+          delete bill.paidOff[key];
+          if (!Object.keys(bill.paidOff).length) delete bill.paidOff;
+        }
+      } else {
+        delete bill.paid[key];
+        bill.paidOff = { ...(bill.paidOff && typeof bill.paidOff === 'object' ? bill.paidOff : {}), [key]: now };
+      }
+      bill.updatedAt = now;
+    }, { xp: paying ? 5 : 0, key: `bill:${b.id}:${key}`, anchor });
+    toast(paying ? `${b.name} marked paid.` : `${b.name} marked not paid.`, paying ? 'check' : 'undo');
+  },
 
   /* notes */
   'add-note': () => openModal({ type: 'note' }),
@@ -1435,7 +1742,7 @@ const actions = {
     perform(() => { n.pinned = !n.pinned; });
     toast(n.pinned ? 'Note pinned to the top.' : 'Note unpinned.', 'pin');
   },
-  'delete-note': (d) => { dismissModal(); perform((s) => { s.notes = s.notes.filter((n) => n.id !== d.id); }); toast('Note removed.', 'notes'); },
+  'delete-note': (d) => { dismissModal(); removeWithUndo('notes', d.id, 'Note removed.', 'notes'); },
 
   /* weekly reset */
   'reset-back': () => {
@@ -1454,28 +1761,93 @@ const actions = {
     if (!t) return;
     state.profile.theme = t.id; state.profile.accent = '';
     state.profile.updatedAt = Date.now();
-    saveState(state); renderApp({ preserveScroll: true });
+    commitLocal(); renderApp({ preserveScroll: true });
     toast(`${t.name} theme applied.`, 'palette');
   },
-  'accent-select': (d) => { state.profile.accent = d.accent || ''; state.profile.updatedAt = Date.now(); saveState(state); renderApp({ preserveScroll: true }); },
-  'accent-reset': () => { state.profile.accent = ''; state.profile.updatedAt = Date.now(); saveState(state); renderApp({ preserveScroll: true }); },
+  'accent-select': (d) => { state.profile.accent = d.accent || ''; state.profile.updatedAt = Date.now(); commitLocal(); renderApp({ preserveScroll: true }); },
+  'accent-reset': () => { state.profile.accent = ''; state.profile.updatedAt = Date.now(); commitLocal(); renderApp({ preserveScroll: true }); },
   'bg-upload': () => document.getElementById('bg-file-input')?.click(),
-  'bg-remove': () => { state.profile.background = ''; state.profile.updatedAt = Date.now(); saveState(state); renderApp({ preserveScroll: true }); toast('Background photo removed.', 'image'); },
+  'bg-remove': () => { state.profile.background = ''; state.profile.updatedAt = Date.now(); commitLocal(); renderApp({ preserveScroll: true }); toast('Background photo removed.', 'image'); },
   'export-data': () => {
     const payload = { app: 'meadow', version: 1, exportedAt: new Date().toISOString(), state };
     downloadBlob(JSON.stringify(payload, null, 2), 'application/json', `meadow-backup-${todayKey()}.json`);
     toast('Planner exported. PDF books stay on this device.', 'download');
+  },
+  'export-calendar': () => {
+    downloadBlob(buildCalendarIcs(state), 'text/calendar;charset=utf-8', calendarFileName());
+    toast('Calendar exported. Open the .ics file in your calendar app to see these events there.', 'calendar');
+  },
+  'import-calendar': () => document.getElementById('ics-file-input')?.click(),
+  'ics-import-confirm': () => {
+    const st = ui.icsImport;
+    if (!st || !st.events || !st.events.length) { dismissModal(); return; }
+    const now = Date.now();
+    const added = st.events.map((ev, i) => ({
+      id: uid('e'), title: ev.title, date: ev.date, start: ev.start || '', end: ev.end || '',
+      category: CATEGORY_META[ev.category] ? ev.category : 'personal', location: ev.location || '', notes: ev.notes || '',
+      createdAt: now + i, updatedAt: now + i
+    }));
+    ui.calSelected = added[0].date; ui.calCursor = added[0].date; ui.icsImport = null;
+    dismissModal();
+    perform((s) => { s.events.push(...added); }, { render: false, noTrophies: true });
+    navigate('calendar');
+    toast(`Imported ${added.length} event${added.length === 1 ? '' : 's'} into your calendar.`, 'calendar');
+  },
+  'share-week-card': async () => {
+    let preview;
+    try { preview = await makeWeekCardPreview(state); } catch (err) { console.error('Week card error', err); toast('The week card could not be drawn in this browser.', 'info'); return; }
+    if (!preview) { toast('Nothing to share yet. Add a little to your week first.', 'info'); return; }
+    ui.weekCard = preview;
+    openModal({ type: 'week-card' });
+  },
+  'download-week-card': () => {
+    const p = ui.weekCard;
+    if (!p?.dataUrl) return;
+    const a = document.createElement('a');
+    a.href = p.dataUrl; a.download = p.fileName || `meadow-week-${todayKey()}.png`;
+    document.body.appendChild(a); a.click(); a.remove();
+    toast('Week card saved as a PNG image.', 'download');
+  },
+  'copy-week-summary': async () => {
+    const text = ui.weekCard?.text || '';
+    if (!text) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); toast('Week summary copied.', 'notes'); return; }
+    } catch { /* fall through to the selection fallback */ }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      toast(ok ? 'Week summary copied.' : 'Could not copy automatically in this browser.', ok ? 'notes' : 'info');
+    } catch { toast('Could not copy automatically in this browser.', 'info'); }
+  },
+  'install-app': async () => {
+    if (pwaState.standalone || isStandaloneMode()) { ui.installStandalone = true; openModal({ type: 'install-help' }); return; }
+    if (pwaState.prompt) {
+      const prompt = pwaState.prompt;
+      pwaState.prompt = null; pwaState.ready = false; ui.installReady = false;
+      try {
+        prompt.prompt();
+        const choice = await prompt.userChoice;
+        renderApp({ preserveScroll: true });
+        if (choice && choice.outcome === 'accepted') { toast('Installing Meadow. Look for it on your home screen or in your apps.', 'download'); return; }
+        toast('No problem — you can install any time from Settings.', 'leaf');
+      } catch (err) { console.error('Install prompt error', err); openModal({ type: 'install-help' }); }
+      return;
+    }
+    openModal({ type: 'install-help' });
   },
   'import-data': () => document.getElementById('backup-file-input')?.click(),
   'restore-sample': () => openModal({
     type: 'confirm', icon: 'reset', title: 'Restore the sample week?', text: 'This replaces everything in your planner with the original sample content. Export a backup first if you want to keep your current data.', confirmLabel: 'Restore sample week', danger: true,
     onConfirm: () => {
       saveSyncBackup(state);
-      state = createSeedState(); saveState(state);
-      enablePush();
+      state = reconcileRestoredState(state, createSeedState());
+      commitLocal();
       ui.syncBackupAvailable = true;
       clearBookPdfs().catch(() => {});
-      const profile = { ...state.profile };
       ui = freshUi(); ui.journalDraft = null;
       ui.sync = syncStatus();
       ui.syncBackupAvailable = !!getSyncBackup();
@@ -1549,9 +1921,8 @@ function confirmStartFresh() {
       const keep = { name: p.name || '', theme: p.theme || 'cream', accent: p.accent || '', background: p.background || '', currency: p.currency || 'USD', weightUnit: p.weightUnit || 'kg', weeklyGymGoal: p.weeklyGymGoal ?? 4, weeklyStudyGoal: p.weeklyStudyGoal ?? 300, monthlyBudget: p.monthlyBudget ?? 1200, booksGoal: p.booksGoal ?? 12, welcomeDismissed: true };
       stopBreathingRuntime(false);
       saveSyncBackup(state);
-      state = createBlankState(keep);
-      saveState(state);
-      enablePush();
+      state = reconcileRestoredState(state, createBlankState(keep));
+      commitLocal();
       ui.syncBackupAvailable = true;
       clearBookPdfs().catch(() => {});
       ui = freshUi(); ui.journalDraft = null; ui.view = 'today';
@@ -1915,6 +2286,25 @@ const forms = {
     perform((s) => { s.profile.monthlyBudget = val; });
     toast(val > 0 ? `Monthly budget set to ${fmtMoney(val, state.profile.currency, 0)}.` : 'Monthly budget cleared.', 'money');
   },
+  'bill-form': (form) => {
+    const fd = new FormData(form);
+    const name = String(fd.get('name') || '').trim().slice(0, 60);
+    const amount = round(Number(fd.get('amount')) || 0, 2);
+    const dueDay = clamp(Math.round(Number(fd.get('dueDay')) || 1), 1, 31);
+    const category = Object.prototype.hasOwnProperty.call(EXPENSE_CATEGORIES, String(fd.get('category'))) ? String(fd.get('category')) : 'bills';
+    const notes = String(fd.get('notes') || '').trim().slice(0, 80);
+    if (!name || amount <= 0) { toast('Add a name and an amount above zero.', 'receipt'); return; }
+    const id = form.dataset.id;
+    const now = Date.now();
+    dismissModal();
+    if (id) {
+      perform((s) => { const b = (s.bills || []).find((x) => x.id === id); if (b) Object.assign(b, { name, amount, dueDay, category, notes, updatedAt: now }); });
+      toast('Bill updated.', 'edit');
+    } else {
+      perform((s) => { s.bills.push({ id: uid('bill'), name, amount, dueDay, category, notes, paid: {}, createdAt: now, updatedAt: now }); });
+      toast(`Added “${name}” · ${fmtMoney(amount, state.profile.currency, 2)} a month.`, 'receipt');
+    }
+  },
   'sync-email': async (form) => {
     const email = String(new FormData(form).get('email') || '').trim().toLowerCase();
     ui.syncDraft = { step: 'email', email, code: '' };
@@ -1974,7 +2364,7 @@ const forms = {
   },
   'settings-profile': (form) => {
     const name = String(new FormData(form).get('name') || '').trim().slice(0, 30);
-    state.profile.name = name; state.profile.updatedAt = Date.now(); saveState(state); renderApp({ preserveScroll: true });
+    state.profile.name = name; state.profile.updatedAt = Date.now(); commitLocal(); renderApp({ preserveScroll: true });
     toast(name ? `Saved. Lovely to meet you, ${name}.` : 'Profile saved.', 'user');
   },
   'settings-rhythm': (form) => {
@@ -1987,7 +2377,7 @@ const forms = {
     state.profile.currency = ['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD'].includes(currency) ? currency : 'USD';
     state.profile.weightUnit = String(fd.get('weightUnit')) === 'lb' ? 'lb' : 'kg';
     state.profile.updatedAt = Date.now();
-    saveState(state); renderApp({ preserveScroll: true });
+    commitLocal(); renderApp({ preserveScroll: true });
     toast('Your rhythms have been saved.', 'target');
   }
 };
@@ -2029,11 +2419,18 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('input', (e) => {
   const t = e.target;
   if (!t) return;
+  if (t.id === 'search-input') { ui.searchQuery = t.value; updateSearchResultsDom(); return; }
   if (t.id === 'quick-capture-input' || t.id === 'quick-add-modal-input') { updateQuickPreview(t); return; }
   if (t.id === 'journal-text' || t.id === 'journal-gratitude') {
     ensureJournalDraft();
     if (t.id === 'journal-text') ui.journalDraft.text = t.value;
     else ui.journalDraft.gratitude = t.value;
+    return;
+  }
+  if (t.id === 'deck-import-text') { ui.deckImportText = t.value; return; }
+  if (t.id === 'focus-sound-volume') {
+    const res = setSoundscapeVolume(Number(t.value));
+    if (res) { t.closest('.sound-volume')?.classList.toggle('muted', Number(t.value) === 0); t.setAttribute('aria-valuetext', `${Number(t.value)}%`); }
     return;
   }
   if (t.dataset?.exField) { syncWorkoutDraftFromDom(); return; }
@@ -2044,6 +2441,7 @@ document.addEventListener('change', (e) => {
   const t = e.target;
   if (!t) return;
   if (t.id === 'import-file-input') { handleImportFile(t.files?.[0]); t.value = ''; return; }
+  if (t.id === 'ics-file-input') { const file = t.files?.[0] || null; t.value = ''; handleIcsFile(file); return; }
   if (t.id === 'workout-photo-input') { handleWorkoutPhoto(t.files?.[0]); t.value = ''; return; }
   if (t.id === 'bg-file-input') { handleBgFile(t.files?.[0]); t.value = ''; return; }
   if (t.id === 'backup-file-input') { handleBackupFile(t.files?.[0]); t.value = ''; return; }
@@ -2056,15 +2454,41 @@ document.addEventListener('change', (e) => {
     if (status && f) status.textContent = `${f.name || 'book.pdf'} · ${fmtFileSize(f.size)} — attaches when you save.`;
     return;
   }
-  if (t.id === 'focus-subject') { state.focusTimer.subject = t.value; saveState(state); return; }
+  if (t.id === 'focus-subject') { state.focusTimer.subject = t.value; commitLocal(); return; }
+  if (t.id === 'focus-task-select') { state.focusTimer.taskId = t.value || null; commitLocal(); renderApp({ preserveScroll: true }); return; }
+  if (t.id === 'focus-sound-volume') { setSoundscapeVolume(Number(t.value)); renderApp({ preserveScroll: true }); return; }
   if (t.id === 'accent-color-input') {
-    state.profile.accent = t.value; state.profile.updatedAt = Date.now(); saveState(state); renderApp({ preserveScroll: true }); return;
+    state.profile.accent = t.value; state.profile.updatedAt = Date.now(); commitLocal(); renderApp({ preserveScroll: true }); return;
   }
   if (ui.modal?.type === 'workout' && t.dataset?.exField) { syncWorkoutDraftFromDom(); return; }
   if (ui.modal?.type === 'deck' && (t.dataset?.cardField || t.name === 'color')) { syncDeckDraftFromDom(); return; }
 });
 
 document.addEventListener('keydown', (e) => {
+  const target = e.target;
+  const targetTag = String(target?.tagName || '').toLowerCase();
+  const typingInField = targetTag === 'input' || targetTag === 'textarea' || targetTag === 'select' || !!target?.isContentEditable;
+  // Search: Ctrl/Cmd+K anywhere, "/" when no dialog is open and not typing.
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) {
+    e.preventDefault();
+    if (!ui.modal) actions['open-search']();
+    else if (ui.modal.type === 'search') {
+      const input = document.getElementById('search-input');
+      if (input) { input.focus(); input.select(); }
+    }
+    return;
+  }
+  if (e.key === '/' && !ui.modal && !typingInField) {
+    e.preventDefault();
+    actions['open-search']();
+    return;
+  }
+  if (e.key === 'Enter' && !e.isComposing && target?.id === 'search-input' && ui.modal?.type === 'search') {
+    e.preventDefault();
+    const first = firstSearchResult(state, ui.searchQuery || '');
+    if (first) openSearchResult(first.kind, first.id);
+    return;
+  }
   if (e.key === 'Escape') {
     if (ui.modal) { closeModal(); return; }
     if (ui.moreOpen) { ui.moreOpen = false; renderApp({ preserveScroll: true }); return; }
@@ -2086,9 +2510,7 @@ document.addEventListener('keydown', (e) => {
       else if (!e.shiftKey && (active === last || !modalRoot.contains(active))) { e.preventDefault(); first.focus(); }
     }
   }
-  const tag = (e.target?.tagName || '').toLowerCase();
-  const typing = tag === 'input' || tag === 'textarea' || tag === 'select';
-  if (ui.modal.type === 'review' && ui.review && !typing) {
+  if (ui.modal.type === 'review' && ui.review && !typingInField) {
     if (e.code === 'Space' || e.key === ' ') { e.preventDefault(); actions['review-flip'](); }
     else if (ui.review.flipped && e.key === '1') { e.preventDefault(); actions['review-rate']({ rating: 'again' }); }
     else if (ui.review.flipped && e.key === '2') { e.preventDefault(); actions['review-rate']({ rating: 'good' }); }
@@ -2122,7 +2544,27 @@ setInterval(() => {
 /* ============================================================
    INIT
    ============================================================ */
+function handleLaunchAction() {
+  let params;
+  try { params = new URLSearchParams(window.location.search); } catch { return; }
+  const action = params.get('action');
+  if (!action) return;
+  const cleanUrl = () => {
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('action');
+      window.history.replaceState(null, '', url.pathname + (url.search || '') + url.hash);
+    } catch { /* noop */ }
+  };
+  if (action === 'quick-add') { cleanUrl(); openModal({ type: 'quickadd' }); }
+  else if (action === 'focus') { cleanUrl(); navigate('study'); }
+  else if (action === 'jarvis') { cleanUrl(); if (jarvis) jarvis.open(); }
+  else if (action === 'insights') { cleanUrl(); navigate('insights'); }
+}
+
 function init() {
+  pwaState.standalone = isStandaloneMode();
+  ui.installStandalone = pwaState.standalone;
   applyTheme();
   renderApp({ scrollTop: true });
   jarvis = createJarvis({
@@ -2135,12 +2577,13 @@ function init() {
     toast,
     exportData: () => actions['export-data'](),
     startReview: (id) => actions['start-review']({ id }),
+    exportCalendar: () => actions['export-calendar'](),
     openReset: () => actions['open-reset'](),
-    saveState: () => saveState(state),
+    saveState: () => commitLocal(),
     renderApp,
     replaceState: (next) => {
-      state = next;
-      saveState(state);
+      state = reconcileRestoredState(state, next);
+      commitLocal();
       renderApp({ preserveScroll: true });
     },
     afterChange: () => {
@@ -2184,6 +2627,7 @@ function init() {
     },
     applyRemote: (next) => {
       state = next;
+      reconcileStreak(state);
       saveState(state);
       syncRedrawPending = true;
       redrawAfterSync();
@@ -2195,8 +2639,29 @@ function init() {
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
+  handleLaunchAction();
 }
 init();
+
+// Install prompt: keep the browser's offer until the person taps Install.
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  pwaState.prompt = e;
+  pwaState.ready = true;
+  ui.installReady = true;
+  renderApp({ preserveScroll: true });
+});
+window.addEventListener('appinstalled', () => {
+  pwaState.prompt = null; pwaState.ready = false; pwaState.standalone = true;
+  ui.installReady = false; ui.installStandalone = true;
+  if (!ui.modal) renderApp({ preserveScroll: true });
+  toast('Meadow is installed. You can open it from your home screen or apps.', 'download');
+});
+
+// Pause ambient focus sound while the tab is hidden and resume when it returns.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pauseSoundscapeForPage(); else resumeSoundscapeForPage();
+});
 
 // A small debugging/testing hook that does not expose mutation helpers.
 window.__meadow = {
@@ -2204,6 +2669,7 @@ window.__meadow = {
   get ui() { return ui; },
   get jarvis() { return jarvis; },
   get sync() { return syncStatus(); },
+  get sound() { return getSoundState(); },
   navigate,
-  version: '1.0.0'
+  version: '1.1.0'
 };

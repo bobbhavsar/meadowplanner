@@ -4,7 +4,7 @@ import { processAssistantText, stripWake } from './jarvis-engine.js';
 
 const PREFS_KEY = 'meadow_jarvis_prefs_v1';
 const DEFAULT_PLACEHOLDER = 'Ask Jarvis or tell it what to do…';
-const DEFAULT_HINT = 'Try “add task …”, “log 30 min study”, “spent $12 on lunch” — or tap the mic.';
+const DEFAULT_HINT = 'Try “brief me”, “what should I do next?”, “spent $12 on lunch” or “help with money” — or tap the mic.';
 
 function loadPrefs() {
   try { return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') || {}; } catch { return {}; }
@@ -20,7 +20,7 @@ function fingerprint(value) {
   return `${str.length}:${(h >>> 0).toString(16)}`;
 }
 
-const WELCOME = 'At your service. Tell me what to add, change, log or ask, and I will do it.\nTip: tap the glowing logo to talk straight away. Tap “Jarvis” to open this chat. Type below anytime.\nTry “add task study biology tomorrow at 5pm”, “log 30 minutes of biology study” or “spent $12 on lunch”. Ask “help” to see everything I can do.';
+const WELCOME = 'At your service. Tell me what to add, change, log or ask, and I will do it.\nTip: tap the glowing logo to talk straight away. Tap “Jarvis” to open this chat. Type below anytime. Say things your own way — I will work to understand.\nTry “brief me”, “what should I do next?” or “spent $12 on lunch”. Ask “help” or “help with money” to see everything I can do.';
 
 export function createJarvis(ctx) {
   const doc = document;
@@ -33,11 +33,11 @@ export function createJarvis(ctx) {
   if (typeof prefs.voice !== 'boolean') prefs.voice = true;
 
   const chips = [
-    'What’s on today?',
+    'Brief me',
+    'What should I do next?',
     'Add task study biology tomorrow at 5pm',
-    'Log 30 min of biology study',
-    'I drank 2 glasses of water',
-    'Spent $12 on lunch'
+    'How much did I spend today?',
+    'Quiz me'
   ];
 
   root.innerHTML = `
@@ -200,7 +200,13 @@ export function createJarvis(ctx) {
     }
   }
 
-  function submitText(raw) {
+  function repeatLast() {
+    const last = [...messages].reverse().find((m) => m.role === 'jarvis' && m.text);
+    if (!last) { pushJarvis('I have not said anything yet.'); return; }
+    pushJarvis(last.text);
+  }
+
+  function submitText(raw, opts = {}) {
     const text = String(raw || '').trim();
     if (!text) return;
     if (listening) stopListening();
@@ -210,8 +216,31 @@ export function createJarvis(ctx) {
     inputEl.value = '';
 
     const stripped = stripWake(text).toLowerCase().replace(/[.!?]+$/, '').trim();
-    if (/^(?:undo|undo that|undo last|revert(?: that)?|take that back)$/.test(stripped)) {
+    if (/^(?:undo|undo that|undo this|undo it|undo last|undo the last (?:thing|change|action|command)|undo my last (?:change|action|command)|revert|revert that|revert it|revert the last (?:change|action)|take (?:that|it) back|scratch that|reverse that|put it back|go back)$/.test(stripped)) {
       undoLast();
+      return;
+    }
+    if (/^(?:say (?:that|it) again|repeat|repeat that|repeat it|repeat (?:the )?last(?: thing)?|what did you say|read (?:that|it) again|come again|pardon)$/.test(stripped)) {
+      repeatLast();
+      return;
+    }
+    if (/^(?:be quiet|quiet|silence|stop talking|mute|mute yourself|turn (?:your )?voice off|voice off|no talking|shush)$/.test(stripped)) {
+      if (prefs.voice) {
+        prefs.voice = false; savePrefs(prefs); renderVoiceBtn(); stopSpeaking();
+        pushJarvis('Spoken replies are off. Say “start talking” or tap the speaker icon to turn them back on.', { silent: true });
+      } else pushJarvis('Spoken replies are already off.', { silent: true });
+      return;
+    }
+    if (/^(?:unmute|start talking|speak(?: to me)?|turn (?:your )?voice on|voice on|spoken replies on)$/.test(stripped)) {
+      if (!prefs.voice) {
+        prefs.voice = true; savePrefs(prefs); renderVoiceBtn();
+        pushJarvis('Spoken replies are on.');
+      } else pushJarvis('Spoken replies are already on.');
+      return;
+    }
+    if (/^(?:clear (?:the )?(?:chat|conversation|history|messages)|reset (?:the )?(?:chat|conversation)|new conversation|start (?:a )?new conversation|fresh start)$/.test(stripped)) {
+      messages = []; pending = null; renderLog();
+      pushJarvis('Fresh start. What can I do for you?');
       return;
     }
 
@@ -226,11 +255,28 @@ export function createJarvis(ctx) {
       openTrophies: () => ctx.openModal({ type: 'trophies' }),
       startReview: (id) => { if (ctx.startReview) ctx.startReview(id); },
       exportData: () => { if (ctx.exportData) ctx.exportData(); },
-      openReset: () => { if (ctx.openReset) ctx.openReset(); }
+      openReset: () => { if (ctx.openReset) ctx.openReset(); },
+      exportCalendar: () => { if (ctx.exportCalendar) ctx.exportCalendar(); }
     };
     let entry;
     try {
-      const res = processAssistantText(text, { state, pending, api });
+      const alternatives = opts && Array.isArray(opts.alternatives)
+        ? [...new Set(opts.alternatives.map((a) => String(a || '').trim()).filter((a) => a && a !== text))].slice(0, 8)
+        : [];
+      let res = processAssistantText(text, { state, pending, api });
+      let usedText = text;
+      // Voice often returns a few guesses. If the first one made no sense, try the others.
+      if (res.understood === false && !res.changed && alternatives.length) {
+        for (const alt of alternatives) {
+          let attempt;
+          try { attempt = processAssistantText(alt, { state, pending, api }); } catch { continue; }
+          if (attempt && attempt.understood !== false) { res = attempt; usedText = alt; break; }
+        }
+      }
+      if (usedText !== text) {
+        const bubble = [...messages].reverse().find((m) => m.role === 'user');
+        if (bubble) { bubble.text = usedText; renderLog(); }
+      }
       pending = res.pending || null;
       entry = { role: 'jarvis', text: res.reply || 'Done.' };
       if (res.changed && res.undoable !== false && snapshot) entry.undo = { snapshot, afterFp: fingerprint(ctx.getState()) };
@@ -262,7 +308,9 @@ export function createJarvis(ctx) {
       'service-not-allowed': 'Microphone access is blocked. Allow the microphone in your browser settings to talk to me.',
       'no-speech': 'I did not hear anything. Tap the logo and try again.',
       'audio-capture': 'I could not find a microphone.',
-      'network': 'Voice input needs a network connection in this browser. You can type instead.'
+      'network': 'Voice input needs a network connection in this browser. You can type instead.',
+      'language-not-supported': 'Voice input does not support this language in this browser. You can type instead.',
+      'bad-grammar': 'Voice input could not catch that. Please try again.'
     };
     notify(map[code] || 'Voice input stopped. Please try again or type instead.');
   }
@@ -289,23 +337,33 @@ export function createJarvis(ctx) {
     recognition.lang = 'en-US';
     recognition.interimResults = true;
     recognition.continuous = false;
-    recognition.maxAlternatives = 1;
+    recognition.maxAlternatives = 5;
     rec = recognition;
     listening = true;
     micBase = fresh ? '' : inputEl.value.trim();
-    let finalText = '';
+    let finalParts = [];
     let errorCode = null;
     updateListeningUi();
     recognition.onresult = (ev) => {
       if (token !== recognizeToken) return;
-      finalText = '';
+      finalParts = [];
       let interim = '';
       for (let i = ev.resultIndex; i < ev.results.length; i++) {
         const r = ev.results[i];
-        const txt = r && r[0] ? r[0].transcript : '';
-        if (r && r.isFinal) finalText += txt; else interim += txt;
+        if (!r) continue;
+        if (r.isFinal) {
+          const alts = [];
+          for (let k = 0; k < r.length && k < 5; k++) {
+            const t = r[k] && r[k].transcript ? String(r[k].transcript) : '';
+            if (t && !alts.includes(t)) alts.push(t);
+          }
+          finalParts.push({ main: alts[0] || '', alts });
+        } else {
+          interim += r[0] ? r[0].transcript : '';
+        }
       }
-      inputEl.value = combine(micBase, finalText || interim);
+      const finalSoFar = finalParts.map((p) => p.main).join('');
+      inputEl.value = combine(micBase, finalSoFar || interim);
     };
     recognition.onerror = (ev) => { errorCode = (ev && ev.error) || 'unknown'; };
     recognition.onend = () => {
@@ -313,10 +371,24 @@ export function createJarvis(ctx) {
       rec = null;
       listening = false;
       updateListeningUi();
+      const finalText = finalParts.map((p) => p.main).join('');
       const combined = combine(micBase, finalText).trim();
+      const alternatives = [];
+      if (finalParts.length === 1) {
+        for (const a of finalParts[0].alts) alternatives.push(combine(micBase, a));
+      } else if (finalParts.length > 1) {
+        for (let idx = 0; idx < finalParts.length; idx++) {
+          const part = finalParts[idx];
+          for (const a of part.alts) {
+            if (a === part.main) continue;
+            const merged = finalParts.map((p, j) => (j === idx ? a : p.main)).join('');
+            alternatives.push(combine(micBase, merged));
+          }
+        }
+      }
       inputEl.value = micBase;
-      if (errorCode) { handleVoiceError(errorCode); return; }
-      if (combined) submitText(combined);
+      if (errorCode && errorCode !== 'aborted') { handleVoiceError(errorCode); return; }
+      if (combined) submitText(combined, { alternatives });
       else if (!micBase) notify('I did not catch that. Tap the logo and try again.');
     };
     try { recognition.start(); } catch {

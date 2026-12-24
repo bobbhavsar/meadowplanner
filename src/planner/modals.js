@@ -1,11 +1,12 @@
 // Meadow Planner — dialog templates.
 import {
-  icon, esc, todayKey, fmtDate, fmtLongDate, fmtMoney, fmtNum, fmtMoneyShort, fmtFileSize, relativeDay, pct, getLevelInfo,
+  icon, esc, todayKey, fmtDate, fmtLongDate, fmtMoney, fmtNum, fmtMoneyShort, fmtFileSize, relativeDay, pct, getLevelInfo, timeRange,
   computeStreak, TROPHIES, unlockedTrophies, THEMES, STUDY_SUBJECTS, WORKOUT_TYPES, WORKOUT_DATALIST,
   TASK_CATEGORIES, TASK_RECURRENCE, CATEGORY_META, GOAL_AREAS, EXPENSE_CATEGORIES, BOOK_COLORS, NOTE_COLORS, DECK_COLORS,
   HABIT_COLORS, HABIT_ICONS
 } from './core.js';
 import { ring, moodFace, moodMeta, MOODS, catPill } from './views-core.js';
+import { searchPlanner } from './search.js';
 
 export function modalShell(inner, opts = {}) {
   return `<div class="modal-overlay" data-overlay="1">
@@ -24,15 +25,61 @@ function mHead(eyebrow, title, sub = '') {
 export function modalQuickAdd() {
   const examples = ['Review notes tomorrow at 5pm #study', 'Leg day Friday 6pm #gym !high', 'Call Mom Sunday #personal'];
   return modalShell(`
-    ${mHead('Get it out of your head', 'Quick add a to-do', 'Type it the way you would say it. Meadow picks out the date, time, category and priority.')}
+    ${mHead('Get it out of your head', 'Quick add', 'Type it the way you would say it. Meadow picks out the date, time, category and priority. Save it as a to-do or as a calendar event.')}
     <form data-form="quick-add-modal" autocomplete="off" class="modal-form">
       <div class="qc-icon large">${icon('sparkle')}</div>
       <label class="sr-only" for="quick-add-modal-input">To-do</label>
       <input id="quick-add-modal-input" class="modal-input big" name="text" type="text" maxlength="180" placeholder="e.g. Organic chem review tomorrow at 5pm #study !high" required>
       <div id="quick-preview-modal" class="quick-preview" hidden></div>
       <div class="example-chips">${examples.map((ex) => `<button type="button" class="example-chip" data-action="fill-example" data-text="${esc(ex)}">${esc(ex)}</button>`).join('')}</div>
-      <div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="close-modal">Cancel</button><button type="submit" class="btn btn-primary">Add to-do ${icon('arrowRight', 'ic-xs')}</button></div>
+      <div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="close-modal">Cancel</button><button type="button" class="btn btn-soft" data-action="quick-add-event">${icon('calendar', 'ic-xs')} Add as event</button><button type="submit" class="btn btn-primary">Add to-do ${icon('arrowRight', 'ic-xs')}</button></div>
     </form>`, { size: 'md' });
+}
+
+/* ---------- Search ---------- */
+export function searchResultsHtml(state, query) {
+  const q = String(query || '').trim();
+  if (!q) {
+    return `<div class="search-hint">
+      <span class="search-hint-ico">${icon('search', 'ic-md')}</span>
+      <p class="search-hint-title">Find anything in your planner.</p>
+      <p>Search to-dos, events, notes, goals, books, journal pages, habits, workouts, flashcards and expenses. You can also type something new and add it below.</p>
+    </div>`;
+  }
+  const groups = searchPlanner(state, q);
+  const total = groups.reduce((n, g) => n + g.items.length, 0);
+  if (!total) {
+    return `<div class="search-empty">${icon('search', 'ic-md')}<p><strong>No matches for “${esc(q)}”.</strong></p><p>Try a shorter word, or add it as a new to-do or event below.</p></div>`;
+  }
+  return groups.map((g) => `<div class="search-group">
+    <div class="search-group-label">${icon(g.icon, 'ic-xs')}<span>${esc(g.label)}</span><span class="search-count">${g.items.length}</span></div>
+    <div class="search-group-items">${g.items.map((it) => `<button type="button" class="search-result" data-action="search-open" data-kind="${esc(it.kind)}" data-id="${esc(it.id || '')}">
+      <span class="search-result-ico">${icon(it.icon || g.icon, 'ic-sm')}</span>
+      <span class="search-result-main"><strong>${esc(it.title)}</strong><small>${esc(it.sub || '')}</small></span>
+      ${icon('arrowRight', 'ic-xs search-result-arrow')}
+    </button>`).join('')}</div>
+  </div>`).join('');
+}
+
+export function modalSearch(state, query = '') {
+  const q = String(query || '');
+  const hasQuery = !!q.trim();
+  return modalShell(`
+    ${mHead('Find anything', 'Search', 'Type to search everything at once. Press Enter to open the first match, or add what you typed as a new to-do or event.')}
+    <div class="modal-form search-form" role="search">
+      <label class="sr-only" for="search-input">Search your planner</label>
+      <div class="search-field">
+        <span class="search-field-ico">${icon('search', 'ic-sm')}</span>
+        <input id="search-input" class="modal-input big search-input" name="q" type="search" maxlength="120" placeholder="Search or type something new…" value="${esc(q)}" autocomplete="off" spellcheck="false">
+      </div>
+      <div id="search-results" class="search-results" aria-live="polite">${searchResultsHtml(state, q)}</div>
+      <div class="modal-actions search-actions">
+        <button type="button" class="btn btn-ghost" data-action="close-modal">Close</button>
+        <span class="push-left"></span>
+        <button type="button" class="btn btn-soft search-add" data-action="search-add-event" ${hasQuery ? '' : 'disabled'}>${icon('calendar', 'ic-xs')} Add as event</button>
+        <button type="button" class="btn btn-primary search-add" data-action="search-add-task" ${hasQuery ? '' : 'disabled'}>${icon('todo', 'ic-xs')} Add as to-do</button>
+      </div>
+    </div>`, { size: 'md search-modal' });
 }
 
 function modalFoot(cancel = 'Cancel', submit = 'Save', extra = '') {
@@ -159,7 +206,7 @@ export function modalImport(importState) {
 }
 
 /* ---------- Deck ---------- */
-export function modalDeck(draft, editing = false) {
+export function modalDeck(draft, editing = false, importOpen = false, importText = '') {
   const cards = draft.cards || [];
   return modalShell(`
     ${mHead(editing ? 'Edit deck' : 'Active recall', editing ? 'Edit deck' : 'New flashcard deck', 'Front is the question or cue. Back is the answer you want to recall.')}
@@ -168,7 +215,13 @@ export function modalDeck(draft, editing = false) {
         <label class="field"><span>Deck name</span><input name="name" type="text" maxlength="60" required value="${esc(draft.name || '')}" placeholder="e.g. Cell biology"></label>
         <div class="field"><span>Colour</span><div class="color-row">${DECK_COLORS.map((c) => `<label class="color-choice"><input type="radio" name="color" value="${c}" ${draft.color === c ? 'checked' : ''}><span style="background:${c}"></span></label>`).join('')}</div></div>
       </div>
-      <div class="exercise-edit-head"><span class="eyebrow">Cards · ${cards.length}</span><button type="button" class="link-btn" data-action="deck-add-card">${icon('plus', 'ic-xs')} Add card</button></div>
+      <div class="exercise-edit-head"><span class="eyebrow">Cards · ${cards.length}</span><div class="deck-head-actions"><button type="button" class="link-btn" data-action="deck-add-card">${icon('plus', 'ic-xs')} Add card</button><button type="button" class="link-btn" data-action="deck-import-toggle" aria-expanded="${importOpen ? 'true' : 'false'}">${icon('upload', 'ic-xs')} Import cards</button></div></div>
+      ${importOpen ? `<div class="deck-import-panel">
+        <label class="eyebrow" for="deck-import-text">Paste cards</label>
+        <textarea id="deck-import-text" rows="6" maxlength="60000" placeholder="Front of card | Back of card&#10;Mitochondria | The powerhouse of the cell&#10;ATP synthase | Makes ATP using a proton gradient" spellcheck="false">${esc(importText || '')}</textarea>
+        <p class="tiny-note">${icon('info', 'ic-xs')} One card per line. Separate the front and back with | or a tab. A “Front | Back” header line is skipped. Up to 500 cards at once.</p>
+        <div class="deck-import-actions"><button type="button" class="btn btn-ghost btn-xs" data-action="deck-import-toggle">Close</button><button type="button" class="btn btn-soft btn-xs" data-action="deck-import-add">${icon('plus', 'ic-xs')} Add to deck</button></div>
+      </div>` : ''}
       <div class="deck-card-editor">${cards.map((c, i) => `<div class="deck-edit-row" data-card-index="${i}">
         <span class="deck-edit-num">${i + 1}</span>
         <div class="deck-edit-fields"><label><span>Front</span><input data-card-field="front" type="text" maxlength="300" value="${esc(c.front || '')}" placeholder="Question or cue"></label><label><span>Back</span><textarea data-card-field="back" rows="2" maxlength="600" placeholder="Answer">${esc(c.back || '')}</textarea></label></div>
@@ -338,6 +391,120 @@ export function modalNote(note) {
       </div>
       <div class="modal-actions">${editing ? `<button type="button" class="btn btn-ghost danger-text" data-action="delete-note" data-id="${esc(n.id)}">${icon('trash', 'ic-xs')} Delete</button><span class="push-left"></span>` : '<span class="push-left"></span>'}<button type="button" class="btn btn-ghost" data-action="close-modal">Cancel</button><button type="submit" class="btn btn-primary">${editing ? 'Save note' : 'Save note'}</button></div>
     </form>`, { size: 'md' });
+}
+
+/* ---------- Bills & subscriptions ---------- */
+export function modalBill(bill, currency = 'USD') {
+  const b = bill || { name: '', amount: '', dueDay: new Date().getDate(), category: 'bills', notes: '' };
+  const editing = !!bill;
+  const symbol = currencySymbolLocal(currency);
+  const catOpts = Object.entries(EXPENSE_CATEGORIES).map(([k, m]) => `<option value="${k}" ${(b.category || 'bills') === k ? 'selected' : ''}>${esc(m.label)}</option>`).join('');
+  return modalShell(`
+    ${mHead(editing ? 'Tend your bill list' : 'A gentle heads-up', editing ? 'Edit bill' : 'Add a bill', 'Add rent, your phone plan or a streaming subscription once. Tick it off each month so nothing surprises you.')}
+    <form data-form="bill-form" data-id="${esc(b.id || '')}" class="modal-form form-grid two" autocomplete="off">
+      <label class="field span-2"><span>Bill or subscription</span><input name="name" type="text" maxlength="60" required value="${esc(b.name || '')}" placeholder="e.g. Phone plan"></label>
+      <label class="field"><span>Amount <small>${esc(symbol)}</small></span><input name="amount" type="number" min="0.01" step="0.01" required value="${esc(b.amount ?? '')}" placeholder="0.00"></label>
+      <label class="field"><span>Due day <small>1 to 31 each month</small></span><input name="dueDay" type="number" min="1" max="31" step="1" required value="${esc(b.dueDay ?? 1)}"></label>
+      <label class="field span-2"><span>Category</span><select name="category">${catOpts}</select></label>
+      <label class="field span-2"><span>Note <small>optional</small></span><input name="notes" type="text" maxlength="80" value="${esc(b.notes || '')}" placeholder="e.g. Auto-pays from checking"></label>
+      <div class="span-2">${modalFoot('Cancel', editing ? 'Save bill' : 'Add bill', editing ? `<button type="button" class="btn btn-ghost danger-text push-left" data-action="delete-bill" data-id="${esc(b.id)}">${icon('trash', 'ic-xs')} Delete</button>` : '')}</div>
+    </form>`, { size: 'md' });
+}
+
+/* ---------- Import calendar (.ics) ---------- */
+export function modalIcsImport(importState) {
+  const st = importState || {};
+  const events = st.events || [];
+  const skipped = Number(st.skipped) || 0;
+  const duplicates = Number(st.duplicates) || 0;
+  const recurring = Number(st.recurring) || 0;
+  const notes = [];
+  if (duplicates) notes.push(`${duplicates} event${duplicates === 1 ? ' is' : 's are'} already in your calendar and will be skipped.`);
+  if (skipped) notes.push(`${skipped} entr${skipped === 1 ? 'y' : 'ies'} in the file could not be read and were skipped.`);
+  if (recurring) notes.push(`${recurring} recurring event${recurring === 1 ? ' is' : 's are'} added once. Later repeats stay in your calendar app.`);
+  return modalShell(`
+    ${mHead('From another calendar', 'Import calendar events', `Found ${events.length} new event${events.length === 1 ? '' : 's'} in ${st.fileName || 'your calendar file'}. Check them over, then add them to Meadow.`)}
+    <div class="import-preview-list ics-preview">${events.slice(0, 8).map((ev) => `<div class="import-preview-item">
+      <span class="ip-date">${esc(fmtDate(ev.date, { month: 'short', day: 'numeric' }))}</span>
+      <div class="ip-main"><strong>${esc(ev.title)}</strong><span>${esc(ev.start ? timeRange(ev.start, ev.end) : 'All day')}${ev.location ? ` · ${esc(ev.location)}` : ''}</span></div>
+    </div>`).join('')}${events.length > 8 ? `<p class="muted small center">+ ${events.length - 8} more will be added too.</p>` : ''}</div>
+    ${notes.length ? `<div class="ics-import-notes">${notes.map((n) => `<p class="tiny-note">${icon('info', 'ic-xs')} ${esc(n)}</p>`).join('')}</div>` : ''}
+    <div class="modal-actions"><button type="button" class="btn btn-ghost" data-action="close-modal">Cancel</button><button type="button" class="btn btn-primary" data-action="ics-import-confirm">${icon('calendar', 'ic-xs')} Add ${events.length} event${events.length === 1 ? '' : 's'}</button></div>`, { size: 'lg' });
+}
+
+/* ---------- Today's Big 3 picker ---------- */
+export function modalBig3(state) {
+  const today = todayKey();
+  const tasks = state.tasks || [];
+  const picked = tasks.filter((t) => t.top3Date === today).slice(0, 3);
+  const pickedIds = new Set(picked.map((t) => t.id));
+  const dueRank = (t) => (!t.due ? 3 : t.due < today ? 0 : t.due === today ? 1 : 2);
+  const highRank = (t) => (t.priority === 'high' ? 0 : t.priority === 'medium' ? 1 : 2);
+  const open = tasks.filter((t) => !t.done && !pickedIds.has(t.id)).sort((a, b) => (dueRank(a) - dueRank(b)) || String(a.due || '9999').localeCompare(String(b.due || '9999')) || highRank(a) - highRank(b) || String(a.time || '99').localeCompare(String(b.time || '99')));
+  const full = picked.length >= 3;
+  const row = (t, on) => {
+    const meta = TASK_CATEGORIES[t.category] || { label: 'Personal' };
+    const due = t.done ? 'Done' : !t.due ? 'Someday' : t.due === today ? 'Today' : relativeDay(t.due);
+    return `<button type="button" class="big3-pick-row ${on ? 'on' : ''} ${t.done ? 'done' : ''}" data-action="big3-toggle" data-id="${esc(t.id)}" ${(!on && full) ? 'disabled' : ''} aria-pressed="${on}">
+      <span class="big3-pick-check">${on ? icon('check', 'ic-xs') : ''}</span>
+      <span class="big3-pick-main"><strong>${esc(t.title)}</strong><small>${esc(meta.label)} · ${esc(due)}</small></span>
+      <span class="big3-pick-tag">${on ? 'In Big 3' : t.done ? 'Done' : 'Add'}</span>
+    </button>`;
+  };
+  const list = [...picked.map((t) => row(t, true)), ...open.map((t) => row(t, false))].join('');
+  return modalShell(`
+    ${mHead('Three things, gently chosen', "Today's Big 3", 'Pick up to three things that would make today feel like enough. They rest at the top of Today until tomorrow.')}
+    <div class="big3-pick-summary"><span class="soft-count">${picked.length} of 3 chosen</span><span class="tiny-note">${full ? 'Your Big 3 is full. Tap one to remove it and swap it out.' : 'Tap a to-do to add or remove it.'}</span></div>
+    ${tasks.length ? `<div class="big3-pick-list">${list || '<p class="muted small center">All done for now. A clear list is a lovely thing.</p>'}</div>` : `<div class="empty-state"><div class="empty-icon">${icon('todo')}</div><h3>No to-dos yet</h3><p>Add a to-do first, then choose up to three to hold close today.</p></div>`}
+    <div class="modal-actions"><button type="button" class="btn btn-primary" data-action="close-modal">Done</button></div>`, { size: 'md' });
+}
+
+/* ---------- Share week card ---------- */
+export function modalWeekCard(preview) {
+  const p = preview || {};
+  return modalShell(`
+    <div class="week-card-head"><span class="eyebrow">Share the week</span><h2 id="modal-title" class="serif">Your week, ready to share.</h2><p>A little card for your story, group chat or fridge door. It is made on this device and saved as a PNG image.</p></div>
+    <div class="week-card-preview"><img src="${esc(p.dataUrl || '')}" alt="${esc(p.alt || 'Week in review card')}" width="${Number(p.width) || 1080}" height="${Number(p.height) || 1350}"></div>
+    <div class="modal-actions week-card-actions"><button type="button" class="btn btn-ghost" data-action="copy-week-summary">${icon('notes', 'ic-xs')} Copy summary</button><span class="push-left"></span><button type="button" class="btn btn-ghost" data-action="close-modal">Close</button><button type="button" class="btn btn-primary" data-action="download-week-card">${icon('download', 'ic-sm')} Download PNG</button></div>
+    <p class="tiny-note center">${icon('lock', 'ic-xs')} Nothing is posted anywhere. You choose where to share it.</p>`, { size: 'md week-card-modal' });
+}
+
+/* ---------- Install help ---------- */
+export function modalInstallHelp() {
+  const ua = typeof navigator !== 'undefined' ? String(navigator.userAgent || '') : '';
+  const touchMac = /Macintosh/.test(ua) && typeof navigator !== 'undefined' && Number(navigator.maxTouchPoints) > 1;
+  const iOS = /iPad|iPhone|iPod/.test(ua) || touchMac;
+  const android = /Android/i.test(ua);
+  let intro = 'Meadow can sit on your home screen or dock and open in its own calm window, even offline.';
+  let steps;
+  if (iOS) {
+    intro = 'On iPhone and iPad, add Meadow to your Home Screen from Safari.';
+    steps = [
+      ['Open this page in Safari', 'If you are in another app’s browser, tap the compass or “Open in Safari” first.'],
+      ['Tap the Share button', 'It is the square with the arrow pointing up, in the toolbar.'],
+      ['Choose Add to Home Screen', 'Scroll the share sheet if you do not see it, then tap Add.'],
+      ['Open Meadow from your Home Screen', 'It will open full screen with its own icon.'],
+    ];
+  } else if (android) {
+    intro = 'On Android, install Meadow from your browser menu in a few taps.';
+    steps = [
+      ['Open the browser menu', 'Tap the three dots in the top corner.'],
+      ['Choose Install app or Add to Home screen', 'Chrome and Edge call it “Install app”. Firefox calls it “Add to Home screen”.'],
+      ['Tap Install', 'Meadow will appear on your Home screen like an app.'],
+    ];
+  } else {
+    steps = [
+      ['Look in the address bar', 'Chrome, Edge and Arc show a small install icon at the right end of the address bar when Meadow can be installed.'],
+      ['Or open the browser menu', 'Choose “Install Meadow”, “Install page as app” or “Save and share → Install page as app”.'],
+      ['On Safari for Mac', 'Use File → Add to Dock to keep Meadow in your Dock.'],
+      ['Open Meadow from your apps', 'It opens in its own window, without the browser tabs, and works offline.'],
+    ];
+  }
+  return modalShell(`
+    <div class="install-help-head"><span class="install-help-ico">${icon('download')}</span><div><span class="eyebrow">Take Meadow with you</span><h2 id="modal-title" class="serif">Install Meadow on this device</h2><p>${esc(intro)}</p></div></div>
+    <ol class="install-steps">${steps.map(([title, text], i) => `<li><span class="install-step-num">${i + 1}</span><div><strong>${esc(title)}</strong><p>${esc(text)}</p></div></li>`).join('')}</ol>
+    <p class="tiny-note">${icon('lock', 'ic-xs')} Your planner stays in this browser. PDF books stay on this device. Sync is optional and off until you sign in.</p>
+    <div class="modal-actions center"><button type="button" class="btn btn-primary" data-action="close-modal">Got it</button></div>`, { size: 'md' });
 }
 
 /* ---------- Garden & trophies ---------- */

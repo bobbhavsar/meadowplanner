@@ -7,7 +7,7 @@ import {
 } from './core.js';
 
 export const NAV_GROUPS = [
-  { label: '', items: [{ view: 'today', label: 'Today', icon: 'today' }] },
+  { label: '', items: [{ view: 'today', label: 'Today', icon: 'today' }, { view: 'insights', label: 'Insights', icon: 'chart' }] },
   { label: 'Plan', items: [
     { view: 'calendar', label: 'Calendar', icon: 'calendar' },
     { view: 'todos', label: 'To-dos', icon: 'todo' },
@@ -29,7 +29,7 @@ export const NAV_GROUPS = [
 ];
 
 export const VIEW_TITLES = {
-  today: 'Today', calendar: 'Calendar', todos: 'To-dos', goals: 'Goals', habits: 'Habits & wellness',
+  today: 'Today', insights: 'Insights', calendar: 'Calendar', todos: 'To-dos', goals: 'Goals', habits: 'Habits & wellness',
   gym: 'Gym', study: 'Study', journal: 'Journal', books: 'Books', money: 'Money', notes: 'Notes', settings: 'Settings'
 };
 
@@ -115,7 +115,7 @@ export function renderShell(state, ui, contentHtml = '') {
     { view: 'gym', label: 'Gym', icon: 'gym' },
     { view: 'study', label: 'Study', icon: 'study' }
   ];
-  const moreActive = ['calendar', 'todos', 'goals', 'journal', 'books', 'money', 'notes', 'settings'].includes(view);
+  const moreActive = ['insights', 'calendar', 'todos', 'goals', 'journal', 'books', 'money', 'notes', 'settings'].includes(view);
 
   const moreSheet = ui.moreOpen ? `
     <div class="sheet-backdrop" data-action="close-more"></div>
@@ -124,10 +124,12 @@ export function renderShell(state, ui, contentHtml = '') {
       <div class="sheet-head"><h3>More of your space</h3><button class="icon-btn" data-action="close-more" aria-label="Close">${icon('close')}</button></div>
       <div class="more-grid">
         ${[
-          ['calendar', 'Calendar', 'calendar'], ['todos', 'To-dos', 'todo'], ['goals', 'Goals', 'target'],
+          ['insights', 'Insights', 'chart'], ['calendar', 'Calendar', 'calendar'], ['todos', 'To-dos', 'todo'], ['goals', 'Goals', 'target'],
           ['journal', 'Journal', 'journal'], ['books', 'Books', 'books'], ['money', 'Money', 'money'],
           ['notes', 'Notes', 'notes'], ['settings', 'Settings', 'settings']
         ].map(([v, l, ic]) => `<button class="more-item ${view === v ? 'active' : ''}" data-action="nav" data-view="${v}"><span class="more-ico">${icon(ic)}</span><span>${l}</span></button>`).join('')}
+        <button class="more-item" data-action="open-search"><span class="more-ico">${icon('search')}</span><span>Search</span></button>
+        <button class="more-item" data-action="install-app"><span class="more-ico">${icon('download')}</span><span>Install app</span></button>
         <button class="more-item" data-action="open-reset"><span class="more-ico">${icon('reset')}</span><span>Weekly reset</span></button>
         <button class="more-item" data-action="open-trophies"><span class="more-ico">${icon('trophy')}</span><span>Garden & trophies</span></button>
       </div>
@@ -161,6 +163,8 @@ export function renderShell(state, ui, contentHtml = '') {
           <button class="top-pill theme-pill" data-action="cycle-theme" title="Switch theme" aria-label="Switch colour theme">${icon('palette', 'ic-sm')}<span class="hide-sm">${esc(THEMES.find((t) => t.id === profile.theme)?.name || 'Cream')}</span></button>
           <button class="top-pill streak-pill" data-action="open-trophies" title="Your soft streak">${icon('flame', 'ic-sm')}<span>${streak} ${streak === 1 ? 'day' : 'days'}</span></button>
           <button class="top-pill xp-pill" data-action="open-trophies" title="Experience points and level">${icon('sparkle', 'ic-sm')}<span id="topbar-xp">${fmtNum(state.xp)} XP</span></button>
+          <button class="top-pill search-pill" data-action="open-search" title="Search your planner (Ctrl+K or /)" aria-label="Search your planner">${icon('search', 'ic-sm')}<span class="hide-sm">Search</span></button>
+          ${ui.installReady && !ui.installStandalone ? `<button class="top-pill install-pill" data-action="install-app" title="Install Meadow on this device" aria-label="Install Meadow">${icon('download', 'ic-sm')}<span>Install</span></button>` : ''}
           <button class="top-add" data-action="open-quick-add" aria-label="Quick add">${icon('plus', 'ic-sm')}<span class="hide-sm">Quick add</span></button>
           <button class="avatar" data-action="nav" data-view="settings" aria-label="Profile and settings">${esc(initial)}</button>
         </div>
@@ -277,6 +281,37 @@ export function renderToday(state, ui) {
     </div>`;
   }).join('') : emptyState('todo', 'All clear', 'Nothing waiting on you right now. Enjoy the open space.');
 
+  // Today's Big 3: up to three tasks picked to matter most today.
+  const big3 = (state.tasks || []).filter((t) => t.top3Date === today).slice(0, 3);
+  const big3Done = big3.filter((t) => t.done).length;
+  const big3Heading = !big3.length ? 'What would make today feel like enough?'
+    : big3Done === big3.length ? (big3.length === 3 ? 'All three, done. Lovely.' : 'Picked and done. Lovely.')
+      : big3Done ? `${big3Done} of ${big3.length} done — keep going gently.`
+        : big3.length === 3 ? 'Three things that matter most today.' : 'A gentle start to the day.';
+  const big3Btn = big3.length === 3 ? 'Edit Big 3' : big3.length ? 'Add or change' : 'Pick your Big 3';
+  const big3Html = `<section class="card big3-card ${big3.length ? 'has-picks' : ''}">
+    <div class="big3-head">
+      <div class="big3-head-copy">
+        <span class="eyebrow">${icon('star', 'ic-xs')} Today's Big 3</span>
+        <h2 class="serif">${esc(big3Heading)}</h2>
+        ${big3.length ? '' : '<p>Pick up to three things. Everything else can wait its turn.</p>'}
+      </div>
+      <div class="big3-head-side">
+        ${big3.length ? `<span class="soft-count">${big3Done} / ${big3.length} done</span>` : ''}
+        <button class="btn ${big3.length ? 'btn-soft' : 'btn-primary'} btn-sm" data-action="open-big3">${icon(big3.length ? 'edit' : 'plus', 'ic-xs')} ${big3Btn}</button>
+      </div>
+    </div>
+    ${big3.length ? `<div class="big3-list">${big3.map((t, i) => {
+      const meta = TASK_CATEGORIES[t.category] || { label: 'Personal', color: '#b96f52' };
+      return `<div class="big3-row ${t.done ? 'done' : ''}" style="--cat:${meta.color}">
+        <span class="big3-num">${i + 1}</span>
+        <button class="todo-check ${t.done ? 'done' : ''}" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="${t.done ? 'Mark not done' : 'Complete'}: ${esc(t.title)}">${t.done ? icon('check', 'ic-xs') : ''}</button>
+        <div class="big3-main"><span class="big3-title">${esc(t.title)}</span><span class="big3-meta">${esc(meta.label)}${t.time ? ` · ${esc(timeLabel(t.time))}` : ''}${t.due && t.due < today ? ' · Overdue' : ''}</span></div>
+        <button class="icon-btn xs big3-star on" data-action="big3-toggle" data-id="${esc(t.id)}" aria-label="Remove from today's Big 3" title="Remove from today's Big 3">${icon('star', 'ic-xs')}</button>
+      </div>`;
+    }).join('')}</div>` : `<div class="big3-slots" aria-hidden="true"><span>1</span><span>2</span><span>3</span></div>`}
+  </section>`;
+
   const todayEntry = (state.journal || []).find((j) => j.date === today);
   const promptList = ['What made today feel lighter?', 'What is one thing you want to remember?', 'Where did you give yourself grace today?', 'What are you looking forward to?'];
   const prompt = promptList[now.getDate() % promptList.length];
@@ -310,6 +345,8 @@ export function renderToday(state, ui) {
           <div class="hero-note">${icon('feather', 'ic-xs')} <span>“Almost everything will work again if you unplug it for a few minutes, including you.”</span></div>
         </div>
       </section>
+
+      ${big3Html}
 
       <div class="grid grid-12 gap-lg">
         <section class="card span-7 schedule-card">

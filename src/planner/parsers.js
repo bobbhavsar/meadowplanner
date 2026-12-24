@@ -158,6 +158,43 @@ export function parseQuickCapture(input, now = new Date()) {
 }
 
 /* ============================================================
+   FLASHCARD BULK IMPORT — "front | back" lines
+   ============================================================ */
+function cleanCardSide(value) {
+  let s = String(value || '').replace(/\s+/g, ' ').trim();
+  if (s.length >= 2 && s.startsWith('"') && s.endsWith('"')) s = s.slice(1, -1).replace(/""/g, '"').trim();
+  return s;
+}
+
+function looksLikeCardHeader(front, back) {
+  const f = front.toLowerCase(), b = back.toLowerCase();
+  return ['front', 'question', 'term', 'prompt', 'q'].includes(f) && ['back', 'answer', 'definition', 'response', 'a'].includes(b);
+}
+
+/** Read pasted flashcard lines. Each card is "front | back" or "front<TAB>back".
+ *  Returns { cards, skipped }. A first-line header like "Front | Back" is ignored. */
+export function parseCardImport(input, limit = 500) {
+  const maxCards = Math.max(1, Math.min(1000, Number(limit) || 500));
+  const lines = String(input || '').replace(/\r\n?/g, '\n').split('\n');
+  const cards = [];
+  let skipped = 0;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    let sep = line.indexOf('|');
+    if (sep < 0) sep = line.indexOf('\t');
+    if (sep < 0) { skipped += 1; continue; }
+    const front = cleanCardSide(line.slice(0, sep));
+    const back = cleanCardSide(line.slice(sep + 1));
+    if (!front || !back) { skipped += 1; continue; }
+    if (!cards.length && looksLikeCardHeader(front, back)) continue;
+    cards.push({ front: front.slice(0, 300), back: back.slice(0, 600) });
+    if (cards.length >= maxCards) break;
+  }
+  return { cards, skipped };
+}
+
+/* ============================================================
    WORKOUT FILE IMPORT
    ============================================================ */
 function slugKey(s) {

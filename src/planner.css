@@ -139,7 +139,7 @@ html[data-theme="midnight"] .text-danger { color: #ec9a8b !important; }
 .level-badge { width: 34px; height: 34px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; flex-shrink: 0; }
 .side-level-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .side-level-text .eyebrow { font-size: 8.5px; letter-spacing: .13em; }
-.side-level-text strong { font-size: 11.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-level-text strong { font-size: 11.5px; font-weight: 600; line-height: 1.25; white-space: normal; overflow-wrap: anywhere; }
 .side-level-xp { display: inline-flex; align-items: center; gap: 3px; font-size: 10px; font-weight: 700; color: var(--ink-2); white-space: nowrap; }
 .side-level-next { font-size: 10.5px; color: var(--ink-3); }
 .app-main { margin-left: 252px; min-height: 100vh; display: flex; flex-direction: column; }
@@ -150,7 +150,7 @@ html[data-theme="midnight"] .text-danger { color: #ec9a8b !important; }
 .mobile-brand { display: none; align-items: center; gap: 8px; background: none; border: none; padding: 0; }
 .top-pill { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 78%, transparent); color: var(--ink-2); font-size: 12px; font-weight: 600; white-space: nowrap; transition: transform .16s, background .18s, box-shadow .18s; }
 .top-pill:hover { transform: translateY(-1px); color: var(--ink); background: var(--surface); box-shadow: var(--shadow-sm); }
-.theme-pill .icon { color: var(--accent); }
+.theme-pill .icon, .search-pill .icon { color: var(--accent); }
 .streak-pill .icon { color: var(--gold); }
 .xp-pill { background: var(--accent); color: var(--accent-ink); border-color: transparent; box-shadow: 0 8px 18px -10px color-mix(in srgb, var(--accent) 70%, transparent); }
 .xp-pill:hover { background: var(--accent); color: var(--accent-ink); filter: brightness(1.05); }
@@ -368,8 +368,11 @@ html[data-theme="midnight"] .todo-check.done { color: var(--accent-ink); }
    OVERLAYS: TOAST, XP FLOAT, MODAL BASE, SHEETS
    ============================================================ */
 .toast-root { position: fixed; right: 20px; bottom: 22px; z-index: 10050; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; pointer-events: none; }
-.toast { pointer-events: none; display: flex; align-items: center; gap: 9px; max-width: min(380px, calc(100vw - 32px)); padding: 11px 15px 11px 11px; border-radius: 16px; background: var(--ink); color: var(--bg); font-size: 12.5px; font-weight: 500; line-height: 1.4; box-shadow: 0 18px 36px -16px rgba(20, 12, 6, .55); animation: toastIn .32s var(--ease) both; }
+.toast { pointer-events: auto; display: flex; align-items: center; gap: 9px; max-width: min(380px, calc(100vw - 32px)); padding: 11px 15px 11px 11px; border-radius: 16px; background: var(--ink); color: var(--bg); font-size: 12.5px; font-weight: 500; line-height: 1.4; box-shadow: 0 18px 36px -16px rgba(20, 12, 6, .55); animation: toastIn .32s var(--ease) both; cursor: pointer; }
 .toast.leaving { opacity: 0; transform: translateY(8px); transition: all .3s; }
+.toast-action { flex-shrink: 0; margin-left: 2px; padding: 5px 11px; border-radius: 9px; border: 1px solid color-mix(in srgb, var(--bg) 38%, transparent); background: color-mix(in srgb, var(--bg) 14%, transparent); color: var(--bg); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.toast-action:hover { background: color-mix(in srgb, var(--bg) 26%, transparent); }
+.toast-action:focus-visible { outline: 2px solid color-mix(in srgb, var(--bg) 70%, transparent); outline-offset: 2px; }
 .toast-ico { width: 26px; height: 26px; border-radius: 9px; background: color-mix(in srgb, var(--bg) 16%, transparent); display: grid; place-items: center; flex-shrink: 0; color: var(--bg); }
 .xp-float { position: fixed; z-index: 10040; pointer-events: none; padding: 5px 11px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 700; box-shadow: 0 10px 22px -10px color-mix(in srgb, var(--accent) 75%, transparent); animation: floatUp 1.35s var(--ease) forwards; white-space: nowrap; }
 .confetti-canvas { position: fixed; inset: 0; z-index: 10060; pointer-events: none; width: 100vw; height: 100vh; }
@@ -446,11 +449,15 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
   .hero-art { height: 240px; border-radius: 120px 120px 22px 22px; }
   .two-col { grid-template-columns: 1fr; }
 }
+@media (max-width: 720px) {
+  .topbar .streak-pill, .topbar .xp-pill { display: none; }
+}
 @media (max-width: 600px) {
   .hide-sm { display: none !important; }
   .topbar { gap: 8px; padding: 0 14px; }
   .topbar-actions { gap: 5px; }
   .top-pill { padding: 0 9px; height: 32px; font-size: 11px; }
+  .search-pill { width: 32px; padding: 0; justify-content: center; }
   .top-add { width: 34px; height: 34px; padding: 0; justify-content: center; }
   .avatar { width: 34px; height: 34px; }
   .view-wrap { padding: 16px 14px 104px; }

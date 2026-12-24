@@ -6,7 +6,8 @@
 .example-chip:hover { border-style: solid; border-color: var(--accent); color: var(--ink); background: var(--accent-soft); }
 
 .choice-grid.icons { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
-.icon-choice input, .color-choice input, .cat-choice input { position: absolute; opacity: 0; pointer-events: none; }
+.icon-choice, .color-choice, .cat-choice { position: relative; }
+.icon-choice input, .color-choice input, .cat-choice input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
 .icon-choice span { width: 100%; aspect-ratio: 1; display: grid; place-items: center; border-radius: 12px; border: 1.5px solid var(--line); background: var(--surface-2); color: var(--ink-2); cursor: pointer; transition: all .16s; }
 .icon-choice input:checked + span { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
 .color-row { display: flex; flex-wrap: wrap; gap: 7px; padding: 3px 0; }
@@ -138,6 +139,54 @@
 .reset-modal textarea.modal-input:focus { border-color: var(--accent); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); outline: none; }
 .confirm-modal { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 4px 2px 0; }
 .confirm-ico { width: 48px; height: 48px; border-radius: 16px; background: var(--accent-soft); color: var(--accent); display: grid; place-items: center; margin-bottom: 4px; }
+
+/* Search dialog */
+.search-field { position: relative; }
+.search-field-ico { position: absolute; left: 15px; top: 50%; transform: translateY(-50%); color: var(--ink-3); pointer-events: none; display: flex; }
+.search-field .search-input { padding-left: 42px; }
+.search-input::-webkit-search-cancel-button { cursor: pointer; }
+.search-results { display: flex; flex-direction: column; gap: 12px; min-height: 92px; max-height: min(46vh, 380px); overflow-y: auto; padding-right: 2px; }
+.search-hint, .search-empty { padding: 16px 12px; text-align: center; color: var(--ink-2); font-size: 12.5px; line-height: 1.55; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.search-hint p, .search-empty p { margin: 0; max-width: 380px; }
+.search-hint-ico { color: var(--ink-3); display: flex; margin-bottom: 2px; }
+.search-hint-title { font-weight: 600; color: var(--ink) !important; font-size: 13px; }
+.search-empty .icon { color: var(--ink-3); }
+.search-group { display: flex; flex-direction: column; gap: 4px; }
+.search-group-label { display: flex; align-items: center; gap: 6px; font-size: 9.5px; text-transform: uppercase; letter-spacing: .11em; font-weight: 700; color: var(--ink-3); padding: 2px 4px; }
+.search-count { margin-left: auto; font-weight: 600; letter-spacing: .02em; font-size: 10px; }
+.search-group-items { display: flex; flex-direction: column; gap: 3px; }
+.search-result { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 8px 10px; border-radius: 12px; border: 1px solid transparent; background: transparent; color: var(--ink); transition: background .15s, border-color .15s; }
+.search-result:hover, .search-result:focus-visible { background: var(--surface-2); border-color: var(--line); outline: none; }
+.search-result-ico { width: 30px; height: 30px; border-radius: 10px; background: var(--surface-2); color: var(--accent); display: grid; place-items: center; flex-shrink: 0; }
+.search-result-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.search-result-main strong { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.search-result-main small { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.search-result-arrow { color: var(--ink-3); flex-shrink: 0; }
+.search-actions { margin-top: 2px; }
+.search-actions .btn:disabled { opacity: .45; cursor: not-allowed; }
+@media (max-width: 480px) {
+  .search-actions .push-left { display: none; }
+  .search-actions { gap: 6px; }
+  .search-actions .btn { flex: 1; justify-content: center; padding-left: 8px; padding-right: 8px; }
+}
+@media (max-height: 560px) {
+  .modal-card.search-modal { padding: 16px 22px; }
+  .search-modal .modal-head { margin-bottom: 8px; }
+  .search-modal .modal-head .eyebrow { display: none; }
+  .search-modal .modal-head h2 { font-size: 26px; margin: 0 0 3px; }
+  .search-modal .modal-head p { font-size: 11.5px; line-height: 1.4; margin: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .search-modal .modal-form { gap: 8px; }
+  .search-modal .search-input { padding-top: 9px; padding-bottom: 9px; padding-left: 38px; border-radius: 13px; font-size: 14px; }
+  .search-modal .search-field-ico { left: 13px; }
+  .search-modal .search-results { max-height: 24vh; min-height: 46px; gap: 6px; }
+  .search-modal .search-hint, .search-modal .search-empty { padding: 6px 8px; font-size: 11.5px; gap: 3px; }
+  .search-modal .search-hint-ico, .search-modal .search-empty > .icon { display: none; }
+  .search-modal .search-result { padding: 5px 8px; }
+  .search-modal .search-result-ico { width: 26px; height: 26px; border-radius: 8px; }
+  .search-modal .modal-actions { margin-top: 0; }
+  .search-modal .search-actions { gap: 6px; }
+  .search-modal .search-actions .btn { padding-top: 7px; padding-bottom: 7px; }
+}
 .confirm-ico.danger { background: color-mix(in srgb, var(--rose) 14%, transparent); color: color-mix(in srgb, var(--rose) 78%, var(--ink)); }
 .confirm-modal h2 { font-family: var(--font-serif); font-weight: 400; font-size: 30px; line-height: 1.05; }
 .confirm-modal p { font-size: 12.5px; color: var(--ink-2); line-height: 1.55; max-width: 330px; }

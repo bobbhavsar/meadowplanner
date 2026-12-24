@@ -33,7 +33,8 @@
 .trend-dot.today { box-shadow: 0 0 0 2px var(--accent); }
 .journal-history { display: flex; flex-direction: column; gap: 10px; }
 .journal-history .section-head { margin-top: 2px; }
-.journal-entry { background: color-mix(in srgb, var(--surface) 88%, transparent); border: 1px solid var(--line); border-radius: 20px; padding: 16px 18px; display: flex; flex-direction: column; gap: 7px; box-shadow: var(--shadow-sm); }
+.journal-entry { background: color-mix(in srgb, var(--surface) 88%, transparent); border: 1px solid var(--line); border-radius: 20px; padding: 16px 18px; display: flex; flex-direction: column; gap: 7px; box-shadow: var(--shadow-sm); transition: border-color .25s, box-shadow .25s; }
+.journal-entry.search-hit { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-sm); }
 .je-head { display: flex; align-items: center; gap: 9px; }
 .je-mood { width: 36px; height: 36px; border-radius: 12px; background: color-mix(in srgb, var(--mood) 14%, transparent); color: var(--mood); display: grid; place-items: center; flex-shrink: 0; }
 .je-date { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -99,6 +100,9 @@
 .budget-sub { font-size: 13px; color: var(--ink-2); margin-bottom: 14px; line-height: 1.5; }
 .budget-sub strong { color: var(--ink); font-weight: 600; }
 .budget-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 11px; font-size: 11.5px; color: var(--ink-3); flex-wrap: wrap; }
+.budget-a-day { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; font-size: 12px; color: var(--ink-2); }
+.budget-a-day .icon { color: var(--sage); flex-shrink: 0; }
+.budget-a-day strong { color: var(--ink); font-weight: 600; }
 .budget-ring-wrap { display: flex; flex-direction: column; align-items: center; gap: 7px; flex-shrink: 0; }
 .budget-ring-wrap small { font-size: 10.5px; color: var(--ink-3); font-weight: 500; }
 .budget-donut { width: 144px; height: 144px; border-radius: 50%; background: conic-gradient(var(--accent) calc(var(--used) * 1%), color-mix(in srgb, var(--ink) 8%, transparent) 0); display: grid; place-items: center; position: relative; box-shadow: 0 14px 28px -20px color-mix(in srgb, var(--accent) 60%, transparent); }

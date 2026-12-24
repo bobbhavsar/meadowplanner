@@ -2,16 +2,66 @@
   "name": "Meadow — calm life planner",
   "short_name": "Meadow",
   "description": "Your whole life, gently tended. Habits, gym, study, calendar, to-dos, goals, journal, books and money in one calm place.",
+  "id": "./",
   "start_url": "./",
+  "scope": "./",
   "display": "standalone",
+  "shortcuts": [
+    {
+      "name": "Quick add",
+      "short_name": "Quick add",
+      "description": "Capture a to-do or event in seconds",
+      "url": "./?action=quick-add",
+      "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Focus room",
+      "short_name": "Focus",
+      "description": "Start a focus session with calm sound",
+      "url": "./?action=focus",
+      "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Ask Jarvis",
+      "short_name": "Jarvis",
+      "description": "Ask Meadow's assistant to add or find things",
+      "url": "./?action=jarvis",
+      "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Insights",
+      "short_name": "Insights",
+      "description": "See your week in habits, focus, mood and more",
+      "url": "./?action=insights",
+      "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
   "background_color": "#f5eee4",
   "theme_color": "#b6603b",
   "icons": [
     {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
       "src": "assets/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     }
   ]
 }

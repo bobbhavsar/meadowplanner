@@ -20,6 +20,9 @@ const ICON_PATHS = {
   journal: '<path d="M4.5 19.5 5.5 15 16 4.5a2.1 2.1 0 0 1 3 3L8.5 18l-4 1.5Z"/><path d="m14 6.5 3.5 3.5"/>',
   books: '<path d="M4.5 5.5A2.5 2.5 0 0 1 7 3h12.5v15.5H7a2.5 2.5 0 0 0 0 5h12.5"/><path d="M4.5 5.5v15.5"/>',
   money: '<path d="M3.5 7.5A2.5 2.5 0 0 1 6 5h12.5A2 2 0 0 1 20.5 7v1.5"/><rect x="3.5" y="7.5" width="17" height="12" rx="3"/><path d="M16 13.5h.01"/><path d="M3.5 10.5h17"/>',
+  receipt: '<path d="M6 3.5h12v17l-2.2-1.4-2.2 1.4-2.2-1.3-2.2 1.4L6 20.5v-17Z"/><path d="M9 8h6M9 12h6M9 16h4"/>',
+  chart: '<path d="M4 4v16h16"/><path d="M8 16v-5M12.5 16V8M17 16v-8"/>',
+  wallet: '<path d="M4.5 7A2.5 2.5 0 0 1 7 4.5h10a2 2 0 0 1 2 2V8"/><rect x="3.5" y="8" width="17" height="11.5" rx="3"/><path d="M15.5 13.75h2"/><circle cx="14.2" cy="13.75" r=".8" fill="currentColor" stroke="none"/>',
   notes: '<path d="M5 4.5h14a1.5 1.5 0 0 1 1.5 1.5v9.5L15 21H5a1.5 1.5 0 0 1-1.5-1.5V6A1.5 1.5 0 0 1 5 4.5Z"/><path d="M15 21v-4.5a1 1 0 0 1 1-1h4.5"/><path d="M8 9.5h7M8 13h4.5"/>',
   settings: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -77,7 +80,8 @@ const ICON_PATHS = {
   send: '<path d="M4 12 20 4.5 13.5 20l-2-6-7.5-2Z"/><path d="m11.5 14 3.5-3.5"/>',
   volume: '<path d="M4.5 9.5h3l4-3.5v12l-4-3.5h-3v-5Z"/><path d="M15 9.5a3.5 3.5 0 0 1 0 5M17.5 7a7 7 0 0 1 0 10"/>',
   volumeOff: '<path d="M4.5 9.5h3l4-3.5v12l-4-3.5h-3v-5Z"/><path d="m15.5 9.5 5 5M20.5 9.5l-5 5"/>',
-  undo: '<path d="M4 9.5h9a5.5 5.5 0 0 1 0 11H8"/><path d="M7.5 5.5 4 9.5l3.5 4"/>'
+  undo: '<path d="M4 9.5h9a5.5 5.5 0 0 1 0 11H8"/><path d="M7.5 5.5 4 9.5l3.5 4"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>'
 };
 
 export function icon(name, cls = '') {
@@ -588,6 +592,56 @@ export function monthExpenses(expenses, key) {
   return (expenses || []).filter((e) => String(e.date || '').startsWith(key));
 }
 
+/** Monthly total of all bills on the list. */
+export function billsTotal(bills) {
+  return (bills || []).reduce((n, b) => n + Math.max(0, Number(b?.amount) || 0), 0);
+}
+
+/** Where a monthly bill stands this month: paid, or how many days until its due day. */
+export function billDueInfo(bill, now = new Date()) {
+  const year = now.getFullYear(), monthIndex = now.getMonth();
+  const dim = daysInMonth(year, monthIndex);
+  const day = clamp(Math.round(Number(bill?.dueDay) || 1), 1, dim);
+  const cur = monthKey(now);
+  const paid = !!(bill?.paid && typeof bill.paid === 'object' && bill.paid[cur]);
+  return { paid, day, diff: day - now.getDate(), dueKey: dateKey(new Date(year, monthIndex, day, 12)), month: cur };
+}
+
+/** Spending forecast for a month: pace so far, projected month-end total,
+ *  the same point last month, and budget comparison. */
+export function monthSpendingForecast(expenses, month = monthKey(new Date()), budget = 0, now = new Date()) {
+  const [y, m] = String(month || '').split('-').map(Number);
+  const year = y || now.getFullYear();
+  const monthIndex = (m || now.getMonth() + 1) - 1;
+  const dim = daysInMonth(year, monthIndex);
+  const key = `${year}-${pad2(monthIndex + 1)}`;
+  const currentKey = monthKey(now);
+  const isCurrent = key === currentKey;
+  const totalOf = (list) => round(list.reduce((n, e) => n + (Number(e.amount) || 0), 0), 2);
+  const list = monthExpenses(expenses, key);
+  const spent = totalOf(list);
+  const daysElapsed = isCurrent ? Math.min(dim, Math.max(1, now.getDate())) : dim;
+  const avgPerDay = round(spent / daysElapsed, 2);
+  const projected = isCurrent ? round(spent + avgPerDay * (dim - daysElapsed), 2) : spent;
+  const budgetNum = Math.max(0, Number(budget) || 0);
+  const prevDate = new Date(year, monthIndex - 1, 1, 12);
+  const prevKey = `${prevDate.getFullYear()}-${pad2(prevDate.getMonth() + 1)}`;
+  const prevList = monthExpenses(expenses, prevKey);
+  const prevFull = totalOf(prevList);
+  const prevDim = daysInMonth(prevDate.getFullYear(), prevDate.getMonth());
+  const samePointDay = Math.min(daysElapsed, prevDim);
+  const prevSamePoint = totalOf(prevList.filter((e) => Number(String(e.date || '').slice(8, 10)) <= samePointDay));
+  const prevDelta = round(spent - prevSamePoint, 2);
+  return {
+    month: key, isCurrent, spent, projected, avgPerDay, daysElapsed, daysInMonth: dim,
+    daysLeft: Math.max(0, dim - daysElapsed), budget: budgetNum, remaining: round(budgetNum - spent, 2),
+    projectedDelta: round(projected - budgetNum, 2), overBudget: budgetNum > 0 && projected > budgetNum,
+    prevKey, prevFull, prevSamePoint, prevDelta,
+    prevPct: prevSamePoint > 0 ? Math.round((prevDelta / prevSamePoint) * 100) : null,
+    monthEnd: dateKey(new Date(year, monthIndex, dim, 12))
+  };
+}
+
 export function daysUntil(key) {
   if (!key) return null;
   return diffDays(key, todayKey());
@@ -658,10 +712,10 @@ export function createBlankState(profileOverrides = {}) {
     freeDays: 0,
     coveredDates: [],
     tasks: [], events: [], habits: [], workouts: [], studySessions: [], decks: [], goals: [],
-    journal: [], books: [], booksPagesLog: {}, expenses: [], notes: [], resets: [],
+    journal: [], books: [], booksPagesLog: {}, expenses: [], bills: [], notes: [], resets: [],
     tombstones: {},
     wellness: { water: {}, sleep: {}, breathing: {} },
-    focusTimer: { mode: 'focus', durations: { focus: 25, deep: 50, break: 5, custom: 30 }, running: false, endsAt: null, remainingSec: 25 * 60, subject: 'Biology', sessionStart: null, timerId: null, countUp: false, elapsedSec: 0 },
+    focusTimer: { mode: 'focus', durations: { focus: 25, deep: 50, break: 5, custom: 30 }, running: false, endsAt: null, remainingSec: 25 * 60, subject: 'Biology', sessionStart: null, timerId: null, countUp: false, elapsedSec: 0, taskId: null },
     lastBackupAt: null
   };
 }
@@ -719,10 +773,10 @@ export function createSeedState() {
   for (const h of habits) for (const k of Object.keys(h.completions || {})) xpLog[`habit:${h.id}:${k}`] = xpLog[`habit:${h.id}:${k}`] || 10;
 
   const tasks = [
-    { id: 't-review', title: 'Review cell signaling notes', due: today, time: '16:00', category: 'study', priority: 'high', notes: 'Focus on G-protein coupled receptors and second messengers.', done: false, createdAt: add(-1) },
-    { id: 't-legs', title: 'Leg day — lower body strength', due: today, time: '17:30', category: 'gym', priority: 'medium', notes: 'Back squat, Romanian deadlift, walking lunges.', done: false, createdAt: add(-1) },
+    { id: 't-review', title: 'Review cell signaling notes', due: today, time: '16:00', category: 'study', priority: 'high', notes: 'Focus on G-protein coupled receptors and second messengers.', done: false, createdAt: add(-1), top3Date: today },
+    { id: 't-legs', title: 'Leg day — lower body strength', due: today, time: '17:30', category: 'gym', priority: 'medium', notes: 'Back squat, Romanian deadlift, walking lunges.', done: false, createdAt: add(-1), top3Date: today },
     { id: 't-email', title: 'Email professor about lab shift', due: today, time: '11:00', category: 'admin', priority: 'medium', notes: '', done: true, createdAt: add(-1), completedAt: Date.now() - 3600000 },
-    { id: 't-read', title: 'Read 20 pages of The Overstory', due: today, time: '', category: 'personal', priority: 'low', notes: '', done: false, createdAt: add(-1) },
+    { id: 't-read', title: 'Read 20 pages of The Overstory', due: today, time: '', category: 'personal', priority: 'low', notes: '', done: false, createdAt: add(-1), top3Date: today },
     { id: 't-ochem', title: 'Organic chemistry problem set', due: add(1), time: '15:00', category: 'study', priority: 'high', notes: 'Questions 1–6. Show every mechanism step.', done: false, createdAt: add(-1) },
     { id: 't-call', title: 'Call Grandma', due: add(1), time: '19:00', category: 'personal', priority: 'medium', notes: '', done: false, createdAt: add(-1) },
     { id: 't-meal', title: 'Meal prep for the week', due: add(2), time: '', category: 'health', priority: 'medium', notes: 'Lentil soup, roasted veg, overnight oats.', done: false, createdAt: add(-2) },
@@ -852,6 +906,13 @@ export function createSeedState() {
     { id: 'x-9', title: 'New pillowcases', amount: 28, category: 'home', date: monthDate(12) }
   ];
 
+  const dim = daysInMonth(now.getFullYear(), now.getMonth());
+  const bills = [
+    { id: 'bill-phone', name: 'Phone plan', amount: 38, dueDay: Math.min(dim, now.getDate() + 2), category: 'bills', notes: 'Auto-pays from checking', paid: {}, createdAt: add(-30), updatedAt: add(-30) },
+    { id: 'bill-music', name: 'Music subscription', amount: 11.99, dueDay: Math.min(dim, now.getDate() + 6), category: 'fun', notes: '', paid: {}, createdAt: add(-30), updatedAt: add(-30) },
+    { id: 'bill-gym', name: 'Gym membership', amount: 32, dueDay: Math.max(1, now.getDate() - 4), category: 'wellness', notes: '', paid: { [monthKey(now)]: Date.now() - 86400000 }, createdAt: add(-30), updatedAt: add(-30) }
+  ];
+
   const notes = [
     { id: 'n-1', title: 'Small joys to remember', body: '• The first sip of coffee before anyone else is awake\n• Finding a song that fits the walk home\n• Fresh sheets after a long week\n• When the library is quiet enough to hear the clock', color: '#f6ead6', pinned: true, createdAt: add(-6), updatedAt: add(-2) },
     { id: 'n-2', title: 'Gift ideas', body: 'Mom — gardening gloves + a nice trowel\nSam — that ceramic mug from the market\nPriya — silk hair scarf, maybe sage green\nJordan — a good notebook for the trip', color: '#e9efe0', pinned: false, createdAt: add(-4), updatedAt: add(-4) },
@@ -868,7 +929,7 @@ export function createSeedState() {
     activeDayCount: activeDays.length,
     freeDays: 1,
     coveredDates: [],
-    tasks, events, habits, workouts, studySessions, decks, goals, journal, books, booksPagesLog, expenses, notes,
+    tasks, events, habits, workouts, studySessions, decks, goals, journal, books, booksPagesLog, expenses, bills, notes,
     wellness: { water: { [today]: 3 }, sleep: { [today]: 7.5 }, breathing: {} }
   };
   return reconcileStreak(state);
@@ -883,21 +944,31 @@ function ensureShape(state) {
   const merged = { ...blank, ...state };
   merged.profile = { ...defaultProfile(), ...(state.profile || {}) };
   for (const key of ['xpLog']) if (!merged[key] || typeof merged[key] !== 'object' || Array.isArray(merged[key])) merged[key] = {};
-  for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'notes', 'resets', 'activeDays', 'coveredDates']) {
+  for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets', 'activeDays', 'coveredDates']) {
     if (!Array.isArray(merged[key])) merged[key] = [];
   }
   if (!merged.booksPagesLog || typeof merged.booksPagesLog !== 'object' || Array.isArray(merged.booksPagesLog)) merged.booksPagesLog = {};
   if (!merged.tombstones || typeof merged.tombstones !== 'object' || Array.isArray(merged.tombstones)) merged.tombstones = {};
   merged.wellness = { water: {}, sleep: {}, breathing: {}, ...(state.wellness || {}) };
+  for (const key of ['water', 'sleep', 'breathing']) {
+    if (!merged.wellness[key] || typeof merged.wellness[key] !== 'object' || Array.isArray(merged.wellness[key])) merged.wellness[key] = {};
+  }
+  if (merged.wellness.updated !== undefined && (!merged.wellness.updated || typeof merged.wellness.updated !== 'object' || Array.isArray(merged.wellness.updated))) delete merged.wellness.updated;
   merged.focusTimer = { ...blank.focusTimer, ...(state.focusTimer || {}) };
   merged.focusTimer.durations = { ...blank.focusTimer.durations, ...(state.focusTimer?.durations || {}) };
   merged.xp = Math.max(0, Math.floor(Number(merged.xp) || 0));
   merged.freeDays = Math.max(0, Math.min(5, Math.floor(Number(merged.freeDays) || 0)));
   merged.activeDayCount = Math.max(merged.activeDays.length, Math.floor(Number(merged.activeDayCount) || 0));
   if (!THEMES.some((t) => t.id === merged.profile.theme)) merged.profile.theme = 'cream';
+  merged.profile.name = typeof merged.profile.name === 'string' ? merged.profile.name.slice(0, 30) : '';
+  if (!['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD'].includes(merged.profile.currency)) merged.profile.currency = 'USD';
+  merged.profile.weightUnit = merged.profile.weightUnit === 'lb' ? 'lb' : 'kg';
+  merged.profile.accent = typeof merged.profile.accent === 'string' && /^#[0-9a-f]{6}$/i.test(merged.profile.accent) ? merged.profile.accent : '';
+  merged.profile.background = typeof merged.profile.background === 'string' ? merged.profile.background : '';
   merged.profile.monthlyBudget = Math.max(0, Number(merged.profile.monthlyBudget) || 0);
   merged.profile.weeklyGymGoal = clamp(Math.floor(Number(merged.profile.weeklyGymGoal) || 4), 1, 14);
   merged.profile.weeklyStudyGoal = clamp(Math.floor(Number(merged.profile.weeklyStudyGoal) || 300), 30, 3000);
+  merged.profile.booksGoal = clamp(Math.floor(Number(merged.profile.booksGoal) || 12), 1, 365);
   merged.version = SCHEMA_VERSION;
   return merged;
 }
@@ -907,7 +978,7 @@ function ensureShape(state) {
    Deleting an item adds a mark in state.tombstones. Sync uses the
    marks to remove the item on other devices instead of bringing it back.
    ============================================================ */
-export const SYNC_ARRAYS = ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'notes', 'resets'];
+export const SYNC_ARRAYS = ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets'];
 
 export function snapshotIds(state) {
   const ids = {};
@@ -961,6 +1032,54 @@ export function recordDeletions(before, state) {
     if (!state.profile) state.profile = {};
     if (!(Number(state.profile.updatedAt) > now)) state.profile.updatedAt = now;
   }
+}
+
+/** Make a restored state (backup import, sample restore, fresh start or Jarvis
+ *  undo) safe for sync. Items that come back get a fresh edit time so an old
+ *  deletion mark cannot remove them again; items that leave get a deletion
+ *  mark so other devices remove them too. */
+export function reconcileRestoredState(current, next, now = Date.now()) {
+  if (!current || !next) return next;
+  const out = JSON.parse(JSON.stringify(next));
+  if (!out.tombstones || typeof out.tombstones !== 'object' || Array.isArray(out.tombstones)) out.tombstones = {};
+  const curIds = snapshotIds(current);
+  const nextIds = snapshotIds(out);
+  const curMarks = current.tombstones && typeof current.tombstones === 'object' ? current.tombstones : {};
+  // Keep deletion marks from both copies so nothing old comes back.
+  for (const [key, ts] of Object.entries(curMarks)) {
+    out.tombstones[key] = Math.max(Number(out.tombstones[key]) || 0, Number(ts) || 0);
+  }
+  // Anything that left the planner is marked as deleted.
+  for (const key of Object.keys(curIds)) {
+    if (!nextIds[key]) out.tombstones[key] = Math.max(Number(out.tombstones[key]) || 0, now);
+  }
+  // Anything that came back is a newer edit, so it outranks an old deletion mark.
+  for (const collection of SYNC_ARRAYS) {
+    for (const item of out[collection] || []) {
+      if (!item || !item.id) continue;
+      const key = `${collection}:${item.id}`;
+      if (curIds[key]) continue;
+      const oldMark = Number(out.tombstones[key]) || 0;
+      item.updatedAt = Math.max(now, oldMark + 1);
+      delete out.tombstones[key];
+    }
+  }
+  // If the restore brings different profile details back (for example after
+  // Jarvis undo), stamp them as a new edit so sync keeps them. If the details
+  // are the same (Start fresh keeps them), keep the newer edit time so an
+  // older cloud copy cannot put old settings back.
+  const curProfile = { ...(current.profile || {}) };
+  const nextProfile = { ...(out.profile || {}) };
+  const curStamp = Number(curProfile.updatedAt) || 0;
+  const nextStamp = Number(nextProfile.updatedAt) || 0;
+  delete curProfile.updatedAt;
+  delete nextProfile.updatedAt;
+  if (JSON.stringify(curProfile) !== JSON.stringify(nextProfile)) {
+    out.profile = { ...(out.profile || {}), updatedAt: now };
+  } else if (curStamp && out.profile && nextStamp < curStamp) {
+    out.profile = { ...out.profile, updatedAt: curStamp };
+  }
+  return out;
 }
 
 export function loadState() {

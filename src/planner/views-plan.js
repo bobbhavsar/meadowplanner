@@ -56,7 +56,7 @@ function renderWeek(state, ui, cursor) {
   const HOUR_START = 7, HOUR_END = 23, ROW_H = 52;
   const totalH = (HOUR_END - HOUR_START) * ROW_H;
   const hours = Array.from({ length: HOUR_END - HOUR_START }, (_, i) => HOUR_START + i);
-  const timedFor = (key) => eventsOn(state, key).filter((e) => e.start && e.end);
+  const timedFor = (key) => eventsOn(state, key).filter((e) => e.start);
   const untimedFor = (key) => eventsOn(state, key).filter((e) => !e.start);
 
   const head = `<div class="wk-row wk-head">
@@ -70,7 +70,7 @@ function renderWeek(state, ui, cursor) {
     }).join('')}
   </div>`;
 
-  const allday = untimedFor(days[0]).length + days.reduce((n, k) => n + untimedFor(k).length, 0) > 0 ? `<div class="wk-row wk-allday">
+  const allday = days.some((k) => untimedFor(k).length) ? `<div class="wk-row wk-allday">
     <div class="wk-gutter"><span>All day</span></div>
     ${days.map((k) => `<div class="wk-allday-cell">${untimedFor(k).map((e) => eventChip(e, true)).join('')}</div>`).join('')}
   </div>` : '';
@@ -178,6 +178,7 @@ function taskRow(t, today) {
   const meta = TASK_CATEGORIES[t.category] || { label: 'Personal', color: '#b96f52' };
   const overdue = !t.done && t.due && t.due < today;
   const dueText = t.due ? (overdue ? `Overdue · ${fmtDate(t.due, { month: 'short', day: 'numeric' })}` : relativeDay(t.due)) : 'Someday';
+  const picked = t.top3Date === today;
   return `<div class="task-item ${t.done ? 'done' : ''}" style="--cat:${meta.color}">
     <button class="todo-check ${t.done ? 'done' : ''}" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="${t.done ? 'Mark not done' : 'Complete'}: ${esc(t.title)}">${icon('check', 'ic-xs')}</button>
     <div class="task-item-main">
@@ -191,8 +192,10 @@ function taskRow(t, today) {
       </span>
     </div>
     <div class="task-item-right">
+      ${(!t.done || picked) ? `<button class="icon-btn sm big3-star ${picked ? 'on' : ''}" data-action="big3-toggle" data-id="${esc(t.id)}" aria-label="${picked ? "Remove from today's Big 3" : "Add to today's Big 3"}" aria-pressed="${picked}" title="${picked ? "In today's Big 3" : "Add to today's Big 3"}">${icon('star', 'ic-sm')}</button>` : ''}
       ${t.priority === 'high' ? '<span class="prio-pill high">High</span>' : t.priority === 'medium' ? '<span class="prio-pill med">Medium</span>' : ''}
       <button class="icon-btn sm" data-action="edit-task" data-id="${esc(t.id)}" aria-label="Edit ${esc(t.title)}">${icon('edit', 'ic-sm')}</button>
+      <button class="icon-btn sm" data-action="delete-task" data-id="${esc(t.id)}" aria-label="Delete ${esc(t.title)}">${icon('trash', 'ic-sm')}</button>
     </div>
   </div>`;
 }

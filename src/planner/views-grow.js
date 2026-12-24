@@ -7,6 +7,7 @@ import {
   computeStreak
 } from './core.js';
 import { pageHead, emptyState, ring, catPill } from './views-core.js';
+import { SOUNDSCAPES, getSoundState } from './focus-sounds.js';
 
 /* ============================================================
    HABITS & WELLNESS
@@ -55,7 +56,11 @@ export function renderHabits(state, ui) {
     </div>`;
   }).join('');
 
-  const glasses = Array.from({ length: waterGoal }, (_, i) => `<button class="glass-btn ${i < water ? 'filled' : ''}" data-action="water-set" data-count="${i + 1}" aria-label="Set water to ${i + 1} glasses" title="${i + 1} glass${i ? 'es' : ''}">${icon('droplet', 'ic-sm')}</button>`).join('');
+  const glasses = Array.from({ length: waterGoal }, (_, i) => {
+    const target = water === i + 1 ? i : i + 1;
+    const targetText = target === 0 ? 'clear water log' : `set water to ${target} glass${target === 1 ? '' : 'es'}`;
+    return `<button class="glass-btn ${i < water ? 'filled' : ''}" data-action="water-set" data-count="${i + 1}" aria-label="Glass ${i + 1} of ${waterGoal}: ${targetText}" title="${targetText}">${icon('droplet', 'ic-sm')}</button>`;
+  }).join('');
 
   return `<div class="view-wrap habits-view">
     ${pageHead('Little things, kept', 'Habits & wellness', 'Come back to yourself a little each day. Miss a day? A saved day off has your back.',
@@ -188,7 +193,7 @@ export function renderGym(state, ui) {
       <section class="card gym-hero-card">
         <div class="gym-hero-copy">
           <span class="eyebrow">This week's movement</span>
-          <h2 class="serif">${pctGoal >= 100 ? 'You moved <em>four for four</em>. Lovely.' : `${ww.length} of ${goal} sessions, <em>gently done</em>.`}</h2>
+          <h2 class="serif">${pctGoal >= 100 ? `Goal met — <em>${ww.length} of ${goal}</em> sessions. Lovely.` : `${ww.length} of ${goal} sessions, <em>gently done</em>.`}</h2>
           <p>${pctGoal >= 100 ? 'Your weekly goal is met. Anything else is a bonus — rest is welcome too.' : 'Consistency is a quiet kind of confidence. One more session is enough; no need to overdo it.'}</p>
           <div class="gym-week-dots">${weekDots}</div>
           <div class="snap-actions"><button class="btn btn-soft btn-sm" data-action="log-workout">${icon('plus', 'ic-xs')} Log a session</button><button class="btn btn-ghost btn-sm" data-action="open-import">${icon('upload', 'ic-xs')} Upload file</button></div>
@@ -198,7 +203,7 @@ export function renderGym(state, ui) {
       <div class="gym-side">
         <section class="card gym-mini"><span class="gym-mini-ico sage">${icon('dumbbell')}</span><div><span class="eyebrow">Volume this week</span><strong>${volumeWeek > 0 ? `${fmtNum(kgToDisplay(volumeWeek, unit))} ${unit}` : '—'}</strong><small>across ${ww.length} session${ww.length === 1 ? '' : 's'}</small></div></section>
         <section class="card gym-mini"><span class="gym-mini-ico terracotta">${icon('clock')}</span><div><span class="eyebrow">Time moved</span><strong>${totalMinutes ? `${fmtNum(Math.round(totalMinutes / 60 * 10) / 10, 1)} hrs` : '—'}</strong><small>${workouts.length} workout${workouts.length === 1 ? '' : 's'} logged</small></div></section>
-        <section class="card gym-mini"><span class="gym-mini-ico gold">${icon('flame')}</span><div><span class="eyebrow">Personal bests</span><strong>${prs.length || '—'}</strong><small>${prs[0] ? `top lift: ${fmtNum(kgToDisplay(prs[0].weight, unit))} ${unit} ${esc(prs[0].name)}` : 'log a weighted set to see yours'}</small></div></section>
+        <section class="card gym-mini"><span class="gym-mini-ico gold">${icon('flame')}</span><div><span class="eyebrow">Personal bests</span><strong>${prs.length || '—'}</strong><small>${prs[0] ? `top lift: ${fmtNum(round(kgToDisplay(prs[0].weight, unit), 1), 1)} ${unit} ${esc(prs[0].name)}` : 'log a weighted set to see yours'}</small></div></section>
       </div>
     </div>
 
@@ -210,7 +215,7 @@ export function renderGym(state, ui) {
       </section>
       <section class="card pr-card">
         <div class="card-head"><div><div class="eyebrow">Your strength shelf</div><h2>Personal bests</h2></div><span class="pr-ico">${icon('trophy')}</span></div>
-        ${prs.length ? `<div class="pr-list">${prs.map((p, i) => `<div class="pr-row"><span class="pr-rank">${i + 1}</span><div class="pr-main"><strong>${esc(p.name)}</strong><span>${p.reps ? `${p.reps} reps · ` : ''}${esc(relativeDay(p.date))}</span></div><span class="pr-weight">${fmtNum(kgToDisplay(p.weight, unit, 1))} <small>${unit}</small></span></div>`).join('')}</div>` : `<div class="pr-empty">${icon('dumbbell')}<p>Log a weighted exercise and your best lifts will gather here.</p></div>`}
+        ${prs.length ? `<div class="pr-list">${prs.map((p, i) => `<div class="pr-row"><span class="pr-rank">${i + 1}</span><div class="pr-main"><strong>${esc(p.name)}</strong><span>${p.reps ? `${p.reps} reps · ` : ''}${esc(relativeDay(p.date))}</span></div><span class="pr-weight">${fmtNum(round(kgToDisplay(p.weight, unit), 1), 1)} <small>${unit}</small></span></div>`).join('')}</div>` : `<div class="pr-empty">${icon('dumbbell')}<p>Log a weighted exercise and your best lifts will gather here.</p></div>`}
       </section>
     </div>
 
@@ -248,6 +253,7 @@ export function formatClock(totalSec) {
 
 export function renderStudy(state, ui) {
   const now = new Date();
+  const today = todayKey();
   const t = state.focusTimer || {};
   const durations = { focus: 25, deep: 50, break: 5, custom: 30, ...(t.durations || {}) };
   const mode = t.mode || 'focus';
@@ -272,6 +278,23 @@ export function renderStudy(state, ui) {
     : countUp
       ? (elapsed > 0 ? 'Paused — finish and log when ready.' : 'No finish line. Stop when you like.')
       : isBreak ? 'Breathe, stretch, look away.' : 'Small block, full attention.';
+  const sound = getSoundState();
+  const taskDueRank = (task) => (!task.due ? 3 : task.due < today ? 0 : task.due === today ? 1 : 2);
+  const openTasks = (state.tasks || []).filter((task) => !task.done).sort((a, b) => (taskDueRank(a) - taskDueRank(b)) || String(a.due || '9999').localeCompare(String(b.due || '9999')) || String(a.time || '99').localeCompare(String(b.time || '99')) || String(a.title || '').localeCompare(String(b.title || ''))).slice(0, 40);
+  const linkedTask = openTasks.find((task) => task.id === t.taskId) || null;
+  const taskLabel = (task) => {
+    const title = String(task.title || 'To-do');
+    const short = title.length > 38 ? `${title.slice(0, 37).trimEnd()}…` : title;
+    return `${short}${task.due === today ? ' · today' : ''}`;
+  };
+  const soundHtml = sound.supported ? `<div class="sound-strip ${sound.playing ? 'playing' : ''}">
+        <span class="sound-label">${icon('wind', 'ic-xs')} <span>Ambient sound</span></span>
+        <div class="sound-chips">${SOUNDSCAPES.map((sc) => {
+          const on = sound.playing && sound.activeId === sc.id;
+          return `<button type="button" class="sound-chip ${on ? 'on' : ''}" data-action="soundscape-toggle" data-sound="${sc.id}" aria-pressed="${on}" title="${esc(sc.hint)}">${icon(sc.icon, 'ic-xs')} ${esc(sc.name)}</button>`;
+        }).join('')}</div>
+        <label class="sound-volume ${sound.volume === 0 ? 'muted' : ''}" title="Sound volume">${icon(sound.volume > 0 ? 'volume' : 'volumeOff', 'ic-xs')}<input id="focus-sound-volume" type="range" min="0" max="100" step="5" value="${sound.volume}" aria-label="Ambient sound volume"></label>
+      </div>` : '';
 
   const deckCards = (state.decks || []).map((d) => {
     const cards = d.cards || [];
@@ -319,7 +342,18 @@ export function renderStudy(state, ui) {
           <button class="btn btn-ghost icon-text" data-action="timer-custom">${icon('timer', 'ic-sm')} Set my time</button>
           <label class="timer-subject"><span class="sr-only">Subject</span>${icon('study', 'ic-xs')}<select id="focus-subject" aria-label="Subject for this focus session">${STUDY_SUBJECTS.map((s) => `<option ${s === (t.subject || 'Biology') ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
         </div>
-        <p class="timer-note">${countUp ? 'Count up as long as you like. Pause, then choose <strong>Finish &amp; log</strong> to save your session (+80 XP) after at least 1 minute.' : isBreak ? 'Breaks do not earn XP — they are their own reward.' : `Finish a focus or deep-work session to earn <strong>+80 XP</strong>. Your timer keeps going while you wander.`}</p>
+        <div class="timer-extras">
+          <label class="focus-task" title="Link a to-do to this focus session">
+            <span class="focus-task-ico">${icon('todo', 'ic-xs')}</span>
+            <span class="sr-only">Task to focus on</span>
+            <select id="focus-task-select" aria-label="Task to focus on">
+              <option value="">Just focus — no task</option>
+              ${openTasks.map((task) => `<option value="${esc(task.id)}" ${linkedTask && task.id === linkedTask.id ? 'selected' : ''}>${esc(taskLabel(task))}</option>`).join('')}
+            </select>
+          </label>
+          ${soundHtml}
+        </div>
+        <p class="timer-note">${countUp ? 'Count up as long as you like. Pause, then choose <strong>Finish &amp; log</strong> to save your session (+80 XP) after at least 1 minute.' : isBreak ? 'Breaks do not earn XP — they are their own reward.' : `Finish a focus or deep-work session to earn <strong>+80 XP</strong>. Your timer keeps going while you wander.`}${linkedTask ? ` <span class="timer-task-note">${icon('target', 'ic-xs')} Linked to “${esc(linkedTask.title)}”.</span>` : ''}</p>
       </section>
 
       <section class="card study-stats-card">
