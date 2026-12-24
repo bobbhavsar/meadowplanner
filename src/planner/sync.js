@@ -256,6 +256,21 @@ export async function verifyCode(email, token) {
   }
 }
 
+/** Start sign-in with a Google account. The page leaves for Google, then
+ *  comes back signed in; startSync picks up the session on return. */
+export async function signInWithGoogle() {
+  if (!status.configured) return { ok: false, message: 'Sync is not set up on this site yet.' };
+  try {
+    const c = await getClient();
+    const redirectTo = location.origin + location.pathname;
+    const { error } = await c.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } });
+    if (error) return { ok: false, message: error.message || 'Could not start Google sign-in.' };
+    return { ok: true };
+  } catch {
+    return { ok: false, message: 'Could not reach sync. Check your connection.' };
+  }
+}
+
 /** Sign out on this device only. Keeps the sync backup so a revert is still possible. */
 export async function signOutSync({ keepBackup = true } = {}) {
   stopTimers();

@@ -19,7 +19,7 @@ import { createJarvis } from './jarvis.js';
 import { openBookReader, isReaderOpen, inspectPdf, isPdfFile, pdfErrorMessage, titleFromPdfFile } from './book-reader.js';
 import { saveBookPdf, deleteBookPdf, clearBookPdfs, pruneBookPdfs, ensurePdfRoom } from './book-storage.js';
 import {
-  startSync, syncStatus, syncNow, sendSignInEmail, verifyCode, signOutSync, turnOffSync,
+  startSync, syncStatus, syncNow, sendSignInEmail, verifyCode, signInWithGoogle, signOutSync, turnOffSync,
   revertLastSync, getSyncBackup, saveSyncBackup, enablePush
 } from './sync.js';
 
@@ -1486,6 +1486,11 @@ const actions = {
       renderApp({ preserveScroll: true });
     }
   }),
+  'sync-google': async () => {
+    ui.syncNotice = '';
+    const res = await signInWithGoogle();
+    if (!res.ok) { ui.syncNotice = res.message; renderApp({ preserveScroll: true }); }
+  },
   'sync-signout': async () => {
     await signOutSync({ keepBackup: true });
     ui.syncDraft = { step: 'email', email: '', code: '' };

@@ -296,7 +296,8 @@ function syncCardHtml(ui) {
         <label class="field span-2"><span>Email for sync</span><input name="email" type="email" maxlength="120" autocomplete="email" placeholder="you@example.com" value="${esc(draft.email)}" required></label>
         <div class="data-actions span-2"><button class="btn btn-primary btn-sm" type="submit">${icon('mail', 'ic-sm')} Email me a sign-in link</button></div>
       </form>
-      <p class="sync-text">Use the same email on your computer and phone. Sync is off until you sign in, and you can turn it off any time.</p>`;
+      <div class="data-actions"><button class="btn btn-soft btn-sm" type="button" data-action="sync-google">${icon('sparkle', 'ic-sm')} Sign in with Google</button></div>
+      <p class="sync-text">Use the same account on your computer and phone. You can use Google, or the email link instead. Sync is off until you sign in, and you can turn it off any time.</p>`;
   }
   return `<section class="card settings-card span-2 sync-card" id="settings-sync">
     <div class="settings-head"><span class="settings-ico">${icon('restart')}</span><div><h2>Sync across devices</h2><p>Keep your computer and phone on the same planner automatically.</p></div></div>
