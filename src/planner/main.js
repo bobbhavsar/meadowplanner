@@ -18,6 +18,10 @@ import { formatClock } from './views-grow.js';
 import { createJarvis } from './jarvis.js';
 import { openBookReader, isReaderOpen, inspectPdf, isPdfFile, pdfErrorMessage, titleFromPdfFile } from './book-reader.js';
 import { saveBookPdf, deleteBookPdf, clearBookPdfs, pruneBookPdfs, ensurePdfRoom } from './book-storage.js';
+import {
+  startSync, syncStatus, syncNow, sendSignInEmail, verifyCode, signOutSync, turnOffSync,
+  revertLastSync, getSyncBackup, saveSyncBackup, enablePush
+} from './sync.js';
 
 /* ============================================================
    STATE + UI
@@ -40,6 +44,7 @@ const freshUi = () => ({
   deckDraft: null, deckEditing: false,
   resetDraft: { step: 0, wentWell: '', canWait: '', next: '' },
   review: null, pendingLevelUp: null, pendingFocusDone: null, newPRs: null, modalTrigger: null,
+  sync: syncStatus(), syncDraft: { step: 'email', email: '', code: '' }, syncNotice: '', syncBackupAvailable: !!getSyncBackup(),
   modal: null
 });
 let ui = freshUi();
@@ -326,6 +331,7 @@ function perform(mutator, opts = {}) {
   reconcileStreak(state);
   const saved = saveState(state);
   if (!saved) toast('Storage is full — try removing a background photo or workout image.', 'info');
+  enablePush();
   if (opts.render !== false) renderApp({ preserveScroll: true });
   if (awarded) floatXp(awarded, opts.anchor || null);
   const newLevel = getLevelInfo(state.xp).index;
@@ -514,10 +520,15 @@ function handleBackupFile(file) {
       const parsed = JSON.parse(String(reader.result || ''));
       const next = importStateFromBackup(parsed);
       if (!next) { toast('That file does not look like a Meadow backup.', 'info'); return; }
+      saveSyncBackup(state);
       state = next;
       saveState(state);
+      enablePush();
+      ui.syncBackupAvailable = true;
       const keepProfile = state.profile;
       ui = freshUi();
+      ui.sync = syncStatus();
+      ui.syncBackupAvailable = !!getSyncBackup();
       ui.journalDraft = null;
       if (jarvis) jarvis.clearHistory();
       renderApp({ scrollTop: true });
@@ -1441,16 +1452,62 @@ const actions = {
   'restore-sample': () => openModal({
     type: 'confirm', icon: 'reset', title: 'Restore the sample week?', text: 'This replaces everything in your planner with the original sample content. Export a backup first if you want to keep your current data.', confirmLabel: 'Restore sample week', danger: true,
     onConfirm: () => {
+      saveSyncBackup(state);
       state = createSeedState(); saveState(state);
+      enablePush();
+      ui.syncBackupAvailable = true;
       clearBookPdfs().catch(() => {});
       const profile = { ...state.profile };
       ui = freshUi(); ui.journalDraft = null;
+      ui.sync = syncStatus();
+      ui.syncBackupAvailable = !!getSyncBackup();
       if (jarvis) jarvis.clearHistory();
       renderApp({ scrollTop: true });
       toast('Sample week restored. Have a wander.', 'leaf');
     }
   }),
-  'start-fresh': () => confirmStartFresh()
+  'start-fresh': () => confirmStartFresh(),
+
+  /* sync */
+  'sync-now': async () => {
+    if (!ui.sync || !ui.sync.signedIn) return;
+    const res = await syncNow();
+    if (res.ok) toast('Synced.', 'restart');
+    else toast(res.error || 'Sync did not finish. Your data is still here.', 'info');
+  },
+  'sync-revert': () => openModal({
+    type: 'confirm', icon: 'reset', title: 'Revert the last sync?',
+    text: 'This puts your planner back to how it was just before the last change came from sync. You can revert this revert if you change your mind.',
+    confirmLabel: 'Revert last sync',
+    onConfirm: async () => {
+      const res = await revertLastSync();
+      ui.syncBackupAvailable = !!getSyncBackup();
+      toast(res.message, res.ok ? 'check' : 'info');
+      renderApp({ preserveScroll: true });
+    }
+  }),
+  'sync-signout': async () => {
+    await signOutSync({ keepBackup: true });
+    ui.syncDraft = { step: 'email', email: '', code: '' };
+    ui.syncNotice = 'Signed out. Sync is paused on this device.';
+    renderApp({ preserveScroll: true });
+  },
+  'sync-off': () => openModal({
+    type: 'confirm', icon: 'phoneOff', title: 'Turn sync off on this device?',
+    text: 'Your planner stays on this device and nothing is deleted from the cloud. You can turn sync back on by signing in again.',
+    confirmLabel: 'Turn sync off',
+    onConfirm: () => {
+      const res = turnOffSync();
+      ui.syncDraft = { step: 'email', email: '', code: '' };
+      ui.syncNotice = res.message;
+      renderApp({ preserveScroll: true });
+    }
+  }),
+  'sync-change-email': () => {
+    ui.syncDraft = { ...(ui.syncDraft || {}), step: 'email', code: '' };
+    ui.syncNotice = '';
+    renderApp({ preserveScroll: true });
+  }
 };
 
 function shiftMoneyMonth(delta) {
@@ -1468,10 +1525,15 @@ function confirmStartFresh() {
       const p = state.profile || {};
       const keep = { name: p.name || '', theme: p.theme || 'cream', accent: p.accent || '', background: p.background || '', currency: p.currency || 'USD', weightUnit: p.weightUnit || 'kg', weeklyGymGoal: p.weeklyGymGoal ?? 4, weeklyStudyGoal: p.weeklyStudyGoal ?? 300, monthlyBudget: p.monthlyBudget ?? 1200, booksGoal: p.booksGoal ?? 12, welcomeDismissed: true };
       stopBreathingRuntime(false);
+      saveSyncBackup(state);
       state = createBlankState(keep);
       saveState(state);
+      enablePush();
+      ui.syncBackupAvailable = true;
       clearBookPdfs().catch(() => {});
       ui = freshUi(); ui.journalDraft = null; ui.view = 'today';
+      ui.sync = syncStatus();
+      ui.syncBackupAvailable = !!getSyncBackup();
       if (jarvis) jarvis.clearHistory();
       renderApp({ scrollTop: true });
       toast('A fresh page. Add your first ritual or to-do whenever you like.', 'leaf');
@@ -1830,6 +1892,25 @@ const forms = {
     perform((s) => { s.profile.monthlyBudget = val; });
     toast(val > 0 ? `Monthly budget set to ${fmtMoney(val, state.profile.currency, 0)}.` : 'Monthly budget cleared.', 'money');
   },
+  'sync-email': async (form) => {
+    const email = String(new FormData(form).get('email') || '').trim().toLowerCase();
+    ui.syncDraft = { step: 'email', email, code: '' };
+    ui.syncNotice = '';
+    const res = await sendSignInEmail(email);
+    if (!res.ok) { ui.syncNotice = res.message; renderApp({ preserveScroll: true }); return; }
+    ui.syncDraft = { step: 'code', email, code: '' };
+    ui.syncNotice = res.message;
+    renderApp({ preserveScroll: true });
+  },
+  'sync-code': async (form) => {
+    const draft = ui.syncDraft || {};
+    const code = String(new FormData(form).get('code') || '').trim();
+    const res = await verifyCode(draft.email, code);
+    if (!res.ok) { ui.syncNotice = res.message; renderApp({ preserveScroll: true }); return; }
+    ui.syncDraft = { step: 'email', email: '', code: '' };
+    ui.syncNotice = res.message;
+    renderApp({ preserveScroll: true });
+  },
   'note-form': (form) => {
     const fd = new FormData(form);
     const title = String(fd.get('title') || '').trim() || 'Untitled note';
@@ -2043,6 +2124,24 @@ function init() {
     }
   });
   pruneBookPdfs(new Set((state.books || []).filter((b) => b.pdf).map((b) => b.id))).catch(() => {});
+  startSync({
+    getState: () => state,
+    onChange: (s) => {
+      ui.sync = s;
+      ui.syncBackupAvailable = !!getSyncBackup();
+      if (ui.view === 'settings' && !ui.modal) renderApp({ preserveScroll: true });
+    },
+    applyRemote: (next) => {
+      state = next;
+      saveState(state);
+      if (!ui.modal) renderApp({ preserveScroll: true });
+      toast('Synced from your other device.', 'restart');
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !ui.sync?.signedIn) return;
+    if (Date.now() - (ui.sync.lastSyncAt || 0) > 25000) syncNow({ silent: true });
+  });
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
@@ -2054,6 +2153,7 @@ window.__meadow = {
   get state() { return state; },
   get ui() { return ui; },
   get jarvis() { return jarvis; },
+  get sync() { return syncStatus(); },
   navigate,
   version: '1.0.0'
 };

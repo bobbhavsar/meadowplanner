@@ -260,6 +260,53 @@ export function renderNotes(state, ui) {
 /* ============================================================
    SETTINGS
    ============================================================ */
+/** Sync card in Settings. Sync is optional and off until you sign in. */
+function syncCardHtml(ui) {
+  const s = ui.sync || { configured: false, signedIn: false, email: '', busy: false, error: '', lastSyncAt: 0 };
+  const draft = ui.syncDraft || { step: 'email', email: '', code: '' };
+  const notice = ui.syncNotice || '';
+  const backup = ui.syncBackupAvailable;
+  const when = s.lastSyncAt ? new Date(s.lastSyncAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+  let body = '';
+  if (!s.configured) {
+    body = `<p class="sync-text">Sync is not turned on for this copy of Meadow yet. To turn it on, add a free Supabase project: run <code>supabase-schema.sql</code>, then save the project URL and public key in <code>sync-config.json</code> beside the app. Until then, use Export everything and Import a backup to move data between devices.</p>`;
+  } else if (s.signedIn) {
+    body = `
+      <div class="sync-on">
+        <span class="sync-dot" aria-hidden="true"></span>
+        <div><strong>Sync is on</strong><span>Signed in as ${esc(s.email || 'your account')}${when ? ` · last synced ${esc(when)}` : ''}</span></div>
+      </div>
+      ${s.error ? `<p class="sync-error" role="alert">${esc(s.error)}</p>` : ''}
+      <div class="data-actions">
+        <button class="btn btn-soft btn-sm" data-action="sync-now" ${s.busy ? 'disabled' : ''}>${icon('restart', 'ic-sm')} ${s.busy ? 'Syncing…' : 'Sync now'}</button>
+        ${backup ? `<button class="btn btn-soft btn-sm" data-action="sync-revert">${icon('reset', 'ic-sm')} Revert last sync</button>` : ''}
+        <button class="btn btn-ghost btn-sm" data-action="sync-signout">${icon('close', 'ic-sm')} Sign out</button>
+        <button class="btn btn-ghost btn-sm danger-text" data-action="sync-off">${icon('phoneOff', 'ic-sm')} Turn sync off</button>
+      </div>
+      <p class="sync-text">Changes save here first, then sync to your other signed-in devices. PDF books stay on this device. Turn sync off any time: your planner stays here and nothing is deleted.</p>`;
+  } else if (draft.step === 'code') {
+    body = `
+      <form data-form="sync-code" class="form-grid" autocomplete="off">
+        <label class="field span-2"><span>Sign-in code</span><input name="code" type="text" inputmode="numeric" maxlength="10" autocomplete="one-time-code" placeholder="6-digit code" value="${esc(draft.code)}" required></label>
+        <p class="sync-text span-2">Sent to ${esc(draft.email)}. Check your email, then type the code or open the link on this device.</p>
+        <div class="data-actions span-2"><button class="btn btn-primary btn-sm" type="submit">Sign in</button><button class="btn btn-ghost btn-sm" type="button" data-action="sync-change-email">Use another email</button></div>
+      </form>`;
+  } else {
+    body = `
+      <form data-form="sync-email" class="form-grid" autocomplete="off">
+        <label class="field span-2"><span>Email for sync</span><input name="email" type="email" maxlength="120" autocomplete="email" placeholder="you@example.com" value="${esc(draft.email)}" required></label>
+        <div class="data-actions span-2"><button class="btn btn-primary btn-sm" type="submit">${icon('mail', 'ic-sm')} Email me a sign-in link</button></div>
+      </form>
+      <p class="sync-text">Use the same email on your computer and phone. Sync is off until you sign in, and you can turn it off any time.</p>`;
+  }
+  return `<section class="card settings-card span-2 sync-card" id="settings-sync">
+    <div class="settings-head"><span class="settings-ico">${icon('restart')}</span><div><h2>Sync across devices</h2><p>Keep your computer and phone on the same planner automatically.</p></div></div>
+    ${notice ? `<p class="sync-notice" role="status">${esc(notice)}</p>` : ''}
+    ${s.error && !s.signedIn ? `<p class="sync-error" role="alert">${esc(s.error)}</p>` : ''}
+    ${body}
+  </section>`;
+}
+
 export function renderSettings(state, ui) {
   const p = state.profile || {};
   const cur = p.currency || 'USD';
@@ -314,6 +361,8 @@ export function renderSettings(state, ui) {
           </div>
         </div>
       </section>
+
+      ${syncCardHtml(ui)}
 
       <section class="card settings-card span-2 data-card">
         <div class="settings-head"><span class="settings-ico">${icon('lock')}</span><div><h2>Your data</h2><p>Everything stays in this browser on this device. No account, no cloud, no peeking.</p></div></div>
