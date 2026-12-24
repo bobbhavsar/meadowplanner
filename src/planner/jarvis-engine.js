@@ -395,6 +395,35 @@ function addOrStartBook(text, { want = false } = {}, state, api) {
   return result(want ? `Added “${title}” to your want-to-read shelf.` : `Added “${title}” to your shelf and marked it as reading.`, { changed: true });
 }
 
+/** The title in “open up the book Plant Bio” / “open my Plant Bio book”; '' for a bare “open the book”, null when it is not a book-open request. */
+function bookOpenTarget(cleaned) {
+  const who = String(cleaned || '');
+  const prefix = '(?:open(?:\\s+up)?|pull\\s+up|bring\\s+up|show(?:\\s+me)?|launch|read)';
+  let m = who.match(new RegExp(`^${prefix}\\s+(?:(?:the|my|a)\\s+)?book(?:\\s+(?:(?:called|titled|named)\\s+)?(.+))?$`, 'i'));
+  if (m) return String(m[1] || '').trim();
+  m = who.match(new RegExp(`^${prefix}\\s+(?!(?:(?:the|my|a)\\s+)?book(?:\\s|$))(?:(?:the|my|a)\\s+)?(.+?)\\s+book$`, 'i'));
+  if (m && !/^(?:the|my|a)$/i.test(String(m[1] || '').trim())) return String(m[1]).trim();
+  return null;
+}
+
+/** Open a book from the shelf: the PDF reader when one is attached, otherwise its details. */
+function openBookByTitle(query, state, api) {
+  const rawTitle = cleanPunct(stripQuotes(String(query || '')));
+  const books = Array.isArray(state.books) ? state.books : [];
+  if (!rawTitle) {
+    if (!books.length) return result('Your bookshelf is empty. Say “start reading Dune” to add a book.');
+    return result(`Which book? You have: ${books.slice(0, 6).map((b) => b.title).join(', ')}${books.length > 6 ? ', and more' : ''}. Say “open the book <title>”.`);
+  }
+  const found = bestMatch(books, rawTitle, (b) => b.title, 0.5);
+  if (!found) return result(`I could not find a book called “${rawTitle}” on your shelf. Say “start reading ${rawTitle}” to add it.`);
+  const book = found.item;
+  let mode = null;
+  if (typeof api.openBook === 'function') mode = api.openBook(book.id);
+  else if (typeof api.navigate === 'function') api.navigate('books');
+  if (mode === 'reader' || (book.pdf && mode !== 'details' && mode !== 'modal')) return result(`Opening “${book.title}” in the reader.`);
+  return result(`Opening “${book.title}” for you.`);
+}
+
 /* ============================================================
    STUDY + WORKOUTS
    ============================================================ */
@@ -1155,6 +1184,7 @@ const HELP_TEXT = [
   '• “add a habit called stretch before bed every day” or “I did my 10-minute walk yesterday”',
   '• “add a goal walk 30 miles this month” or “add 2 workouts to my gym goal” or “complete goal read 12 books”',
   '• “read 20 pages of The Overstory” or “start reading Dune” or “set pages of Dune to 450”',
+  '• “open the book Plant Bio” or “open up the book The Overstory” opens a book (reader for PDFs, or its details)',
   '• “start a 25 minute focus timer on math” or “switch to deep work” or “set timer subject to chemistry”',
   '• “create a deck called Biology” or “add a card to Biology: What is ATP? | Energy currency” or “review Biology”',
   '• “mark call grandma as done” or “reopen call grandma” or “set task call grandma priority high”',
@@ -1170,6 +1200,11 @@ const HELP_TEXT = [
   '• “open web”, “open Schoology”, “open Google Drive”, “open schoology.com”',
   '• “add website Schoology at schoology.com”, “add site notion.so as Notion in study”, “list my websites”, “what study sites do I have?”',
   '• “pin website Google Drive”, “unpin website Google Drive”, “remove website Schoology”',
+  'AI answers and actions (on by default with free, no-key AI; change it in Settings → Jarvis AI):',
+  '• Just ask me anything — “why is the sky blue?”, “explain photosynthesis simply”, “make me a 3-step study plan” — or start with “ask ai …”',
+  '• I can also act on requests in your own words: the AI picks a Jarvis command and I run it safely here. Try “could you pull up the book Plant Bio for me?” or “ask ai to add a task to revise biology tomorrow at 5pm”. Say “undo” to reverse a change',
+  '• Free AI needs no key and tries several free services in turn, so it answers much more often than once a minute. You can also add your own free Google Gemini, Groq or OpenRouter key in Settings → Jarvis AI, or turn AI off',
+  '• Planner commands always run locally and never use the AI. “help with ai” shows examples',
   'More commands:',
   '• “brief me”, “what should I do next?”, “wrap up my day”, “how busy is my week?”, “how many days until Friday?”',
   '• “raise priority of Call Grandma”, “duplicate task …”, “complete all tasks due today”, “focus on task …”',
@@ -1202,7 +1237,7 @@ function findGoal(query, state) {
 
 const VIEW_TARGETS = {
   today: 'today', home: 'today', dashboard: 'today', calendar: 'calendar', schedule: 'calendar',
-  'to-do': 'todos', todo: 'todos', todos: 'todos', task: 'todos', tasks: 'todos',
+  'to-do': 'todos', 'to-dos': 'todos', 'to dos': 'todos', todo: 'todos', todos: 'todos', task: 'todos', tasks: 'todos',
   goal: 'goals', goals: 'goals', habit: 'habits', habits: 'habits', wellness: 'habits', 'habits & wellness': 'habits', 'habits and wellness': 'habits', 'habits wellness': 'habits',
   gym: 'gym', workout: 'gym', workouts: 'gym', study: 'study', focus: 'study', 'focus room': 'study',
   journal: 'journal', books: 'books', reading: 'books', money: 'money', budget: 'money', expenses: 'money',
@@ -1949,6 +1984,12 @@ export function processAssistantText(rawInput, options = {}) {
     }
   }
 
+  // Open a book from the shelf: “open up the book Plant Bio”, “open my Plant Bio book”, “open the book”.
+  {
+    const bookTarget = bookOpenTarget(cleaned);
+    if (bookTarget !== null) return openBookByTitle(bookTarget, state, api);
+  }
+
   // Navigation
   if ((m = cleaned.match(/^(?:open|go to|goto|take me to|switch to|view|navigate to)\s+(.+)$/i))
     || (m = cleaned.match(/^show\s+(?:me\s+)?(?:the\s+|my\s+)?(calendar|study|gym|money|journal|books|notes|goals|habits(?:\s*(?:&|and)\s*wellness)?|web|settings|today|home|dashboard|garden|trophies)(?:\s+(?:page|view|section))?$/i))) {
@@ -1977,6 +2018,10 @@ export function processAssistantText(rawInput, options = {}) {
   {
     const skillQuery = handleSkillQuery(cleaned, lower, state, api);
     if (skillQuery) return skillQuery;
+  }
+  // Free-form “help me …”, “can you help …” and unknown help topics: hand them to the AI.
+  if (/^(?:help(?:\s+me)?|can\s+you\s+help(?:\s+me)?|could\s+you\s+help(?:\s+me)?|assist(?:\s+me)?|guide\s+me)\b/i.test(lower)) {
+    return result('I can help with that when Jarvis AI is on. For planner commands, say “help” or “help with <topic>”.', { understood: false });
   }
   if (/^(?:what(?:'s| is) overdue|what(?: are)? (?:my )?overdue|overdue (?:tasks|to-?dos?|todos)|show (?:me )?(?:my )?overdue(?: tasks| to-?dos?)?|any overdue)\??$/.test(lower)) return queryOverdue(state);
   if (/^(?:what did i (?:finish|complete|check off|get done)(?: today)?|what(?:'s| is) (?:done|completed|finished)(?: today)?|(?:show|list)(?: me)? (?:my |the )?(?:completed|finished|done) (?:tasks|to-?dos?|todos)|completed tasks|done tasks|finished tasks)\??$/.test(lower)) return queryCompletedTasks(state);

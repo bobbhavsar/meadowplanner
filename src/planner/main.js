@@ -25,6 +25,7 @@ import { makeWeekCardPreview } from './insights.js';
 import { SOUNDSCAPES, getSoundState, toggleSoundscape, setSoundscapeVolume, pauseSoundscapeForPage, resumeSoundscapeForPage } from './focus-sounds.js';
 import { formatClock } from './views-grow.js';
 import { createJarvis } from './jarvis.js';
+import { AI_PROVIDERS, normalizeAiConfig, saveAiConfig, askJarvisAi, aiStatus } from './jarvis-ai.js';
 import { mountHeroArt } from './hero-art.js';
 import { dailyScore } from './score.js';
 import { openBookReader, isReaderOpen, inspectPdf, isPdfFile, pdfErrorMessage, titleFromPdfFile } from './book-reader.js';
@@ -1335,6 +1336,57 @@ function applyTodayHidden(nextHidden, message, toastIcon) {
   if (message) toast(message, toastIcon);
 }
 
+/* ============================================================
+   JARVIS AI SETTINGS
+   ============================================================ */
+function readAiForm(form) {
+  const fd = new FormData(form);
+  return normalizeAiConfig({
+    provider: String(fd.get('provider') || 'free'),
+    apiKey: String(fd.get('apiKey') || ''),
+    model: String(fd.get('model') || ''),
+    includePlanner: fd.get('includePlanner') === 'on'
+  });
+}
+function applyAiConfig(cfg, { rerender = true } = {}) {
+  const saved = saveAiConfig(cfg);
+  const pill = document.querySelector('#settings-jarvis-ai [data-ai-status]');
+  if (pill) pill.textContent = aiStatus(saved).text;
+  if (jarvis && typeof jarvis.refreshAiUi === 'function') jarvis.refreshAiUi();
+  if (rerender) renderApp({ preserveScroll: true });
+  return saved;
+}
+function syncAiProviderFields(form) {
+  if (!form) return;
+  const providerId = String(form.querySelector('[name="provider"]')?.value || 'off');
+  const p = AI_PROVIDERS[providerId] || null;
+  const keyField = form.querySelector('[data-ai-field="key"]');
+  const modelField = form.querySelector('[data-ai-field="model"]');
+  const keyInput = form.querySelector('[name="apiKey"]');
+  const modelInput = form.querySelector('[name="model"]');
+  const note = form.querySelector('[data-ai-note]');
+  const link = form.querySelector('[data-ai-key-link]');
+  const linkLabel = form.querySelector('[data-ai-key-link-label]');
+  if (keyField) keyField.hidden = !p || !p.needsKey;
+  if (modelField) modelField.hidden = !p || !p.needsKey;
+  if (keyInput) keyInput.placeholder = p && p.needsKey ? `Paste your free ${p.short} key` : 'No key needed';
+  if (modelInput) {
+    if (!p || !p.needsKey) { modelInput.placeholder = ''; modelInput.value = ''; }
+    else {
+      const cur = modelInput.value.trim();
+      const isKnownDefault = Object.values(AI_PROVIDERS).some((x) => x.model === cur);
+      modelInput.placeholder = p.model;
+      if (!cur || isKnownDefault) modelInput.value = p.model;
+    }
+  }
+  if (note) note.textContent = p ? p.note : 'Jarvis still runs every planner command. Free-form questions get the local reply instead of AI answers.';
+  if (link) {
+    link.hidden = !(p && p.keyUrl);
+    if (p && p.keyUrl) link.href = p.keyUrl;
+  }
+  if (linkLabel) linkLabel.textContent = p && p.keyUrl ? `Get a free ${p.short} key` : '';
+}
+
 const actions = {
   nav: (d) => navigate(d.view),
   'close-modal': () => closeModal(),
@@ -1997,6 +2049,32 @@ const actions = {
   },
   'bg-upload': () => document.getElementById('bg-file-input')?.click(),
   'bg-remove': () => { state.profile.background = ''; state.profile.updatedAt = Date.now(); commitLocal(); renderApp({ preserveScroll: true }); toast('Background photo removed.', 'image'); },
+  'jarvis-ai-test': async (d, btn) => {
+    const form = document.querySelector('#settings-jarvis-ai form');
+    if (!form) return;
+    const cfg = applyAiConfig(readAiForm(form), { rerender: false });
+    const info = aiStatus(cfg);
+    if (cfg.provider === 'off') { toast('AI answers are off. Pick an AI service first.', 'info'); return; }
+    if (!info.ready) { toast(`Add your free ${AI_PROVIDERS[cfg.provider].short} API key first, then test again.`, 'lock'); return; }
+    const original = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.textContent = 'Testing…'; }
+    toast('Testing Jarvis AI…', 'sparkle');
+    let out;
+    try {
+      out = await askJarvisAi({ text: 'Reply with exactly: Ready', state, config: cfg, timeoutMs: 20000 });
+    } catch {
+      out = { ok: false, error: 'The AI test did not work. Please try again.' };
+    }
+    if (btn) { btn.disabled = false; if (btn.isConnected) btn.innerHTML = original; }
+    if (out.ok) {
+      const raw = out.mode === 'commands' ? (out.commands || []).join('; ') : String(out.text || '');
+      const shown = raw.length > 80 ? `${raw.slice(0, 80)}…` : raw;
+      if (shown) toast(`AI replied: “${shown}”`, 'sparkle');
+      else toast('The AI answered, but the reply was empty. Try Test AI again.', 'info');
+    } else {
+      toast(out.error || 'The AI test did not work. Please try again.', 'info');
+    }
+  },
   'export-data': () => {
     const payload = { app: 'meadow', version: 1, exportedAt: new Date().toISOString(), state };
     downloadBlob(JSON.stringify(payload, null, 2), 'application/json', `meadow-backup-${todayKey()}.json`);
@@ -2616,6 +2694,13 @@ const forms = {
     }, { active: true, xp: 40, key: `reset:${now}`, anchor: anchorRect(document.getElementById('topbar-xp')) });
     toast('Weekly reset saved — a little more clarity for the week ahead.', 'reset');
   },
+  'jarvis-ai': (form) => {
+    const cfg = applyAiConfig(readAiForm(form));
+    const info = aiStatus(cfg);
+    if (cfg.provider === 'off') toast('AI answers are off. Jarvis still runs every planner command.', 'sparkle');
+    else if (info.ready) toast(`Jarvis AI is on with ${AI_PROVIDERS[cfg.provider].name}.`, 'sparkle');
+    else toast(`Saved. Add your free ${AI_PROVIDERS[cfg.provider].short} API key to switch AI answers on.`, 'lock');
+  },
   'settings-profile': (form) => {
     const name = String(new FormData(form).get('name') || '').trim().slice(0, 30);
     state.profile.name = name; state.profile.updatedAt = Date.now(); commitLocal(); renderApp({ preserveScroll: true });
@@ -2695,6 +2780,7 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const t = e.target;
   if (!t) return;
+  if (t.closest?.('[data-jarvis-ai-provider]')) { syncAiProviderFields(t.closest('form')); return; }
   if (t.id === 'import-file-input') { handleImportFile(t.files?.[0]); t.value = ''; return; }
   if (t.id === 'ics-file-input') { const file = t.files?.[0] || null; t.value = ''; handleIcsFile(file); return; }
   if (t.id === 'workout-photo-input') { handleWorkoutPhoto(t.files?.[0]); t.value = ''; return; }
@@ -2831,6 +2917,13 @@ function init() {
     revealWebLink: () => { ui.webCategory = 'all'; ui.webQuery = ''; },
     startBreathing,
     openModal,
+    openBook: (id) => {
+      const book = state.books.find((x) => x.id === id);
+      if (!book) return null;
+      if (book.pdf) { openBookForReading(id); return 'reader'; }
+      openModal({ type: 'book', payload: { id } });
+      return 'details';
+    },
     toast,
     exportData: () => actions['export-data'](),
     startReview: (id) => actions['start-review']({ id }),

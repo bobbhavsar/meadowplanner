@@ -1,6 +1,7 @@
 // Meadow Planner — Jarvis assistant runtime: chat panel, voice input, spoken replies and undo.
 import { icon, esc } from './core.js';
 import { processAssistantText, stripWake } from './jarvis-engine.js';
+import { askJarvisAi, loadAiConfig, aiReady, aiStatus, parseAiPrefix, isAllowedAiCommand, AI_PROVIDERS } from './jarvis-ai.js';
 import {
   DEFAULT_VOLUME, DEFAULT_VOICE_URI, buildJarvisUtterance, englishVoices, findVoiceByKey,
   normalizePrefs, normalizeVolume, parseVoiceCommand, pickJarvisVoice, voiceKey
@@ -24,7 +25,7 @@ function fingerprint(value) {
   return `${str.length}:${(h >>> 0).toString(16)}`;
 }
 
-const WELCOME = 'At your service. I speak with a calm British AI-butler voice; set my voice and volume in the bar above, or say “volume 70” or “change your voice”.\nTell me what to add, change, log or ask, and I will do it. Tap the glowing logo to talk straight away, or tap “Jarvis” to open this chat.\nTry “brief me”, “open Schoology”, “hide the score widget” or “spent $12 on lunch”. Ask “help” for everything, “help with web” for your websites or “help with today” for Today widgets and art.';
+const WELCOME = 'At your service. I speak with a calm British AI-butler voice; set my voice and volume in the bar above, or say “volume 70” or “change your voice”.\nTell me what to do in Meadow — add, change, log or open things — or ask me anything. Tap the glowing logo to talk straight away, or tap “Jarvis” to open this chat.\nTry “brief me”, “open the book The Overstory”, “open Schoology” or “spent $12 on lunch”. Ask “help” for everything or “help with ai” for AI examples.\nWith AI on, I can understand requests in your own words, carry them out in your planner, and answer general questions too. Set it up or turn it off in Settings → Jarvis AI.';
 
 export function createJarvis(ctx) {
   const doc = document;
@@ -58,7 +59,7 @@ export function createJarvis(ctx) {
       <section class="jarvis-panel" role="dialog" aria-label="Jarvis assistant" aria-modal="false">
         <header class="jarvis-head">
           <span class="jarvis-orb">${icon('sparkle')}</span>
-          <div class="jarvis-head-copy"><span class="eyebrow">Meadow assistant</span><h2 class="serif">Jarvis</h2></div>
+          <div class="jarvis-head-copy"><span class="eyebrow">Meadow assistant <span class="jarvis-ai-pill" data-jarvis="ai-pill" hidden></span></span><h2 class="serif">Jarvis</h2></div>
           <button type="button" class="jarvis-icon-btn" data-jarvis="voice" aria-pressed="true" aria-label="Mute spoken replies" title="Spoken replies">${icon('volume', 'ic-sm')}</button>
           <button type="button" class="jarvis-icon-btn" data-jarvis="close" aria-label="Close assistant">${icon('close', 'ic-sm')}</button>
         </header>
@@ -98,9 +99,11 @@ export function createJarvis(ctx) {
   const volumeInput = root.querySelector('[data-jarvis="volume"]');
   const volumeOut = root.querySelector('[data-jarvis="volume-out"]');
   const hintEl = root.querySelector('.jarvis-hint');
+  const aiPill = root.querySelector('[data-jarvis="ai-pill"]');
 
   let messages = [];
   let pending = null;
+  let chatEpoch = 0;
   let isOpen = false;
   let listening = false;
   let rec = null;
@@ -155,8 +158,11 @@ export function createJarvis(ctx) {
     micBtn.setAttribute('aria-pressed', String(listening));
     micBtn.setAttribute('aria-label', listening ? 'Stop listening' : 'Talk to Jarvis');
     micBtn.title = listening ? 'Stop listening' : (SR ? 'Talk to Jarvis' : 'Voice input is not available in this browser');
-    inputEl.placeholder = listening ? 'Listening… speak now' : DEFAULT_PLACEHOLDER;
-    hintEl.textContent = listening ? 'Listening… tap the mic to stop.' : (SR ? DEFAULT_HINT : 'Voice input needs Chrome, Edge or Safari. You can type instead.');
+    const aiOn = aiReady(loadAiConfig());
+    inputEl.placeholder = listening ? 'Listening… speak now' : (aiOn ? 'Ask anything or tell Jarvis what to do…' : DEFAULT_PLACEHOLDER);
+    hintEl.textContent = listening ? 'Listening… tap the mic to stop.' : (SR
+      ? (aiOn ? 'Try “open the book …”, “brief me” or ask anything — or tap the mic.' : DEFAULT_HINT)
+      : 'Voice input needs Chrome, Edge or Safari. You can type instead.');
   }
 
   function stopSpeaking() {
@@ -196,10 +202,11 @@ export function createJarvis(ctx) {
     const target = findUndoTarget();
     const latestUndo = target && !target.stale ? target.idx : -1;
     logEl.innerHTML = messages.map((msg, i) => {
+      if (msg.typing) return `<div class="jarvis-msg jarvis"><span class="jarvis-msg-orb">${icon('sparkle', 'ic-xs')}</span><div class="jarvis-bubble jarvis-typing" role="status" aria-label="Jarvis is thinking"><i></i><i></i><i></i><span class="sr-only">Thinking…</span></div></div>`;
       if (msg.role === 'user') return `<div class="jarvis-msg user"><div class="jarvis-bubble">${esc(msg.text)}</div></div>`;
       const undoBtn = i === latestUndo ? `<button type="button" class="jarvis-undo" data-jarvis="undo">${icon('undo', 'ic-xs')} Undo</button>` : '';
       const undone = msg.undone ? '<span class="jarvis-undone">Undone</span>' : '';
-      return `<div class="jarvis-msg jarvis${msg.intro ? ' intro' : ''}"><span class="jarvis-msg-orb">${icon('sparkle', 'ic-xs')}</span><div class="jarvis-bubble">${esc(msg.text)}${undone}${undoBtn}</div></div>`;
+      return `<div class="jarvis-msg jarvis${msg.intro ? ' intro' : ''}"><span class="jarvis-msg-orb">${icon('sparkle', 'ic-xs')}</span><div class="jarvis-bubble${msg.aiError ? ' ai-error' : ''}">${esc(msg.text)}${undone}${undoBtn}</div></div>`;
     }).join('');
     logEl.scrollTop = logEl.scrollHeight;
   }
@@ -276,16 +283,146 @@ export function createJarvis(ctx) {
     return true;
   }
 
+  function getAiHistory() {
+    return messages
+      .filter((m) => m && !m.intro && !m.typing && !m.aiError && m.text && (m.role === 'user' || m.role === 'jarvis'))
+      .slice(-8)
+      .map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', text: m.text }));
+  }
+
+  function makeApi() {
+    return {
+      perform: (fn, opts) => ctx.perform(fn, opts),
+      navigate: (view) => ctx.navigate(view),
+      openUrl: (url) => (ctx.openUrl ? ctx.openUrl(url) : null),
+      revealWebLink: () => { if (ctx.revealWebLink) ctx.revealWebLink(); },
+      getView: () => (ctx.getUi ? ctx.getUi().view : null),
+      startBreathing: () => ctx.startBreathing(),
+      openTrophies: () => ctx.openModal({ type: 'trophies' }),
+      startReview: (id) => { if (ctx.startReview) ctx.startReview(id); },
+      exportData: () => { if (ctx.exportData) ctx.exportData(); },
+      openReset: () => { if (ctx.openReset) ctx.openReset(); },
+      exportCalendar: () => { if (ctx.exportCalendar) ctx.exportCalendar(); },
+      openBook: (id) => (ctx.openBook ? ctx.openBook(id) : null),
+      openTodayWidgets: () => {
+        if (ctx.getUi && ctx.getUi().view !== 'today' && ctx.navigate) ctx.navigate('today');
+        if (ctx.openModal) ctx.openModal({ type: 'today-widgets' });
+      }
+    };
+  }
+
+  // The AI only picks a Jarvis command; the normal local engine runs it here,
+  // with the same validation, undo snapshot and pending-question handling.
+  function runAiCommands(rawCommands, apiOverride) {
+    const api = apiOverride || makeApi();
+    const list = (Array.isArray(rawCommands) ? rawCommands : [rawCommands])
+      .map((c) => String(c || '').replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .slice(0, 3);
+    let before = null;
+    try { before = JSON.stringify(ctx.getState()); } catch { /* ignore */ }
+    const state = ctx.getState();
+    const replies = [];
+    let changed = false;
+    let undoable = true;
+    let pendingNext = null;
+    let failed = false;
+    for (const cmd of list) {
+      if (!isAllowedAiCommand(cmd)) {
+        console.warn('Meadow Jarvis AI blocked an unsupported command:', cmd);
+        failed = true; break;
+      }
+      let r;
+      try { r = processAssistantText(cmd, { state, pending: null, api }); }
+      catch (err) { console.error('Meadow Jarvis AI action error:', err); failed = true; break; }
+      if (!r || r.understood === false) { failed = true; break; }
+      if (r.changed) changed = true;
+      if (r.undoable === false) undoable = false;
+      if (r.reply) replies.push(String(r.reply).trim());
+      if (r.pending) { pendingNext = r.pending; break; }
+    }
+    if (failed) {
+      replies.push(replies.length
+        ? 'I could not do the rest. Try saying it another way.'
+        : 'I could not do that yet. Try saying it another way, like “open the book The Overstory” or “add task study biology tomorrow at 5pm”.');
+    }
+    return {
+      reply: replies.filter(Boolean).join('\n').trim() || 'Done.',
+      changed, undoable, pending: pendingNext, snapshot: before, failed
+    };
+  }
+
+  async function askAiAndReply(question, history, opts = {}) {
+    const epoch = chatEpoch;
+    pending = null;
+    const typing = { role: 'jarvis', typing: true, text: '' };
+    messages.push(typing);
+    renderLog();
+    let out;
+    try {
+      out = await askJarvisAi({ text: question, state: ctx.getState(), history });
+    } catch (err) {
+      console.error('Meadow Jarvis AI error:', err);
+      out = { ok: false, code: 'unknown', error: 'Something went sideways while asking the AI. Please try again.' };
+    }
+    if (epoch !== chatEpoch) return out;
+    try {
+      const idx = messages.indexOf(typing);
+      if (idx >= 0) messages.splice(idx, 1);
+      let entry;
+      if (out && out.ok && out.mode === 'commands' && Array.isArray(out.commands) && out.commands.length) {
+        const run = runAiCommands(out.commands, opts.api);
+        entry = { role: 'jarvis', text: run.reply, ai: true };
+        if (run.changed && run.undoable !== false && run.snapshot) entry.undo = { snapshot: run.snapshot, afterFp: fingerprint(ctx.getState()) };
+        pending = run.pending || null;
+        if (run.changed) {
+          if (ctx.afterChange) ctx.afterChange();
+          else if (ctx.renderApp) ctx.renderApp({ preserveScroll: true });
+        }
+      } else if (out && out.ok) {
+        entry = { role: 'jarvis', text: String(out.text || '').trim() || 'I could not get an AI answer right now. Please try again.', ai: true };
+      } else {
+        entry = { role: 'jarvis', text: out.error || 'I could not get an AI answer right now. Please try again.', ai: true, aiError: true };
+      }
+      messages.push(entry);
+      renderLog();
+      speak(entry.text);
+      if (!isOpen && typeof ctx.toast === 'function') {
+        const brief = entry.text.length > 140 ? `${entry.text.slice(0, 140)}…` : entry.text;
+        ctx.toast(brief, 'mic');
+      }
+    } catch (err) {
+      console.error('Meadow Jarvis AI display error:', err);
+    }
+    return out;
+  }
+
+  function refreshAiUi() {
+    const cfg = loadAiConfig();
+    const info = aiStatus(cfg);
+    if (aiPill) {
+      aiPill.hidden = !info.ready;
+      if (info.ready) {
+        const p = AI_PROVIDERS[cfg.provider];
+        aiPill.textContent = `AI · ${p ? p.short : 'On'}`;
+        aiPill.title = info.message;
+      }
+    }
+    if (!listening) updateListeningUi();
+  }
+
   function submitText(raw, opts = {}) {
     const text = String(raw || '').trim();
     if (!text) return;
     if (listening) stopListening();
     stopSpeaking();
+    const aiHistory = getAiHistory();
     messages.push({ role: 'user', text });
     renderLog();
     inputEl.value = '';
 
-    const stripped = stripWake(text).toLowerCase().replace(/[.!?]+$/, '').trim();
+    const wakeStripped = stripWake(text);
+    const stripped = wakeStripped.toLowerCase().replace(/[.!?]+$/, '').trim();
     if (/^(?:undo|undo that|undo this|undo it|undo last|undo the last (?:thing|change|action|command)|undo my last (?:change|action|command)|revert|revert that|revert it|revert the last (?:change|action)|take (?:that|it) back|scratch that|reverse that|put it back|go back)$/.test(stripped)) {
       undoLast();
       return;
@@ -310,32 +447,30 @@ export function createJarvis(ctx) {
       return;
     }
     if (handleVoiceCommand(stripped)) return;
+    const state = ctx.getState();
+    let snapshot = null;
+    try { snapshot = JSON.stringify(state); } catch { /* ignore */ }
+    const api = makeApi();
+    const aiQuestion = parseAiPrefix(wakeStripped);
+    if (aiQuestion !== null) {
+      pending = null;
+      if (!aiQuestion) { pushJarvis('What would you like to ask or do? You can say “ask ai explain photosynthesis” or “ask ai to open the book The Overstory”.'); return; }
+      const cfg = loadAiConfig();
+      if (cfg.provider === 'off') { pushJarvis('AI answers are off. Turn them on in Settings → Jarvis AI, then ask me again.'); return; }
+      if (!aiReady(cfg)) {
+        const p = AI_PROVIDERS[cfg.provider];
+        pushJarvis(`AI answers need an API key. Add your free ${p ? p.short : 'AI'} key in Settings → Jarvis AI, or pick Free AI (no key).`);
+        return;
+      }
+      askAiAndReply(aiQuestion, aiHistory, { snapshot, api });
+      return;
+    }
     if (/^(?:clear (?:the )?(?:chat|conversation|history|messages)|reset (?:the )?(?:chat|conversation)|new conversation|start (?:a )?new conversation|fresh start)$/.test(stripped)) {
-      messages = []; pending = null; renderLog();
+      messages = []; pending = null; chatEpoch += 1; renderLog();
       pushJarvis('Fresh start. What can I do for you?');
       return;
     }
 
-    const state = ctx.getState();
-    let snapshot = null;
-    try { snapshot = JSON.stringify(state); } catch { /* ignore */ }
-    const api = {
-      perform: (fn, opts) => ctx.perform(fn, opts),
-      navigate: (view) => ctx.navigate(view),
-      openUrl: (url) => (ctx.openUrl ? ctx.openUrl(url) : null),
-      revealWebLink: () => { if (ctx.revealWebLink) ctx.revealWebLink(); },
-      getView: () => (ctx.getUi ? ctx.getUi().view : null),
-      startBreathing: () => ctx.startBreathing(),
-      openTrophies: () => ctx.openModal({ type: 'trophies' }),
-      startReview: (id) => { if (ctx.startReview) ctx.startReview(id); },
-      exportData: () => { if (ctx.exportData) ctx.exportData(); },
-      openReset: () => { if (ctx.openReset) ctx.openReset(); },
-      exportCalendar: () => { if (ctx.exportCalendar) ctx.exportCalendar(); },
-      openTodayWidgets: () => {
-        if (ctx.getUi && ctx.getUi().view !== 'today' && ctx.navigate) ctx.navigate('today');
-        if (ctx.openModal) ctx.openModal({ type: 'today-widgets' });
-      }
-    };
     let entry;
     try {
       const alternatives = opts && Array.isArray(opts.alternatives)
@@ -355,8 +490,20 @@ export function createJarvis(ctx) {
         const bubble = [...messages].reverse().find((m) => m.role === 'user');
         if (bubble) { bubble.text = usedText; renderLog(); }
       }
+      // A question or statement the planner rules do not know: hand it to the real AI when it is on.
+      const aiCfg = loadAiConfig();
+      if (res.understood === false && !res.changed && aiReady(aiCfg)) {
+        pending = null;
+        askAiAndReply(usedText, aiHistory, { snapshot, api });
+        return;
+      }
       pending = res.pending || null;
-      entry = { role: 'jarvis', text: res.reply || 'Done.' };
+      let replyText = res.reply || 'Done.';
+      if (res.understood === false && !res.changed && aiCfg.provider !== 'off' && !aiReady(aiCfg)) {
+        const keyProvider = AI_PROVIDERS[aiCfg.provider];
+        replyText += ` AI answers are set to ${keyProvider.name} but need an API key. Add your free ${keyProvider.short} key in Settings → Jarvis AI, or pick Free AI (no key).`;
+      }
+      entry = { role: 'jarvis', text: replyText };
       if (res.changed && res.undoable !== false && snapshot) entry.undo = { snapshot, afterFp: fingerprint(ctx.getState()) };
       if (res.changed) {
         if (ctx.afterChange) ctx.afterChange();
@@ -542,7 +689,7 @@ export function createJarvis(ctx) {
   savePrefs(prefs);
   renderVoiceBtn();
   renderVoiceControls();
-  updateListeningUi();
+  refreshAiUi();
   renderLog();
 
   return {
@@ -551,7 +698,8 @@ export function createJarvis(ctx) {
     toggle: () => setOpen(!isOpen),
     talk: () => talkFromLogo(),
     submit: submitText,
-    clearHistory: () => { messages = []; pending = null; renderLog(); },
+    clearHistory: () => { messages = []; pending = null; chatEpoch += 1; renderLog(); },
+    refreshAiUi,
     get isOpen() { return isOpen; },
     get isListening() { return listening; },
     get voicePrefs() { return { ...prefs }; }

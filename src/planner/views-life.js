@@ -7,6 +7,7 @@ import {
 } from './core.js';
 import { pageHead, emptyState, moodFace, MOODS, moodMeta, catPill, todayWidgetListHtml, todayWidgetShownCount } from './views-core.js';
 import { heroArtPreviewSvg } from './hero-art.js';
+import { AI_PROVIDERS, AI_PROVIDER_ORDER, loadAiConfig, aiStatus } from './jarvis-ai.js';
 
 const JOURNAL_PROMPTS = [
   'What made today feel lighter?',
@@ -507,6 +508,9 @@ export function renderSettings(state, ui) {
   const accent = p.accent || theme.accent;
   const artId = HERO_ART_IDS.includes(p.heroArt) ? p.heroArt : 'meadow';
   const shownWidgets = todayWidgetShownCount(p);
+  const aiCfg = loadAiConfig();
+  const aiInfo = aiStatus(aiCfg);
+  const aiProvider = AI_PROVIDERS[aiCfg.provider] || null;
   return `<div class="view-wrap settings-view">
     ${pageHead('Make it feel like your room', 'Settings', 'Your planner, your pace. Choose how Meadow looks, set your weekly rhythms and keep your data safe.')}
     <div class="settings-grid">
@@ -581,6 +585,36 @@ export function renderSettings(state, ui) {
         </div>
       </section>
 
+      <section class="card settings-card span-2 jarvis-ai-settings" id="settings-jarvis-ai">
+        <div class="settings-head">
+          <span class="settings-ico">${icon('sparkle')}</span>
+          <div><h2>Jarvis AI</h2><p>Let Jarvis answer any question or carry out planner requests in your own words — free with no key, or bring your own free key.</p></div>
+          <span class="soft-count" data-ai-status>${esc(aiInfo.text)}</span>
+        </div>
+        <form data-form="jarvis-ai" class="form-grid two jarvis-ai-form" autocomplete="off">
+          <label class="field span-2"><span>AI service</span>
+            <select name="provider" data-jarvis-ai-provider>
+              ${AI_PROVIDER_ORDER.map((id) => `<option value="${id}" ${aiCfg.provider === id ? 'selected' : ''}>${esc(AI_PROVIDERS[id].name)}</option>`).join('')}
+              <option value="off" ${aiCfg.provider === 'off' ? 'selected' : ''}>Off — planner commands only</option>
+            </select>
+          </label>
+          <label class="field" data-ai-field="key" ${aiProvider && aiProvider.needsKey ? '' : 'hidden'}><span>API key</span>
+            <input name="apiKey" type="password" maxlength="300" autocomplete="off" spellcheck="false" placeholder="${aiProvider && aiProvider.needsKey ? `Paste your free ${esc(aiProvider.short)} key` : 'No key needed'}" value="${esc(aiCfg.apiKey)}">
+          </label>
+          <label class="field" data-ai-field="model" ${aiProvider && aiProvider.needsKey ? '' : 'hidden'}><span>Model <small>optional</small></span>
+            <input name="model" type="text" maxlength="100" autocomplete="off" spellcheck="false" placeholder="${esc(aiProvider && aiProvider.needsKey ? aiProvider.model : '')}" value="${esc(aiProvider && aiProvider.needsKey ? aiCfg.model : '')}">
+          </label>
+          <p class="ai-provider-note span-2" data-ai-note>${esc(aiProvider ? aiProvider.note : 'Jarvis still runs every planner command. Free-form questions get the local reply instead of AI answers.')}</p>
+          <label class="ai-context-row span-2"><input type="checkbox" name="includePlanner" ${aiCfg.includePlanner ? 'checked' : ''}><span>Send a short planner summary with my question (today’s to-dos, events, habits, books, note titles and study)</span></label>
+          <div class="data-actions span-2 jarvis-ai-actions">
+            <button class="btn btn-primary btn-sm" type="submit">${icon('check', 'ic-sm')} Save AI settings</button>
+            <button class="btn btn-soft btn-sm" type="button" data-action="jarvis-ai-test">${icon('send', 'ic-sm')} Test AI</button>
+            <a class="btn btn-ghost btn-sm" data-ai-key-link href="${esc(aiProvider && aiProvider.keyUrl ? aiProvider.keyUrl : '#')}" target="_blank" rel="noopener noreferrer" ${aiProvider && aiProvider.keyUrl ? '' : 'hidden'}>${icon('link', 'ic-sm')} <span data-ai-key-link-label>${aiProvider && aiProvider.keyUrl ? `Get a free ${esc(aiProvider.short)} key` : ''}</span></a>
+          </div>
+        </form>
+        <p class="tiny-note jarvis-ai-privacy">${icon('lock', 'ic-xs')} Your key stays in this browser only — it is never synced or included in backups (switching to Free AI or Off forgets a saved key). With AI on, your question and recent chat turns go to the AI service; Free AI (no key) tries free public services in turn — Kilo Gateway first, then ApiAiFree, OVHcloud and Pollinations as backups — so more than one may receive the prompt when one is busy. The planner summary is sent only when the box above is ticked. Keep private questions for your own key.</p>
+      </section>
+
       <section class="card settings-card span-2 install-card" id="settings-install">
         <div class="settings-head"><span class="settings-ico">${icon('download')}</span><div><h2>Take Meadow with you</h2><p>Install the app for a full-screen window, a home-screen icon and offline access to your planner.</p></div></div>
         <div class="install-row">
@@ -617,7 +651,8 @@ export function renderSettings(state, ui) {
           <div><strong>${icon('receipt', 'ic-xs')} Bills &amp; forecast</strong><p>Money → Bills &amp; subscriptions keeps rent and monthly subscriptions in one list. Tick each bill off when it is paid. The spending forecast estimates your month-end total from your pace so far.</p></div>
           <div><strong>${icon('gym', 'ic-xs')} Uploading workouts</strong><p>Gym → Upload workouts accepts CSV exports from Hevy or Strong, a spreadsheet CSV with columns like Date, Workout Name, Exercise Name, Set Order, Weight, Reps, plus JSON or plain text such as “Bench Press 3x8 60kg”.</p></div>
           <div><strong>${icon('sparkle', 'ic-xs')} Quick capture</strong><p>Type things the way you would say them: “study bio tomorrow at 4pm #study !high” sets the date, time, category and priority for you.</p></div>
-          <div><strong>${icon('mic', 'ic-xs')} Jarvis assistant</strong><p>Tap the glowing logo in the corner to talk straight away — it listens and does what you say without opening the chat. Tap “Jarvis” to open the chat and type. Add, change, log and delete to-dos, events, habits, study, workouts, expenses, notes, goals, books, flashcards, journal pages and settings. Ask “what’s on today?” or say “help” to see everything, and “undo” to reverse the last thing Jarvis did.</p></div>
+          <div><strong>${icon('mic', 'ic-xs')} Jarvis assistant</strong><p>Tap the glowing logo in the corner to talk straight away — it listens and does what you say without opening the chat. Tap “Jarvis” to open the chat and type. Add, change, log and delete to-dos, events, habits, study, workouts, expenses, notes, goals, books, flashcards, journal pages and settings. Ask “what’s on today?” or say “help” to see everything, and “undo” to reverse the last thing Jarvis did. With Jarvis AI on, just ask any question, ask in your own words for something to be done, or start with “ask ai”.</p></div>
+          <div><strong>${icon('sparkle', 'ic-xs')} Jarvis AI</strong><p>Jarvis can answer any question and carry out requests in your own words with a real AI — for example “could you pull up the book Plant Bio for me?” The AI picks a Jarvis command and the app runs it safely here, so you can say “undo” if needed. In Jarvis AI, keep Free AI (no key) for instant use (it tries several free services in turn, so it answers far more often than once a minute), or pick Google Gemini, Groq or OpenRouter and paste a free API key. Ask a question like “why is the sky blue?” or start with “ask ai …”. Planner commands still run locally without the AI. Your key stays in this browser and is never synced or included in backups; the planner summary is sent only when its box is ticked. Turn AI off any time to use planner commands only.</p></div>
           <div><strong>${icon('flame', 'ic-xs')} XP & soft streaks</strong><p>Tasks, habits, workouts, focus sessions, journal pages and reading all earn XP. Every 7 active days saves a day off to cover a missed day, up to 5.</p></div>
           <div><strong>${icon('bookOpen', 'ic-xs')} Reading PDFs</strong><p>Books → Upload PDF adds a book and opens it in the reader, with a timer, page slider and zoom. Large PDFs are kept in this browser’s own storage, stay on this device, and are not included in exported backups. Pages you turn in the reader count toward your reading progress.</p></div>
         </div>

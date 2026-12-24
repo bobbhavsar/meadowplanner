@@ -406,13 +406,14 @@ export function handleSkillQuery(cleaned, lower, state, api) {
   let m;
   const today = todayKey();
 
-  // Topic help ("help with money")
+  // Topic help ("help with money"). Unknown topics and free-form requests such as
+  // “help me plan my evening” return null so the normal assistant/AI fallback can help.
   if ((m = cleaned.match(/^(?:help|what can you do|commands?|how do i use you)(?:\s+(?:with|for|on|about))?\s+([a-z][a-z\s]*?)\??$/i))) {
     const topic = m[1].trim().toLowerCase();
-    if (!/^(?:me|please)$/.test(topic)) {
+    const explicitTopic = /^(?:help|commands?)(?:\s+(?:with|for|on|about))\s+/.test(cleaned);
+    if (!/^(?:me|please)\b/.test(topic) || explicitTopic) {
       const text = skillHelpTopic(topic);
       if (text) return result(text);
-      return result(`I do not have a help topic called “${topic}”. Try tasks, events, habits, wellness, study, gym, money, notes, goals, books, flashcards, journal, timer, settings, today, widgets, art or voice.`);
     }
   }
 
@@ -1639,7 +1640,8 @@ const TOPIC_GROUPS = {
   books: ['books'], reading: ['books'], book: ['books'],
   flashcards: ['flashcards'], flashcard: ['flashcards'], 'flash cards': ['flashcards'], 'flash card': ['flashcards'], cards: ['flashcards'], decks: ['flashcards'], studycards: ['flashcards'],
   journal: ['journal'], mood: ['journal'], gratitude: ['journal'],
-  web: ['web'], website: ['web'], websites: ['web'], site: ['web'], sites: ['web'], links: ['web'], link: ['web'], bookmarks: ['web'], bookmark: ['web'], browser: ['web']
+  web: ['web'], website: ['web'], websites: ['web'], site: ['web'], sites: ['web'], links: ['web'], link: ['web'], bookmarks: ['web'], bookmark: ['web'], browser: ['web'],
+  ai: ['ai'], ais: ['ai'], 'artificial intelligence': ['ai'], chatgpt: ['ai'], gemini: ['ai'], groq: ['ai'], openrouter: ['ai'], llm: ['ai'], 'ai answers': ['ai'], 'ai actions': ['ai'], 'ai setup': ['ai'], smart: ['ai']
 };
 export function skillHelpTopic(name) {
   const key = String(name || '').toLowerCase().trim().replace(/[^a-z\s-]/g, '').replace(/\s+/g, ' ');
@@ -1821,5 +1823,14 @@ export const SKILL_COMMANDS = [
   { id: 'web-add', topic: 'web', kind: 'edit', example: 'add website Schoology at schoology.com' },
   { id: 'web-remove', topic: 'web', kind: 'edit', example: 'remove website Schoology' },
   { id: 'web-pin', topic: 'web', kind: 'edit', example: 'pin website Google Drive' },
-  { id: 'web-unpin', topic: 'web', kind: 'edit', example: 'unpin website Google Drive' }
+  { id: 'web-unpin', topic: 'web', kind: 'edit', example: 'unpin website Google Drive' },
+  // Open a book from the shelf
+  { id: 'book-open', topic: 'books', kind: 'action', example: 'open the book The Overstory' },
+  { id: 'book-open-own', topic: 'books', kind: 'action', example: 'open up the book Plant Bio' },
+  // Jarvis AI answers and actions
+  { id: 'ai-ask', topic: 'ai', kind: 'query', example: 'ask ai why is the sky blue?' },
+  { id: 'ai-ask-plain', topic: 'ai', kind: 'query', example: 'explain photosynthesis simply' },
+  { id: 'ai-act', topic: 'ai', kind: 'action', example: 'could you pull up the book The Overstory for me?' },
+  { id: 'ai-act-add', topic: 'ai', kind: 'action', example: 'ask ai to add a task to revise biology tomorrow at 5pm' },
+  { id: 'ai-help', topic: 'ai', kind: 'query', example: 'help with ai' }
 ];
