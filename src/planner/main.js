@@ -1477,7 +1477,7 @@ const actions = {
   },
   'sync-revert': () => openModal({
     type: 'confirm', icon: 'reset', title: 'Revert the last sync?',
-    text: 'This puts your planner back to how it was just before the last change came from sync. You can revert this revert if you change your mind.',
+    text: 'This puts your planner back to how it was just before the last change came from sync. It removes old demo items too. This puts the restored copy on your other devices as well.',
     confirmLabel: 'Revert last sync',
     onConfirm: async () => {
       const res = await revertLastSync();

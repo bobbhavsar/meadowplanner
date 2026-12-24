@@ -86,6 +86,52 @@ async function getClient() {
 }
 
 /* ============================================================
+   SAMPLE DATA
+   The demo week that new installs start with has fixed ids. It must
+   never be copied to the cloud or merged back from the cloud.
+   ============================================================ */
+const SAMPLE_IDS = {
+  tasks: ['t-review', 't-legs', 't-email', 't-read', 't-ochem', 't-call', 't-meal', 't-library'],
+  events: ['e-lec', 'e-lunch', 'e-legs', 'e-wind', 'e-lib1', 'e-run', 'e-coffee1', 'e-ochem', 'e-upper', 'e-review', 'e-dinner', 'e-pilates', 'e-coffee2', 'e-deep', 'e-full', 'e-yoga', 'e-dentist'],
+  habits: ['h-stretch', 'h-phone', 'h-read', 'h-lights', 'h-walk'],
+  workouts: ['w-lower', 'w-upper', 'w-pull', 'w-yoga', 'w-push', 'w-run'],
+  studySessions: ['s-seed-0', 's-seed-1', 's-seed-2', 's-seed-3'],
+  decks: ['d-cell', 'd-spanish'],
+  goals: ['g-gym', 'g-study', 'g-books', 'g-save'],
+  journal: ['j-1', 'j-2', 'j-3'],
+  books: ['b-overstory', 'b-braiding', 'b-atomic', 'b-piranesi'],
+  expenses: ['x-1', 'x-2', 'x-3', 'x-4', 'x-5', 'x-6', 'x-7', 'x-8', 'x-9'],
+  notes: ['n-1', 'n-2', 'n-3']
+};
+const SAMPLE_KEY = { task: 'tasks', habit: 'habits', workout: 'workouts', study: 'studySessions', deck: 'decks' };
+
+/** Return a deep copy of the state with all demo/sample items removed. */
+export function stripSampleState(state) {
+  const copy = JSON.parse(JSON.stringify(state || {}));
+  const removed = new Set();
+  for (const key of Object.keys(SAMPLE_IDS)) {
+    const ids = new Set(SAMPLE_IDS[key]);
+    if (Array.isArray(copy[key])) {
+      copy[key] = copy[key].filter((item) => {
+        if (item && ids.has(item.id)) { removed.add(item.id); return false; }
+        return true;
+      });
+    }
+  }
+  if (copy.xpLog && typeof copy.xpLog === 'object') {
+    for (const k of Object.keys(copy.xpLog)) {
+      const [kind, id] = String(k).split(':');
+      if (!id) continue;
+      if ((SAMPLE_KEY[kind] && SAMPLE_IDS[SAMPLE_KEY[kind]].includes(id)) || removed.has(id)) delete copy.xpLog[k];
+    }
+  }
+  if (copy.wellness && typeof copy.wellness === 'object') {
+    // Keep wellness logs: they hold daily entries, not demo items.
+  }
+  return copy;
+}
+
+/* ============================================================
    MERGE LOGIC (plain data, safe for Node tests)
    ============================================================ */
 function mergeMaps(local = {}, remote = {}) {
@@ -118,9 +164,9 @@ function mergeArrays(local = [], remote = []) {
 
 /** Merge two planner states. Local values win ties, arrays are combined by id. */
 export function mergeStates(local, remote) {
-  if (!remote || typeof remote !== 'object') return plainState(local);
-  const L = plainState(local);
-  const R = plainState(remote);
+  if (!remote || typeof remote !== 'object') return plainState(stripSampleState(local));
+  const L = plainState(stripSampleState(local));
+  const R = plainState(stripSampleState(remote));
   const out = { ...R, ...L };
 
   out.profile = { ...(R.profile || {}), ...(L.profile || {}) };
@@ -242,20 +288,27 @@ async function fetchRemote(c) {
 
 async function pushRemote(c, user, state) {
   const now = new Date().toISOString();
-  const row = { user_id: user.id, state: plainState(state), updated_at: now, device: deviceId() };
+  const clean = plainState(stripSampleState(state));
+  const row = { user_id: user.id, state: clean, updated_at: now, device: deviceId() };
   const { error } = await c.from('meadow_planner').upsert(row, { onConflict: 'user_id' });
   if (error) throw new Error(error.message || 'Could not save to sync.');
-  writeJson(SNAPSHOT_KEY, { at: now, userId: user.id, state: plainState(state) });
+  writeJson(SNAPSHOT_KEY, { at: now, userId: user.id, state: clean });
   setStatus({ lastSyncAt: Date.now(), error: '' });
 }
 
 /** One full sync: pull remote, merge, apply to the app if needed, then push the result. */
 export async function syncNow({ silent = false } = {}) {
   if (!status.configured || !status.signedIn || syncing) return { ok: false };
-  const local = getState();
+  let local = getState();
   if (!local) return { ok: false };
   let c;
   try { c = await getClient(); } catch { return { ok: false }; }
+  // Take demo/sample items out of this device right away. They are never synced.
+  const cleanLocal = stripSampleState(local);
+  if (canonical(cleanLocal) !== canonical(local)) {
+    local = cleanLocal;
+    applyRemote(JSON.parse(JSON.stringify(cleanLocal)));
+  }
   syncing = true;
   if (!silent) setStatus({ busy: true });
   try {
@@ -341,24 +394,23 @@ export async function startSync(opts = {}) {
   emit();
 }
 
-/** Restore the local backup kept before the last remote change. */
+/** Restore the backup kept before the last remote change, and make that
+ *  restored copy the one in the cloud too. The backup is then used up,
+ *  so an old copy with demo data cannot come back. */
 export async function revertLastSync() {
   const backup = getSyncBackup();
   if (!backup?.state) return { ok: false, message: 'There is no sync backup to restore.' };
-  const prev = getState();
-  applyRemote(JSON.parse(JSON.stringify(backup.state)));
+  const restored = plainState(stripSampleState(backup.state));
+  applyRemote(JSON.parse(JSON.stringify(restored)));
   clearSyncBackup();
-  // If signed in, share the revert too. Keep the pre-revert state as the new backup
-  // so the revert can itself be undone.
   if (status.configured && status.signedIn) {
-    saveSyncBackup(prev);
     try {
       const c = await getClient();
       const { user } = await fetchRemote(c);
       await pushRemote(c, user, getState());
     } catch { /* keep the local revert even if offline */ }
   }
-  return { ok: true, message: 'Restored your planner from the sync backup.' };
+  return { ok: true, message: 'Restored your planner from the sync backup. The demo items are removed too.' };
 }
 
 /** Turn sync fully off on this device. Data stays local. Reversible by signing in again. */
