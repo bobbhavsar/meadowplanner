@@ -6,13 +6,15 @@ import {
   dueFlashcards, STUDY_SUBJECTS, HABIT_COLORS, WORKOUT_TYPES, CATEGORY_META, habitDone, habitStreak, habitWeekCount,
   computeStreak
 } from './core.js';
-import { pageHead, emptyState, ring, catPill } from './views-core.js';
+import { pageHead, emptyState, ring, catPill, widgetGate, widgetEmptyHtml } from './views-core.js';
 import { SOUNDSCAPES, getSoundState } from './focus-sounds.js';
 
 /* ============================================================
    HABITS & WELLNESS
    ============================================================ */
 export function renderHabits(state, ui) {
+  const wg = widgetGate(state.profile, 'habits');
+  const wellnessShown = ['water', 'sleep', 'breathe'].filter((id) => wg.show(id)).length;
   const today = todayKey();
   const now = new Date();
   const keys = weekKeys(now);
@@ -83,9 +85,9 @@ export function renderHabits(state, ui) {
 
   return `<div class="view-wrap habits-view">
     ${pageHead('Little things, kept', 'Habits & wellness', 'Come back to yourself a little each day. Miss a day? A saved day off has your back.',
-      `<button class="btn btn-primary btn-sm" data-action="add-habit">${icon('plus', 'ic-sm')} New habit</button>`)}
+      `<button class="btn btn-primary btn-sm" data-action="add-habit">${icon('plus', 'ic-sm')} New habit</button>`, 'habits')}
 
-    <section class="streak-hero card">
+    ${wg.show('streak') ? `<section class="streak-hero card">
       <div class="streak-copy">
         <span class="eyebrow">${icon('flame', 'ic-xs')} Soft streaks</span>
         <h2 class="serif">${streak > 0 ? `${streak} day${streak === 1 ? '' : 's'} of showing up.` : 'Today is a lovely place to begin.'}</h2>
@@ -99,27 +101,27 @@ export function renderHabits(state, ui) {
         ${streakOrbit}
         <div class="streak-tokens"><span class="token-pill">${icon('moon', 'ic-xs')} <strong>${freeDays}</strong> day${freeDays === 1 ? '' : 's'} off saved</span><small>${freeDays > 0 ? 'Auto-used if you miss a day.' : 'Earn one every 7 active days.'}</small></div>
       </div>
-    </section>
+    </section>` : ''}
 
-    <section class="card habit-week-card">
+    ${wg.show('rituals') ? `<section class="card habit-week-card">
       <div class="card-head"><div><div class="eyebrow">This week</div><h2>Your rituals</h2></div><span class="soft-count">${habits.filter((h) => habitDone(h, today)).length} / ${habits.length} today</span></div>
       ${habits.length ? `<div class="habit-grid-scroll"><div class="habit-grid">
         <div class="hg-row hg-head"><div class="hg-habit hg-habit-head"><span>Habit</span></div><div class="hg-week">${headCells}</div></div>
         ${habitRows}
       </div></div>
       <p class="tiny-note">${icon('info', 'ic-xs')} You can tick off today or any earlier day this week. Future days will wait for you.</p>` : emptyState('habits', 'No rituals yet', 'Start with something so small it feels almost easy. A stretch, a glass of water, a page before bed.', 'Add your first ritual', 'add-habit')}
-    </section>
+    </section>` : ''}
 
-    <div class="section-head"><h2>Wellbeing</h2><span>Water, rest and a minute to breathe.</span></div>
-    <div class="grid grid-3 gap-lg wellness-grid">
-      <section class="card wellness-card water-card">
+    ${wellnessShown ? `<div class="section-head"><h2>Wellbeing</h2><span>Water, rest and a minute to breathe.</span></div>
+    <div class="grid ${wellnessShown === 3 ? 'grid-3' : ''} gap-lg wellness-grid cols-${wellnessShown}">
+      ${wg.show('water') ? `<section class="card wellness-card water-card">
         <div class="wellness-head"><span class="wellness-ico blue">${icon('droplet')}</span><div><span class="eyebrow">Hydration</span><h3>Water</h3></div><strong class="wellness-big">${water}<span>/${waterGoal}</span></strong></div>
         <p class="wellness-copy">${esc(waterCopy)}</p>
         <div class="glass-row">${glasses}</div>
         <div class="wellness-foot"><div class="progress-bar"><span style="width:${pct(water, waterGoal)}%"></span></div><span>${pct(water, waterGoal)}%</span></div>
-      </section>
+      </section>` : ''}
 
-      <section class="card wellness-card sleep-card">
+      ${wg.show('sleep') ? `<section class="card wellness-card sleep-card">
         <div class="wellness-head"><span class="wellness-ico purple">${icon('moon')}</span><div><span class="eyebrow">Rest</span><h3>Last night's sleep</h3></div><strong class="wellness-big">${sleep ? sleep.toFixed(sleep % 1 ? 1 : 0) : '—'}<span>h</span></strong></div>
         <p class="wellness-copy">${esc(sleepCopy)}</p>
         <div class="sleep-stepper">
@@ -128,17 +130,18 @@ export function renderHabits(state, ui) {
           <button class="step-btn" data-action="sleep-step" data-delta="0.5" aria-label="Half an hour more">${icon('plus', 'ic-sm')}</button>
         </div>
         <div class="wellness-foot"><span class="tiny-note">${icon('sparkle', 'ic-xs')} Logging rest earns +5 XP once a day.</span></div>
-      </section>
+      </section>` : ''}
 
-      <section class="card wellness-card breathe-card ${breathRunning ? 'running' : ''}">
+      ${wg.show('breathe') ? `<section class="card wellness-card breathe-card ${breathRunning ? 'running' : ''}">
         <div class="wellness-head"><span class="wellness-ico green">${icon('wind')}</span><div><span class="eyebrow">A small pause</span><h3>60-second reset</h3></div><span class="round-count">${breaths} round${breaths === 1 ? '' : 's'} today</span></div>
         <div class="breathe-stage">
           <div class="breath-orb ${breathRunning ? 'active' : ''}" id="breath-orb"><span id="breath-phase">${breathRunning ? 'Breathe in' : 'Ready'}</span><small id="breath-count">${breathRunning ? '4' : '4 · 4 · 4 · 4'}</small></div>
         </div>
         <button class="btn ${breathRunning ? 'btn-soft' : 'btn-primary'} btn-sm btn-block" data-action="breathe-toggle">${breathRunning ? 'Stop breathing' : `${icon('wind', 'ic-xs')} Start 4 rounds`}</button>
         <p class="tiny-note center">In 4 · hold 4 · out 4 · hold 4</p>
-      </section>
-    </div>
+      </section>` : ''}
+    </div>` : ''}
+    ${wg.allHidden ? widgetEmptyHtml('habits') : ''}
   </div>`;
 }
 
@@ -146,6 +149,7 @@ export function renderHabits(state, ui) {
    GYM
    ============================================================ */
 export function renderGym(state, ui) {
+  const wg = widgetGate(state.profile, 'gym');
   const unit = state.profile.weightUnit || 'kg';
   const now = new Date();
   const today = todayKey();
@@ -275,10 +279,10 @@ export function renderGym(state, ui) {
   return `<div class="view-wrap gym-view">
     ${pageHead('Move well, rest well', 'Gym', 'Strength, runs, stretches — every kind of movement counts. Upload your workouts or log them here.',
       `<button class="btn btn-soft btn-sm" data-action="open-import">${icon('upload', 'ic-sm')} Upload workouts</button>
-       <button class="btn btn-primary btn-sm" data-action="log-workout">${icon('plus', 'ic-sm')} Log workout</button>`)}
+       <button class="btn btn-primary btn-sm" data-action="log-workout">${icon('plus', 'ic-sm')} Log workout</button>`, 'gym')}
 
-    <div class="gym-hero-grid">
-      <section class="card gym-hero-card">
+    ${wg.show('hero') || wg.show('stats') ? `<div class="gym-hero-grid ${wg.show('hero') && wg.show('stats') ? '' : 'solo'}">
+      ${wg.show('hero') ? `<section class="card gym-hero-card">
         <div class="gym-hero-copy">
           <span class="eyebrow">This week's movement</span>
           <h2 class="serif">${pctGoal >= 100 ? `Goal met — <em>${ww.length} of ${goal}</em> sessions. Lovely.` : `${ww.length} of ${goal} sessions, <em>gently done</em>.`}</h2>
@@ -287,31 +291,32 @@ export function renderGym(state, ui) {
           <div class="snap-actions"><button class="btn btn-soft btn-sm" data-action="log-workout">${icon('plus', 'ic-xs')} Log a session</button><button class="btn btn-ghost btn-sm" data-action="open-import">${icon('upload', 'ic-xs')} Upload file</button></div>
         </div>
         <div class="gym-hero-ring">${ring(pctGoal, `<strong>${ww.length}</strong><span>of ${goal}</span><small>sessions</small>`, 150, 11, 'ring-accent')}</div>
-      </section>
-      <div class="gym-side">
+      </section>` : ''}
+      ${wg.show('stats') ? `<div class="gym-side">
         <section class="card gym-mini"><span class="gym-mini-ico sage">${icon('dumbbell')}</span><div><span class="eyebrow">Volume this week</span><strong>${volumeWeek > 0 ? `${fmtNum(kgToDisplay(volumeWeek, unit))} ${unit}` : '—'}</strong><small>across ${ww.length} session${ww.length === 1 ? '' : 's'}</small></div></section>
         <section class="card gym-mini"><span class="gym-mini-ico terracotta">${icon('clock')}</span><div><span class="eyebrow">Time moved</span><strong>${totalMinutes ? `${fmtNum(Math.round(totalMinutes / 60 * 10) / 10, 1)} hrs` : '—'}</strong><small>${workouts.length} workout${workouts.length === 1 ? '' : 's'} logged</small></div></section>
         <section class="card gym-mini"><span class="gym-mini-ico gold">${icon('flame')}</span><div><span class="eyebrow">Personal bests</span><strong>${prs.length || '—'}</strong><small>${prs[0] ? `top lift: ${fmtNum(round(kgToDisplay(prs[0].weight, unit), 1), 1)} ${unit} ${esc(prs[0].name)}` : 'log a weighted set to see yours'}</small></div></section>
-      </div>
-    </div>
+      </div>` : ''}
+    </div>` : ''}
 
-    ${mosaicCard}
+    ${wg.show('mosaic') ? mosaicCard : ''}
 
-    <div class="gym-chart-grid">
-      <section class="card gym-chart-card">
+    ${wg.show('chart') || wg.show('prs') ? `<div class="gym-chart-grid ${wg.show('chart') && wg.show('prs') ? '' : 'solo'}">
+      ${wg.show('chart') ? `<section class="card gym-chart-card">
         <div class="card-head"><div><div class="eyebrow">Last 8 weeks</div><h2>Training volume</h2></div><span class="chart-total">${fmtNum(kgToDisplay(recentVolumeAvg, unit))} ${unit} <small>avg / week</small></span></div>
         <div class="gym-chart">${weekBars}</div>
         <p class="tiny-note">${icon('info', 'ic-xs')} Bars show total weight moved each week (reps × weight). Hover a bar for details.</p>
-      </section>
-      <section class="card pr-card">
+      </section>` : ''}
+      ${wg.show('prs') ? `<section class="card pr-card">
         <div class="card-head"><div><div class="eyebrow">Your strength shelf</div><h2>Personal bests</h2></div><span class="pr-ico">${icon('trophy')}</span></div>
         ${prs.length ? `<div class="pr-list">${prs.map((p, i) => `<div class="pr-row"><span class="pr-rank">${i + 1}</span><div class="pr-main"><strong>${esc(p.name)}</strong><span>${p.reps ? `${p.reps} reps · ` : ''}${esc(relativeDay(p.date))}</span></div><span class="pr-weight">${fmtNum(round(kgToDisplay(p.weight, unit), 1), 1)} <small>${unit}</small></span></div>`).join('')}</div>` : `<div class="pr-empty">${icon('dumbbell')}<p>Log a weighted exercise and your best lifts will gather here.</p></div>`}
-      </section>
-    </div>
+      </section>` : ''}
+    </div>` : ''}
 
-    <div class="section-head workout-section-head"><div><h2>Workout log</h2><span>${workouts.length} session${workouts.length === 1 ? '' : 's'} in your book</span></div>
+    ${wg.show('log') ? `<div class="section-head workout-section-head"><div><h2>Workout log</h2><span>${workouts.length} session${workouts.length === 1 ? '' : 's'} in your book</span></div>
       <button class="btn btn-ghost btn-sm" data-action="open-import">${icon('upload', 'ic-xs')} Import from Hevy, Strong or a spreadsheet</button></div>
-    ${workouts.length ? `<div class="workout-grid">${cards}</div>` : `<div class="card">${emptyState('gym', 'Your workout book is open', 'Log a session by hand, attach a photo, or upload a CSV, JSON or TXT file from another app.', 'Log first workout', 'log-workout')}</div>`}
+    ${workouts.length ? `<div class="workout-grid">${cards}</div>` : `<div class="card">${emptyState('gym', 'Your workout book is open', 'Log a session by hand, attach a photo, or upload a CSV, JSON or TXT file from another app.', 'Log first workout', 'log-workout')}</div>`}` : ''}
+    ${wg.allHidden ? widgetEmptyHtml('gym') : ''}
   </div>`;
 }
 
@@ -342,6 +347,7 @@ export function formatClock(totalSec) {
 }
 
 export function renderStudy(state, ui) {
+  const wg = widgetGate(state.profile, 'study');
   const now = new Date();
   const today = todayKey();
   const t = state.focusTimer || {};
@@ -411,9 +417,9 @@ export function renderStudy(state, ui) {
 
   return `<div class="view-wrap study-view">
     ${pageHead('One thing at a time', 'Study', 'A calm room to focus, remember what you learn and see your effort add up.',
-      `<button class="btn btn-soft btn-sm" data-action="log-study">${icon('plus', 'ic-sm')} Log a session</button>`)}
-    <div class="study-layout">
-      <section class="card timer-card ${t.running ? 'is-running' : ''} ${isBreak ? 'is-break' : ''}">
+      `<button class="btn btn-soft btn-sm" data-action="log-study">${icon('plus', 'ic-sm')} Log a session</button>`, 'study')}
+    ${wg.show('timer') || wg.show('rhythm') ? `<div class="study-layout ${wg.show('timer') && wg.show('rhythm') ? '' : 'solo'}">
+      ${wg.show('timer') ? `<section class="card timer-card ${t.running ? 'is-running' : ''} ${isBreak ? 'is-break' : ''}">
         <div class="timer-head">
           <div><div class="eyebrow">Focus room</div><h2 class="serif">${isBreak ? 'A little pause.' : 'What deserves your attention?'}</h2></div>
           <div class="seg-control sm" role="tablist" aria-label="Timer mode">
@@ -453,19 +459,20 @@ export function renderStudy(state, ui) {
           ${soundHtml}
         </div>
         <p class="timer-note">${countUp ? 'Count up as long as you like. Pause, then choose <strong>Finish &amp; log</strong> to save your session (+80 XP) after at least 1 minute.' : isBreak ? 'Breaks do not earn XP — they are their own reward.' : `Finish a focus or deep-work session to earn <strong>+80 XP</strong>. Your timer keeps going while you wander.`}${linkedTask ? ` <span class="timer-task-note">${icon('target', 'ic-xs')} Linked to “${esc(linkedTask.title)}”.</span>` : ''}</p>
-      </section>
+      </section>` : ''}
 
-      <section class="card study-stats-card">
+      ${wg.show('rhythm') ? `<section class="card study-stats-card">
         <div class="card-head"><div><div class="eyebrow">This week</div><h2>Study rhythm</h2></div><span class="soft-count">${weekSessions} session${weekSessions === 1 ? '' : 's'}</span></div>
         <div class="study-total"><strong class="serif">${Math.floor(weekMin / 60)}<small>h</small> ${weekMin % 60}<small>m</small></strong><span>of your ${Math.floor(goal / 60)}h ${goal % 60 ? `${goal % 60}m ` : ''}weekly goal</span></div>
         <div class="progress-bar lg"><span style="width:${pct(weekMin, goal)}%"></span></div>
         <div class="study-bars">${bars.map((b) => `<div class="study-bar-col ${b.today ? 'today' : ''}" title="${b.value} min"><span>${b.value ? b.value + 'm' : ''}</span><div class="study-bar-track"><div style="height:${b.value ? Math.max(10, b.height) : 4}%"></div></div><small>${b.label}</small></div>`).join('')}</div>
         <div class="study-summary-row"><div><strong>${Math.round(totalHours * 10) / 10}h</strong><span>total studied</span></div><div><strong>${sessions.length}</strong><span>sessions logged</span></div><div><strong>${(state.decks || []).reduce((n, d) => n + dueFlashcards(d).length, 0)}</strong><span>cards due</span></div></div>
         <div class="study-recent"><div class="eyebrow">Recent sessions</div>${recentHtml}</div>
-      </section>
-    </div>
+      </section>` : ''}
+    </div>` : ''}
 
-    <div class="section-head flash-section-head"><div><h2>Flashcards</h2><span>Active recall, a few cards at a time. Spaced repetition is built in.</span></div><button class="btn btn-primary btn-sm" data-action="add-deck">${icon('plus', 'ic-sm')} New deck</button></div>
-    ${(state.decks || []).length ? `<div class="deck-grid">${deckCards}</div>` : `<div class="card">${emptyState('cards', 'Make a little deck', 'Turn facts you want to remember into question-and-answer cards. Review them here as they come due.', 'Create a deck', 'add-deck')}</div>`}
+    ${wg.show('decks') ? `<div class="section-head flash-section-head"><div><h2>Flashcards</h2><span>Active recall, a few cards at a time. Spaced repetition is built in.</span></div><button class="btn btn-primary btn-sm" data-action="add-deck">${icon('plus', 'ic-sm')} New deck</button></div>
+    ${(state.decks || []).length ? `<div class="deck-grid">${deckCards}</div>` : `<div class="card">${emptyState('cards', 'Make a little deck', 'Turn facts you want to remember into question-and-answer cards. Review them here as they come due.', 'Create a deck', 'add-deck')}</div>`}` : ''}
+    ${wg.allHidden ? widgetEmptyHtml('study') : ''}
   </div>`;
 }

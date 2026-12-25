@@ -1304,11 +1304,11 @@ function findGoal(query, state) {
   'focus-room': 'focus-room', 'focus room': 'focus-room', focusroom: 'focus-room', 'full screen': 'focus-room', 'full-screen': 'focus-room',
   'full screen timer': 'focus-room', 'full-screen timer': 'focus-room', 'fullscreen timer': 'focus-room', 'full screen study timer': 'focus-room',
   'full screen focus': 'focus-room', 'full-screen focus': 'focus-room', 'full-screen focus room': 'focus-room', 'focus room timer': 'focus-room',
-  journal: 'journal', books: 'books', reading: 'books', money: 'money', budget: 'money', expenses: 'money',
+  journal: 'journal', books: 'books', reading: 'books', music: 'music', 'music room': 'music', spotify: 'music', songs: 'music', playlists: 'music', money: 'money', budget: 'money', expenses: 'money',
   notes: 'notes', web: 'web', website: 'web', websites: 'web', 'web page': 'web', 'web pages': 'web', 'web links': 'web', links: 'web', bookmarks: 'web', sites: 'web',
   settings: 'settings', trophies: 'trophies', garden: 'trophies'
 };
-const VIEW_LABELS = { today: 'Today', insights: 'Insights', calendar: 'Calendar', todos: 'To-dos', goals: 'Goals', habits: 'Habits & wellness', gym: 'Gym', study: 'Study', 'focus-room': 'the full-screen focus room', journal: 'Journal', books: 'Books', money: 'Money', notes: 'Notes', web: 'Web', settings: 'Settings' };
+const VIEW_LABELS = { today: 'Today', insights: 'Insights', calendar: 'Calendar', todos: 'To-dos', goals: 'Goals', habits: 'Habits & wellness', gym: 'Gym', study: 'Study', 'focus-room': 'the full-screen focus room', journal: 'Journal', books: 'Books', music: 'Music', money: 'Money', notes: 'Notes', web: 'Web', settings: 'Settings' };
 
 function viewForTarget(target) {
   const key = String(target || '').toLowerCase().replace(/^(?:the|my|a)\s+/, '').replace(/\s+(?:page|view|section|tab)$/, '').trim();

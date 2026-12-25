@@ -85,7 +85,13 @@ const ICON_PATHS = {
   undo: '<path d="M4 9.5h9a5.5 5.5 0 0 1 0 11H8"/><path d="M7.5 5.5 4 9.5l3.5 4"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/>',
   globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.4 3.7 5.2 3.7 8.5s-1.3 6.1-3.7 8.5c-2.4-2.4-3.7-5.2-3.7-8.5s1.3-6.1 3.7-8.5Z"/>',
-  link: '<path d="M10.2 13.8a4.2 4.2 0 0 0 5.9 0l2.4-2.4a4.2 4.2 0 0 0-5.9-5.9l-1.1 1.1"/><path d="M13.8 10.2a4.2 4.2 0 0 0-5.9 0l-2.4 2.4a4.2 4.2 0 0 0 5.9 5.9l1.1-1.1"/>'
+  link: '<path d="M10.2 13.8a4.2 4.2 0 0 0 5.9 0l2.4-2.4a4.2 4.2 0 0 0-5.9-5.9l-1.1 1.1"/><path d="M13.8 10.2a4.2 4.2 0 0 0-5.9 0l-2.4 2.4a4.2 4.2 0 0 0 5.9 5.9l1.1-1.1"/>',
+  music: '<path d="M9 18V5.5l10-2v12.5"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>',
+  headphones: '<path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="13" width="4.5" height="7" rx="2"/><rect x="16.5" y="13" width="4.5" height="7" rx="2"/>',
+  skipBack: '<path d="M19 5.5v13L8.5 12 19 5.5Z" fill="currentColor" stroke="none"/><path d="M5 5.5v13"/>',
+  skipForward: '<path d="M5 5.5v13L15.5 12 5 5.5Z" fill="currentColor" stroke="none"/><path d="M19 5.5v13"/>',
+  disc: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.8"/><circle cx="12" cy="12" r=".7" fill="currentColor" stroke="none"/>',
+  speaker: '<rect x="5" y="2.8" width="14" height="18.4" rx="3"/><circle cx="12" cy="14.5" r="3.5"/><circle cx="12" cy="7" r="1.2" fill="currentColor" stroke="none"/>'
 };
 
 export function icon(name, cls = '') {
@@ -129,6 +135,99 @@ export const TODAY_WIDGETS = [
   { id: 'mood', name: 'Mood check-in', icon: 'heart', hint: 'A quick “How are you arriving?” row.' }
 ];
 export const TODAY_WIDGET_IDS = TODAY_WIDGETS.map((w) => w.id);
+
+// Widgets shown on each page. The page header and quick actions stay; every
+// listed block can be hidden and brought back from that page or Settings.
+export const VIEW_WIDGETS = {
+  today: TODAY_WIDGETS,
+  insights: [
+    { id: 'hero', name: 'Week at a glance', icon: 'sparkle', hint: 'Headline, balance and week summary.' },
+    { id: 'stats', name: 'Stat tiles', icon: 'chart', hint: 'The key numbers for your week.' },
+    { id: 'heat', name: 'Ritual heatmap', icon: 'habits', hint: 'Twelve weeks of showing up.' },
+    { id: 'notes', name: 'What your week is saying', icon: 'sparkle', hint: 'Gentle observations and mood check-ins.' },
+    { id: 'trend', name: 'Focus & movement', icon: 'timer', hint: 'Eight-week focus and workout bars.' },
+    { id: 'life', name: 'The wider picture', icon: 'wallet', hint: 'Spending and reading progress.' }
+  ],
+  calendar: [
+    { id: 'fortnight', name: 'Fortnight glance', icon: 'calendar', hint: 'Two-week strip above the calendar.' },
+    { id: 'month', name: 'Calendar grid', icon: 'calendar', hint: 'Month or week grid with events.' },
+    { id: 'day', name: 'Selected day panel', icon: 'journal', hint: 'Details and quick add for the chosen day.' }
+  ],
+  todos: [
+    { id: 'horizon', name: 'Week horizon', icon: 'calendar', hint: 'Open to-dos across the next seven days.' },
+    { id: 'list', name: 'To-do list', icon: 'todo', hint: 'Filters and your open, dated and finished to-dos.' },
+    { id: 'momentum', name: 'Today’s momentum', icon: 'sparkle', hint: 'Done today, open, overdue and finished counts.' },
+    { id: 'focus', name: 'If you do one thing', icon: 'target', hint: 'The next small step worth doing.' },
+    { id: 'quote', name: 'Gentle reminder', icon: 'feather', hint: 'A small quote for the list.' }
+  ],
+  goals: [
+    { id: 'summary', name: 'Goal summary', icon: 'target', hint: 'Average progress, season quote and counts.' },
+    { id: 'active', name: 'Goals in progress', icon: 'target', hint: 'Your active goal cards.' },
+    { id: 'completed', name: 'Completed goals', icon: 'trophy', hint: 'Finished goals on the shelf.' }
+  ],
+  habits: [
+    { id: 'streak', name: 'Soft streaks', icon: 'flame', hint: 'Streak orbit and saved days off.' },
+    { id: 'rituals', name: 'Your rituals', icon: 'habits', hint: 'Weekly habit grid.' },
+    { id: 'water', name: 'Water', icon: 'droplet', hint: 'Glasses of water today.' },
+    { id: 'sleep', name: 'Last night’s sleep', icon: 'moon', hint: 'Rest hours and target slider.' },
+    { id: 'breathe', name: '60-second reset', icon: 'wind', hint: 'Breathing pause.' }
+  ],
+  gym: [
+    { id: 'hero', name: 'This week’s movement', icon: 'gym', hint: 'Weekly goal ring and day dots.' },
+    { id: 'stats', name: 'Week stats', icon: 'chart', hint: 'Volume, time moved and personal-best count.' },
+    { id: 'mosaic', name: 'Movement mosaic', icon: 'flame', hint: 'Twelve weeks of active days.' },
+    { id: 'chart', name: 'Training volume', icon: 'chart', hint: 'Eight-week volume bars.' },
+    { id: 'prs', name: 'Personal bests', icon: 'trophy', hint: 'Your strength shelf.' },
+    { id: 'log', name: 'Workout log', icon: 'dumbbell', hint: 'All logged workouts and import.' }
+  ],
+  study: [
+    { id: 'timer', name: 'Focus room', icon: 'timer', hint: 'Timer, modes, sound and linked task.' },
+    { id: 'rhythm', name: 'Study rhythm', icon: 'chart', hint: 'Weekly minutes, goal and recent sessions.' },
+    { id: 'decks', name: 'Flashcards', icon: 'cards', hint: 'Your decks and review cards.' }
+  ],
+  journal: [
+    { id: 'sky', name: 'Mood sky', icon: 'heart', hint: 'The changing sky for today’s mood.' },
+    { id: 'editor', name: 'Today’s page', icon: 'feather', hint: 'Mood, prompt, energy and gratitude.' },
+    { id: 'trend', name: 'Mood lately', icon: 'chart', hint: 'Two gentle weeks of moods.' },
+    { id: 'history', name: 'Earlier pages', icon: 'journal', hint: 'Past journal entries.' }
+  ],
+  books: [
+    { id: 'stats', name: 'Reading stats', icon: 'chart', hint: 'Books finished, pages read and reading days.' },
+    { id: 'shelf', name: 'Bookshelf', icon: 'books', hint: 'Currently reading, up next and finished.' },
+    { id: 'detail', name: 'Book details', icon: 'bookOpen', hint: 'The selected book, progress and log pages.' }
+  ],
+  music: [
+    { id: 'room', name: 'Listening room', icon: 'music', hint: 'The Meadow Hi-Fi cabinet, turntable and record crate.' }
+  ],
+  money: [
+    { id: 'budget', name: 'Left to spend', icon: 'wallet', hint: 'Monthly budget, spending and daily pace.' },
+    { id: 'bills', name: 'Bills & subscriptions', icon: 'receipt', hint: 'Monthly bills and paid ticks.' },
+    { id: 'forecast', name: 'Spending forecast', icon: 'chart', hint: 'Projected month and comparison.' },
+    { id: 'spending', name: 'Spending list', icon: 'money', hint: 'Expenses logged this month.' },
+    { id: 'bloom', name: 'Spending bloom', icon: 'flower', hint: 'Category flower and totals.' }
+  ],
+  notes: [
+    { id: 'toolbar', name: 'Note filters', icon: 'search', hint: 'All, reading and pinned filters with counts.' },
+    { id: 'board', name: 'Notes board', icon: 'notes', hint: 'Reading notes, other notes and the pinboard.' }
+  ],
+  web: [
+    { id: 'hero', name: 'Web intro', icon: 'globe', hint: 'Page story and site counts.' },
+    { id: 'launchpad', name: 'Pinned launchpad', icon: 'pin', hint: 'One-click tiles for pinned sites.' },
+    { id: 'library', name: 'Site library', icon: 'link', hint: 'Search, category chips and all saved sites.' }
+  ],
+  settings: [
+    { id: 'profile', name: 'About you', icon: 'user', hint: 'Your name for the greeting.' },
+    { id: 'rhythms', name: 'Your rhythms', icon: 'target', hint: 'Weekly goals, budget, currency and units.' },
+    { id: 'appearance', name: 'Appearance', icon: 'palette', hint: 'Themes, accent colour and background photo.' },
+    { id: 'illustration', name: 'Today illustration', icon: 'image', hint: 'Pick the living art for Today.' },
+    { id: 'widgets', name: 'Page widgets', icon: 'settings', hint: 'Choose widgets for every tab.' },
+    { id: 'ai', name: 'Jarvis AI', icon: 'sparkle', hint: 'AI service, key and planner summary.' },
+    { id: 'install', name: 'Install Meadow', icon: 'download', hint: 'Install the app for offline use.' },
+    { id: 'sync', name: 'Sync across devices', icon: 'restart', hint: 'Keep devices on the same planner.' },
+    { id: 'data', name: 'Your data & help', icon: 'lock', hint: 'Backups, imports, fresh start and help.' }
+  ]
+};
+export const VIEW_WIDGET_IDS = Object.fromEntries(Object.entries(VIEW_WIDGETS).map(([view, list]) => [view, list.map((w) => w.id)]));
 
 export const CATEGORY_META = {
   study: { label: 'Study', color: '#6c86a3', icon: 'study' },
@@ -836,7 +935,7 @@ function setOfCompletedPastWeek(today, skipIdx = []) {
 
 export function defaultProfile() {
   return {
-    name: '', theme: 'cream', accent: '', background: '', heroArt: 'meadow', todayHidden: [],
+    name: '', theme: 'cream', accent: '', background: '', heroArt: 'meadow', todayHidden: [], widgetHidden: {},
     currency: 'USD', weightUnit: 'kg',
     weeklyGymGoal: 4, weeklyStudyGoal: 300, monthlyBudget: 1200, booksGoal: 12,
     welcomeDismissed: false
@@ -1115,8 +1214,22 @@ function ensureShape(state) {
   merged.activeDayCount = Math.max(merged.activeDays.length, Math.floor(Number(merged.activeDayCount) || 0));
   if (!THEMES.some((t) => t.id === merged.profile.theme)) merged.profile.theme = 'cream';
   if (!HERO_ART_IDS.includes(merged.profile.heroArt)) merged.profile.heroArt = 'meadow';
-  const hiddenWidgets = Array.isArray(merged.profile.todayHidden) ? merged.profile.todayHidden : [];
-  merged.profile.todayHidden = TODAY_WIDGET_IDS.filter((id) => hiddenWidgets.includes(id));
+  const rawMap = merged.profile.widgetHidden && typeof merged.profile.widgetHidden === 'object' && !Array.isArray(merged.profile.widgetHidden) ? merged.profile.widgetHidden : {};
+  const cleanMap = {};
+  for (const view of Object.keys(VIEW_WIDGET_IDS)) {
+    const ids = VIEW_WIDGET_IDS[view];
+    let picked = Array.isArray(rawMap[view]) ? rawMap[view] : [];
+    if (view === 'today') {
+      // todayHidden is the older key; it wins when present so old backups and
+      // voice commands stay in step with the per-page map.
+      const rawStateProfile = state && typeof state === 'object' && state.profile && typeof state.profile === 'object' ? state.profile : {};
+      if (Object.prototype.hasOwnProperty.call(rawStateProfile, 'todayHidden')) picked = Array.isArray(rawStateProfile.todayHidden) ? rawStateProfile.todayHidden : [];
+    }
+    const cleaned = ids.filter((id) => picked.includes(id));
+    if (cleaned.length) cleanMap[view] = cleaned;
+  }
+  merged.profile.widgetHidden = cleanMap;
+  merged.profile.todayHidden = cleanMap.today || [];
   merged.profile.name = typeof merged.profile.name === 'string' ? merged.profile.name.slice(0, 30) : '';
   if (!['USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD'].includes(merged.profile.currency)) merged.profile.currency = 'USD';
   merged.profile.weightUnit = merged.profile.weightUnit === 'lb' ? 'lb' : 'kg';

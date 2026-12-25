@@ -1,7 +1,7 @@
 // Meadow Planner — Web page: a calm launcher for study sites and school portals.
 // Every link opens in a new tab, because many sites block being shown inside another page.
 import { icon, esc, WEB_CATEGORIES, webHost, webMonogram, webCategoryOf, sortWebLinks, webSearchText, sanitizeWebLinks } from './core.js';
-import { pageHead } from './views-core.js';
+import { pageHead, widgetGate, widgetEmptyHtml } from './views-core.js';
 
 function categoryOf(link) {
   return WEB_CATEGORIES[webCategoryOf(link)];
@@ -80,6 +80,7 @@ function cardHtml(link, hidden) {
 }
 
 export function renderWeb(state, ui) {
+  const wg = widgetGate(state.profile, 'web');
   const links = sanitizeWebLinks(state?.webLinks);
   const query = String(ui?.webQuery || '').trim();
   const q = query.toLowerCase();
@@ -201,9 +202,10 @@ export function renderWeb(state, ui) {
   }
 
   return `<div class="view-wrap web-view">
-    ${pageHead('For school, notes and everything online', 'Web', 'A quiet home for the websites you open all the time. Save a link once, then open it in a new tab from a card that matches the rest of Meadow.', addBtn)}
-    ${hero}
-    ${launchpad}
-    ${body}
+    ${pageHead('For school, notes and everything online', 'Web', 'A quiet home for the websites you open all the time. Save a link once, then open it in a new tab from a card that matches the rest of Meadow.', addBtn, 'web')}
+    ${wg.show('hero') ? hero : ''}
+    ${wg.show('launchpad') ? (launchpad || (!wg.show('hero') && !wg.show('library') ? `<section class="card web-launchpad" aria-label="Pinned quick launch"><div class="web-launch-head"><div><span class="eyebrow">${icon('pin', 'ic-xs')} Pinned launchpad</span><strong>No pinned sites yet</strong></div></div><p class="tiny-note">${icon('info', 'ic-xs')} Pin a website in your library and it waits here for one-click opening.</p></section>` : '')) : ''}
+    ${wg.show('library') ? body : ''}
+    ${wg.allHidden ? widgetEmptyHtml('web') : ''}
   </div>`;
 }

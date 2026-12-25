@@ -3,9 +3,9 @@ import {
   icon, esc, todayKey, fmtDate, fmtLongDate, fmtMoney, fmtNum, fmtMoneyShort, fmtFileSize, relativeDay, pct, getLevelInfo, timeRange,
   computeStreak, TROPHIES, unlockedTrophies, THEMES, STUDY_SUBJECTS, WORKOUT_TYPES, WORKOUT_DATALIST,
   TASK_CATEGORIES, TASK_RECURRENCE, CATEGORY_META, GOAL_AREAS, EXPENSE_CATEGORIES, BOOK_COLORS, NOTE_COLORS, DECK_COLORS,
-  HABIT_COLORS, HABIT_ICONS, TODAY_WIDGETS, WEB_CATEGORIES, WEB_COLORS
+  HABIT_COLORS, HABIT_ICONS, TODAY_WIDGETS, VIEW_WIDGETS, WEB_CATEGORIES, WEB_COLORS
 } from './core.js';
-import { ring, moodFace, moodMeta, MOODS, catPill, todayWidgetListHtml, todayWidgetShownCount } from './views-core.js';
+import { ring, moodFace, moodMeta, MOODS, catPill, widgetListHtml, widgetShownCount, VIEW_TITLES } from './views-core.js';
 import { searchPlanner } from './search.js';
 
 export function modalShell(inner, opts = {}) {
@@ -480,19 +480,34 @@ export function modalBig3(state) {
     <div class="modal-actions"><button type="button" class="btn btn-primary" data-action="close-modal">Done</button></div>`, { size: 'md' });
 }
 
-/* ---------- Today page widgets ---------- */
-export function modalTodayWidgets(state) {
+/* ---------- Page widgets (Today and every other tab) ---------- */
+export function modalWidgets(state, view = 'today') {
+  const v = typeof view === 'string' && Object.prototype.hasOwnProperty.call(VIEW_WIDGETS, view) ? view : 'today';
   const profile = state?.profile || {};
-  const shown = todayWidgetShownCount(profile);
+  const list = VIEW_WIDGETS[v];
+  const shown = widgetShownCount(profile, v);
+  const title = VIEW_TITLES[v] || v;
+  const isToday = v === 'today';
+  const eyebrow = isToday ? 'Make Today yours' : `Make ${title} yours`;
+  const heading = isToday ? 'Today page widgets' : `${title} widgets`;
+  const sub = isToday
+    ? 'Choose what shows on your Today page. Turn anything off to hide it, and turn it back on any time. The hero, greeting and quick buttons always stay.'
+    : `Choose what shows on your ${title} page. Turn anything off to hide it, and turn it back on any time. The page header and quick actions always stay.`;
+  const resetBtn = isToday
+    ? `<button type="button" class="btn btn-ghost" data-action="today-widgets-reset" ${shown === list.length ? 'disabled' : ''} data-view="today">${icon('restart', 'ic-xs')} Show all</button>`
+    : `<button type="button" class="btn btn-ghost" data-action="view-widgets-reset" data-view="${v}" ${shown === list.length ? 'disabled' : ''}>${icon('restart', 'ic-xs')} Show all</button>`;
   return modalShell(`
-    ${mHead('Make Today yours', 'Today page widgets', 'Choose what shows on your Today page. Turn anything off to hide it, and turn it back on any time. The hero, greeting and quick buttons always stay.')}
-    <div class="today-widget-summary"><span class="soft-count">${shown} of ${TODAY_WIDGETS.length} showing</span><span class="tiny-note">Changes save straight away.</span></div>
-    <div class="today-widget-list">${todayWidgetListHtml(profile)}</div>
+    ${mHead(eyebrow, heading, sub)}
+    <div class="today-widget-summary"><span class="soft-count">${shown} of ${list.length} showing</span><span class="tiny-note">Changes save straight away.</span></div>
+    <div class="today-widget-list">${widgetListHtml(profile, v)}</div>
     <div class="modal-actions today-widget-actions">
-      <button type="button" class="btn btn-ghost" data-action="today-widgets-reset" ${shown === TODAY_WIDGETS.length ? 'disabled' : ''}>${icon('restart', 'ic-xs')} Show all</button>
+      ${resetBtn}
       <span class="push-left"></span>
       <button type="button" class="btn btn-primary" data-action="close-modal">Done</button>
     </div>`, { size: 'md' });
+}
+export function modalTodayWidgets(state) {
+  return modalWidgets(state, 'today');
 }
 
 /* ---------- Share week card ---------- */

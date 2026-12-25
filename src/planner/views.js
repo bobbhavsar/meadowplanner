@@ -5,6 +5,7 @@ import { renderHabits, renderGym, renderStudy } from './views-grow.js';
 import { renderJournal, renderBooks, renderMoney, renderNotes, renderSettings } from './views-life.js';
 import { renderInsights } from './views-insights.js';
 import { renderWeb } from './views-web.js';
+import { renderMusic } from './views-music.js';
 
 export function renderView(state, ui) {
   switch (ui.view) {
@@ -18,6 +19,7 @@ export function renderView(state, ui) {
     case 'study': return renderStudy(state, ui);
     case 'journal': return renderJournal(state, ui);
     case 'books': return renderBooks(state, ui);
+    case 'music': return renderMusic(state, ui);
     case 'money': return renderMoney(state, ui);
     case 'notes': return renderNotes(state, ui);
     case 'web': return renderWeb(state, ui);

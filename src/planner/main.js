@@ -5,7 +5,7 @@ import {
   getLevelInfo, computeStreak, unlockedTrophies, todayKey, dateKey, parseDateKey, addDays, startOfWeek, weekKeys,
   fmtDate, fmtLongDate, relativeDay, timeLabel, timeRange, timeToMinutes, minutesToTime, weekWorkouts, workoutVolume,
   pct, fmtNum, fmtFileSize, fmtMoney, clamp, round, uid, kgToDisplay, displayToKg, dueFlashcards, nextRecurringDue, TASK_RECURRENCE,
-  snapshotItems, recordDeletions, reconcileRestoredState, HERO_ART_OPTIONS, HERO_ART_IDS, TODAY_WIDGETS, TODAY_WIDGET_IDS,
+  snapshotItems, recordDeletions, reconcileRestoredState, HERO_ART_OPTIONS, HERO_ART_IDS, TODAY_WIDGETS, TODAY_WIDGET_IDS, VIEW_WIDGETS, VIEW_WIDGET_IDS,
   normalizeWebUrl, WEB_CATEGORIES, WEB_COLORS, WEB_PRESETS
 } from './core.js';
 import { parseQuickCapture, parseWorkoutFile, sampleWorkoutCsv, parseCardImport } from './parsers.js';
@@ -16,7 +16,7 @@ import {
   modalShell, modalQuickAdd, modalTask, modalEvent, modalHabit, modalWorkout, modalImport, modalDeck, modalStudy, modalTimerCustom,
   modalReview, modalGoal, modalGoalProgress, modalBook, modalExpense, modalBudget, modalNote, modalTrophies,
   modalReset, modalConfirm, modalPhoto, modalSearch, searchResultsHtml,
-  modalBill, modalIcsImport, modalBig3, modalWeekCard, modalInstallHelp, modalTodayWidgets, modalWebLink
+  modalBill, modalIcsImport, modalBig3, modalWeekCard, modalInstallHelp, modalTodayWidgets, modalWidgets, modalWebLink
 } from './modals.js';
 import { firstSearchResult } from './search.js';
 import { buildCalendarIcs, calendarFileName } from './export-ics.js';
@@ -24,6 +24,11 @@ import { parseIcsEvents } from './import-ics.js';
 import { makeWeekCardPreview } from './insights.js';
 import { SOUNDSCAPES, getSoundState, toggleSoundscape, setSoundscapeVolume, pauseSoundscapeForPage, resumeSoundscapeForPage } from './focus-sounds.js';
 import { formatClock } from './views-grow.js';
+import {
+  initMusic, getMusicSnapshot, musicStartDemo, musicExitDemo, musicToggle, musicSkip, musicSeek, musicPlayItem,
+  musicSetVolume, musicToggleMute, musicSearch, musicClearSearch, musicRefresh, musicTransferDevice, musicDisconnect,
+  musicForgetClient, musicClearError, connectSpotify, musicRedirectUri, updateMusicProgressDom, formatClock as formatMusicClock
+} from './music.js';
 import { focusRoomHtml, updateFocusRoom, enterNativeFullscreen, exitNativeFullscreen, isNativeFullscreen, FOCUS_RING_C } from './focus-room.js';
 import { createJarvis } from './jarvis.js';
 import { AI_PROVIDERS, normalizeAiConfig, saveAiConfig, askJarvisAi, aiStatus } from './jarvis-ai.js';
@@ -60,6 +65,7 @@ const freshUi = () => ({
   icsImport: null, weekCard: null,
   installReady: pwaState.ready, installStandalone: pwaState.standalone || isStandaloneMode(),
   bookPdfDraft: null, bookPdfRemove: false, bookBusy: false,
+  musicOpen: false, musicQuery: '', musicClientDraft: '',
   deckDraft: null, deckEditing: false, deckImportOpen: false, deckImportText: '',
   resetDraft: { step: 0, wentWell: '', canWait: '', next: '' },
   searchQuery: '',
@@ -208,16 +214,22 @@ function openModal(config) {
   const focusTarget = modalRoot.querySelector('[data-autofocus], .modal-card input:not([type="hidden"]):not([type="file"]):not([type="radio"]):not([type="checkbox"]), .modal-card textarea, .modal-card select, .modal-card .review-card, .modal-card .import-dropzone');
   if (focusTarget) setTimeout(() => { try { focusTarget.focus({ preventScroll: true }); } catch { /* noop */ } }, 40);
 }
-function restoreModalTrigger(trigger) {
-  if (trigger && document.contains(trigger)) setTimeout(() => { try { trigger.focus({ preventScroll: true }); } catch { /* noop */ } }, 30);
+function restoreModalTrigger(trigger, widgetsFallback = false) {
+  setTimeout(() => {
+    let target = trigger && document.contains(trigger) ? trigger : null;
+    // If the trigger was an empty-state Choose widgets card that reset removed, land on the page picker button.
+    if (!target && widgetsFallback) target = document.querySelector('.view-root .page-widgets-btn') || document.querySelector('.view-root [data-action="open-today-widgets"]');
+    if (target) { try { target.focus({ preventScroll: true }); } catch { /* noop */ } }
+  }, 30);
 }
 function dismissModal() {
+  const fromWidgets = isWidgetsModal(ui.modal);
   const trigger = ui.modalTrigger;
   ui.modalTrigger = null;
   ui.modal = null;
   ui.review = null;
   renderModal();
-  restoreModalTrigger(trigger);
+  restoreModalTrigger(trigger, fromWidgets);
   if (syncRedrawHook) syncRedrawHook();
 }
 function closeModal() {
@@ -226,6 +238,7 @@ function closeModal() {
   const pending = ui.pendingLevelUp;
   ui.pendingLevelUp = null;
   const wasReview = ui.modal?.type === 'review';
+  const fromWidgets = isWidgetsModal(ui.modal);
   const trigger = ui.modalTrigger;
   ui.modalTrigger = null;
   ui.modal = null;
@@ -234,9 +247,11 @@ function closeModal() {
   if (wasReview) renderApp({ preserveScroll: true });
   if (pendingFocus) setTimeout(() => showFocusDone(pendingFocus), 280);
   else if (pending) setTimeout(() => showLevelUp(pending), 280);
-  else restoreModalTrigger(trigger);
+  else restoreModalTrigger(trigger, fromWidgets);
   if (syncRedrawHook) syncRedrawHook();
 }
+const isWidgetsModal = (m) => !!m && (m.type === 'today-widgets' || m.type === 'widgets');
+const isViewKey = (view) => typeof view === 'string' && Object.prototype.hasOwnProperty.call(VIEW_WIDGETS, view);
 function renderModal() {
   if (!ui.modal) {
     modalRoot.innerHTML = '';
@@ -246,7 +261,7 @@ function renderModal() {
   document.body.classList.add('modal-open');
   const prevCard = modalRoot.querySelector('.modal-card');
   let keepFocus = null, keepScroll = 0;
-  if (prevCard && ui.modal.type === 'today-widgets') {
+  if (prevCard && isWidgetsModal(ui.modal)) {
     const active = document.activeElement;
     const list = prevCard.querySelector('.today-widget-list');
     if (list) keepScroll = list.scrollTop;
@@ -270,6 +285,7 @@ function renderModal() {
       case 'ics-import': html = modalIcsImport(ui.icsImport); break;
       case 'big3': html = modalBig3(state); break;
       case 'today-widgets': html = modalTodayWidgets(state); break;
+      case 'widgets': html = modalWidgets(state, m.view || 'today'); break;
       case 'install-help': html = modalInstallHelp(); break;
       case 'week-card': html = modalWeekCard(ui.weekCard); break;
       case 'study': html = modalStudy(); break;
@@ -299,7 +315,7 @@ function renderModal() {
   if (!html) { ui.modal = null; modalRoot.innerHTML = ''; document.body.classList.remove('modal-open'); return; }
   modalRoot.innerHTML = html;
   bindModalDom();
-  if (ui.modal.type === 'today-widgets') {
+  if (isWidgetsModal(ui.modal)) {
     const list = modalRoot.querySelector('.today-widget-list');
     if (list) list.scrollTop = keepScroll;
     if (keepFocus) {
@@ -1435,28 +1451,41 @@ function finishBreathing() {
 /* ============================================================
    ACTIONS
    ============================================================ */
-/** Save a new hidden-widget list, refresh the app and modal, and keep keyboard focus. */
-function applyTodayHidden(nextHidden, message, toastIcon) {
+/** Save a hidden-widget list for one page, refresh the app and modal, and keep keyboard focus. */
+function applyViewHidden(view, nextHidden, message, toastIcon) {
+  const targetView = isViewKey(view) ? view : 'today';
   const active = document.activeElement;
   const focusWidget = active && active.getAttribute ? active.getAttribute('data-widget') : null;
   const focusAction = active && active.getAttribute ? active.getAttribute('data-action') : null;
+  const focusView = active && active.getAttribute ? active.getAttribute('data-view') : null;
   const inSettings = !!(active && active.closest && active.closest('#settings-today-widgets'));
   const hidden = new Set(Array.isArray(nextHidden) ? nextHidden : []);
-  state.profile.todayHidden = TODAY_WIDGET_IDS.filter((id) => hidden.has(id));
+  const clean = VIEW_WIDGET_IDS[targetView].filter((id) => hidden.has(id));
+  if (!state.profile.widgetHidden || typeof state.profile.widgetHidden !== 'object' || Array.isArray(state.profile.widgetHidden)) state.profile.widgetHidden = {};
+  if (clean.length) state.profile.widgetHidden[targetView] = clean;
+  else delete state.profile.widgetHidden[targetView];
+  if (targetView === 'today') state.profile.todayHidden = clean;
   state.profile.updatedAt = Date.now();
   commitLocal();
   renderApp({ preserveScroll: true });
-  if (ui.modal && ui.modal.type === 'today-widgets') renderModal();
+  if (isWidgetsModal(ui.modal)) renderModal();
   if (inSettings) {
     let target = null;
     if (focusWidget) target = document.querySelector(`#settings-today-widgets [data-widget="${focusWidget}"]`);
-    if (!target && focusAction === 'today-widgets-reset') {
-      target = document.querySelector('#settings-today-widgets [data-action="today-widgets-reset"]:not([disabled])')
-        || document.querySelector('#settings-today-widgets [data-widget="big3"]');
+    if (!target && focusAction === 'settings-widget-page' && focusView) {
+      target = document.querySelector(`#settings-today-widgets [data-action="settings-widget-page"][data-view="${focusView}"]`);
     }
+    if (!target && (focusAction === 'today-widgets-reset' || focusAction === 'view-widgets-reset')) {
+      target = document.querySelector(`#settings-today-widgets [data-action="${focusAction}"]:not([disabled])`)
+        || document.querySelector('#settings-today-widgets .today-widget-list [data-widget]');
+    }
+    if (!target) target = document.querySelector('.view-root .page-widgets-btn');
     if (target) { try { target.focus({ preventScroll: true }); } catch { /* noop */ } }
   }
   if (message) toast(message, toastIcon);
+}
+function applyTodayHidden(nextHidden, message, toastIcon) {
+  applyViewHidden('today', nextHidden, message, toastIcon);
 }
 
 /* ============================================================
@@ -1508,6 +1537,70 @@ function syncAiProviderFields(form) {
     if (p && p.keyUrl) link.href = p.keyUrl;
   }
   if (linkLabel) linkLabel.textContent = p && p.keyUrl ? `Get a free ${p.short} key` : '';
+}
+
+let lastMusicErrorShown = '';
+let lastMusicAnnounce = '';
+function announceMusicChange(snapshot) {
+  const pb = snapshot?.playback;
+  let el = document.getElementById('music-announcer');
+  if (!el) {
+    if (!document.body) return;
+    el = document.createElement('div');
+    el.id = 'music-announcer';
+    el.className = 'sr-only';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    el.setAttribute('aria-atomic', 'true');
+    document.body.appendChild(el);
+  }
+  const key = pb?.track ? `${pb.track.key}|${pb.isPlaying ? 'playing' : 'paused'}|${pb.source || ''}` : 'idle';
+  if (key === lastMusicAnnounce) return;
+  lastMusicAnnounce = key;
+  el.textContent = !pb?.track ? '' : `${pb.isPlaying ? 'Now playing' : 'Paused'}: ${pb.track.title} by ${pb.track.artist}${pb.source === 'demo' ? '. Demo mix, no sound.' : '.'}`;
+}
+function focusMusicByAttr(value) {
+  const target = [...appEl.querySelectorAll('[data-music-focus]')].find((el) => el.getAttribute('data-music-focus') === value);
+  if (!target) return false;
+  try { target.focus({ preventScroll: true }); } catch { /* noop */ }
+  return true;
+}
+function handleMusicChange(snapshot) {
+  if (snapshot?.error) {
+    if (snapshot.error !== lastMusicErrorShown) {
+      lastMusicErrorShown = snapshot.error;
+      toast(snapshot.error, 'info');
+    }
+  } else {
+    lastMusicErrorShown = '';
+  }
+  announceMusicChange(snapshot);
+  if (ui.view !== 'music' || ui.modal) return;
+  const active = document.activeElement;
+  let restore = null;
+  if (active && appEl.contains(active) && active !== document.body) {
+    restore = { id: active.id || '', focus: active.getAttribute?.('data-music-focus') || '', start: null, end: null };
+    try {
+      if (typeof active.selectionStart === 'number') { restore.start = active.selectionStart; restore.end = active.selectionEnd; }
+    } catch { /* range inputs have no text selection */ }
+  }
+  const shelfBefore = appEl.querySelector('.music-sleeves');
+  const sleevesLeft = shelfBefore ? shelfBefore.scrollLeft : 0;
+  renderApp({ preserveScroll: true });
+  if (sleevesLeft) {
+    const shelfAfter = appEl.querySelector('.music-sleeves');
+    if (shelfAfter) shelfAfter.scrollLeft = sleevesLeft;
+  }
+  if (!restore) return;
+  let next = null;
+  if (restore.focus) next = [...appEl.querySelectorAll('[data-music-focus]')].find((el) => el.getAttribute('data-music-focus') === restore.focus) || null;
+  if (!next && restore.id) next = document.getElementById(restore.id);
+  if (next && appEl.contains(next)) {
+    try {
+      next.focus({ preventScroll: true });
+      if (restore.start != null && typeof next.setSelectionRange === 'function') next.setSelectionRange(restore.start, restore.end ?? restore.start);
+    } catch { /* noop */ }
+  }
 }
 
 const actions = {
@@ -2252,6 +2345,11 @@ const actions = {
     toast(`Today illustration: ${next.name}. Change it any time in Settings.`, next.icon);
   },
   'open-today-widgets': () => openModal({ type: 'today-widgets' }),
+  'open-view-widgets': (d) => {
+    const view = isViewKey(d.view) ? String(d.view) : (isViewKey(ui.view) ? ui.view : 'today');
+    if (view === 'today') openModal({ type: 'today-widgets' });
+    else openModal({ type: 'widgets', view });
+  },
   'today-widget-toggle': (d) => {
     const id = String(d.widget || '');
     const widget = TODAY_WIDGETS.find((w) => w.id === id);
@@ -2264,6 +2362,35 @@ const actions = {
   'today-widgets-reset': () => {
     const hadHidden = Array.isArray(state.profile.todayHidden) && state.profile.todayHidden.length > 0;
     applyTodayHidden([], hadHidden ? 'All Today widgets are showing again.' : '', 'sparkle');
+  },
+  'view-widget-toggle': (d) => {
+    const view = isViewKey(d.view) ? String(d.view) : '';
+    if (!view) return;
+    if (view === 'today') return actions['today-widget-toggle'](d);
+    const widget = VIEW_WIDGETS[view].find((w) => w.id === String(d.widget || ''));
+    if (!widget) return;
+    const map = state.profile.widgetHidden && typeof state.profile.widgetHidden === 'object' && !Array.isArray(state.profile.widgetHidden) ? state.profile.widgetHidden : {};
+    const hidden = new Set(Array.isArray(map[view]) ? map[view] : []);
+    const turningOn = hidden.has(widget.id);
+    if (turningOn) hidden.delete(widget.id); else hidden.add(widget.id);
+    const pageTitle = VIEW_TITLES[view] || view;
+    applyViewHidden(view, [...hidden], turningOn ? `${widget.name} is back on ${pageTitle}.` : `${widget.name} hidden from ${pageTitle}.`, widget.icon);
+  },
+  'view-widgets-reset': (d) => {
+    const view = isViewKey(d.view) ? String(d.view) : '';
+    if (!view) return;
+    if (view === 'today') return actions['today-widgets-reset']();
+    const map = state.profile.widgetHidden && typeof state.profile.widgetHidden === 'object' && !Array.isArray(state.profile.widgetHidden) ? state.profile.widgetHidden : {};
+    const hadHidden = Array.isArray(map[view]) && map[view].length > 0;
+    const pageTitle = VIEW_TITLES[view] || view;
+    applyViewHidden(view, [], hadHidden ? `All ${pageTitle} widgets are showing again.` : '', 'sparkle');
+  },
+  'settings-widget-page': (d) => {
+    const view = isViewKey(d.view) ? String(d.view) : 'today';
+    ui.widgetSettingsPage = view;
+    renderApp({ preserveScroll: true });
+    const target = document.querySelector(`#settings-today-widgets [data-action="settings-widget-page"][data-view="${view}"]`);
+    if (target) { try { target.focus({ preventScroll: true }); } catch { /* noop */ } }
   },
   'bg-upload': () => document.getElementById('bg-file-input')?.click(),
   'bg-remove': () => { state.profile.background = ''; state.profile.updatedAt = Date.now(); commitLocal(); renderApp({ preserveScroll: true }); toast('Background photo removed.', 'image'); },
@@ -2427,6 +2554,113 @@ const actions = {
     ui.syncDraft = { ...(ui.syncDraft || {}), step: 'email', code: '' };
     ui.syncNotice = '';
     renderApp({ preserveScroll: true });
+  },
+
+  /* music */
+  'music-toggle-lid': () => {
+    ui.musicOpen = !ui.musicOpen;
+    renderApp({ preserveScroll: true });
+    focusMusicByAttr('lid-toggle');
+  },
+  'music-open-setup': () => {
+    ui.musicOpen = true;
+    if (getMusicSnapshot().demo) musicExitDemo();
+    renderApp({ preserveScroll: true });
+    window.setTimeout(() => {
+      const setup = document.getElementById('music-setup');
+      if (setup) {
+        const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        setup.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+      }
+      const input = document.getElementById('music-client-id');
+      if (input) { try { input.focus({ preventScroll: true }); } catch { /* noop */ } }
+    }, 140);
+  },
+  'music-demo': () => {
+    ui.musicOpen = true;
+    ui.musicQuery = '';
+    musicStartDemo();
+    window.setTimeout(() => { focusMusicByAttr('deck-toggle'); }, 0);
+  },
+  'music-demo-connect': () => {
+    musicExitDemo();
+    window.setTimeout(() => {
+      const input = document.getElementById('music-client-id');
+      if (!input) return;
+      const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      try {
+        input.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+        input.focus({ preventScroll: true });
+      } catch { /* noop */ }
+    }, 100);
+  },
+  'music-exit-demo': () => {
+    musicExitDemo();
+    window.setTimeout(() => { focusMusicByAttr('music-open-setup-top'); }, 0);
+  },
+  'music-forget-client': () => {
+    ui.musicClientDraft = '';
+    musicForgetClient();
+    toast('Saved Spotify Client ID removed from this device.', 'trash');
+    window.setTimeout(() => { const input = document.getElementById('music-client-id'); if (input) { try { input.focus({ preventScroll: true }); } catch { /* noop */ } } }, 0);
+  },
+  'music-refresh': () => { musicRefresh().catch(() => {}); },
+  'music-disconnect': () => {
+    ui.musicQuery = '';
+    musicDisconnect();
+    toast('Spotify disconnected. Your Client ID stays on this device.', 'headphones');
+    window.setTimeout(() => { const input = document.getElementById('music-client-id'); if (input) { try { input.focus({ preventScroll: true }); } catch { /* noop */ } } }, 0);
+  },
+  'music-clear-error': () => { musicClearError(); },
+  'music-toggle': () => { musicToggle(); },
+  'music-next': () => { musicSkip(1); },
+  'music-prev': () => { musicSkip(-1); },
+  'music-mute': () => { musicToggleMute(); },
+  'music-play-item': (d) => { musicPlayItem(d.key || ''); },
+  'music-device': (d) => {
+    const id = String(d.deviceId || '');
+    if (!id) return;
+    const snap = getMusicSnapshot();
+    const device = (snap.devices || []).find((x) => x.id === id);
+    const name = device?.name || (snap.playback?.deviceId === id ? snap.playback?.deviceName : '') || (snap.sdk?.deviceId === id ? 'Meadow Hi-Fi' : 'the new speaker');
+    if (snap.playback?.deviceId === id) { toast(`Already playing on ${name}.`, 'speaker'); return; }
+    musicTransferDevice(id).then((ok) => { if (ok) toast(`Playback moved to ${name}.`, 'speaker'); });
+  },
+  'music-focus-search': () => {
+    const input = document.getElementById('music-search-input');
+    if (!input) return;
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    try { input.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); input.focus({ preventScroll: true }); } catch { /* noop */ }
+  },
+  'music-clear-search': () => {
+    ui.musicQuery = '';
+    musicClearSearch();
+    window.setTimeout(() => { const input = document.getElementById('music-search-input'); if (input) { try { input.focus({ preventScroll: true }); } catch { /* noop */ } } }, 0);
+  },
+  'music-focus-crate': () => {
+    const crate = document.getElementById('music-crate');
+    if (!crate) return;
+    const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    crate.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+    window.setTimeout(() => {
+      const first = crate.querySelector('[data-action="music-play-item"]');
+      if (first) { try { first.focus({ preventScroll: true }); } catch { /* noop */ } }
+    }, reduce ? 40 : 360);
+  },
+  'music-copy-redirect': async () => {
+    const value = musicRedirectUri();
+    if (!value) return;
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(value);
+      else {
+        const ta = document.createElement('textarea');
+        ta.value = value; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+      }
+      toast('Redirect URI copied. Paste it into your Spotify app settings.', 'check');
+    } catch {
+      toast('Could not copy. Select the address and copy it by hand.', 'info');
+    }
   }
 };
 
@@ -2897,6 +3131,26 @@ const forms = {
       toast(`Added ${name} to your Web page.`, 'globe');
     }
   },
+  'music-connect': (form) => {
+    const input = form.querySelector('#music-client-id');
+    ui.musicClientDraft = input ? input.value : '';
+    return connectSpotify(ui.musicClientDraft);
+  },
+  'music-search': (form) => {
+    const input = form.querySelector('#music-search-input');
+    const q = input ? String(input.value || '') : '';
+    ui.musicQuery = q;
+    if (!q.trim()) {
+      ui.musicQuery = '';
+      const snap = getMusicSnapshot();
+      const hadSearch = !!(snap.search.q || snap.search.done || snap.search.loading);
+      if (hadSearch) musicClearSearch();
+      else renderApp({ preserveScroll: true });
+      window.setTimeout(() => { const el = document.getElementById('music-search-input'); if (el) { try { el.focus({ preventScroll: true }); } catch { /* noop */ } } }, 0);
+      return;
+    }
+    return musicSearch(q);
+  },
   'reset-form': (form) => {
     const step = ui.resetDraft.step || 0;
     const field = ['wentWell', 'canWait', 'next'][step];
@@ -2985,6 +3239,26 @@ document.addEventListener('input', (e) => {
   if (!t) return;
   if (t.id === 'search-input') { ui.searchQuery = t.value; updateSearchResultsDom(); return; }
   if (t.id === 'web-search') { ui.webQuery = t.value; filterWebCardsDom(t.value); return; }
+  if (t.id === 'music-search-input') { ui.musicQuery = t.value; return; }
+  if (t.id === 'music-client-id') { ui.musicClientDraft = t.value; return; }
+  if (t.matches?.('[data-music-seek]')) {
+    const max = Math.max(1, Number(t.max) || 1);
+    const val = Math.max(0, Number(t.value) || 0);
+    const p = Math.max(0, Math.min(100, (val / max) * 100));
+    t.style.setProperty('--seek', `${p}%`);
+    const row = t.closest('.music-progress-row');
+    const cur = row?.querySelector('[data-music-current]');
+    if (cur) cur.textContent = formatMusicClock(val);
+    return;
+  }
+  if (t.matches?.('[data-music-volume]')) {
+    const val = Math.max(0, Math.min(100, Math.round(Number(t.value) || 0)));
+    t.style.setProperty('--vol', `${val}%`);
+    const wrap = t.closest('.music-volume');
+    const num = wrap?.querySelector('.music-volume-num');
+    if (num) num.textContent = `${val}%`;
+    return;
+  }
   if (t.id === 'quick-capture-input' || t.id === 'quick-add-modal-input') { updateQuickPreview(t); return; }
   if (t.id === 'journal-text' || t.id === 'journal-gratitude') {
     ensureJournalDraft();
@@ -3005,6 +3279,8 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const t = e.target;
   if (!t) return;
+  if (t.matches?.('[data-music-seek]')) { musicSeek(Number(t.value) || 0); return; }
+  if (t.matches?.('[data-music-volume]')) { musicSetVolume(Number(t.value) || 0); return; }
   if (t.closest?.('[data-jarvis-ai-provider]')) { syncAiProviderFields(t.closest('form')); return; }
   if (t.id === 'import-file-input') { handleImportFile(t.files?.[0]); t.value = ''; return; }
   if (t.id === 'ics-file-input') { const file = t.files?.[0] || null; t.value = ''; handleIcsFile(file); return; }
@@ -3057,6 +3333,17 @@ document.addEventListener('keydown', (e) => {
       return;
     }
     return;
+  }
+  // Music room: arrow keys skip songs, Space toggles play when not on a control and the room is shown.
+  const roomHidden = !!(state.profile && state.profile.widgetHidden && Array.isArray(state.profile.widgetHidden.music) && state.profile.widgetHidden.music.includes('room'));
+  if (ui.view === 'music' && ui.musicOpen && !roomHidden && !ui.modal && !typingInField && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === 'ArrowRight') { e.preventDefault(); actions['music-next'](); return; }
+    if (e.key === 'ArrowLeft') { e.preventDefault(); actions['music-prev'](); return; }
+    if ((e.key === ' ' || e.code === 'Space') && !target?.closest?.('button, a, input, textarea, select, [role="button"], [contenteditable="true"]')) {
+      e.preventDefault();
+      if (!e.repeat) actions['music-toggle']();
+      return;
+    }
   }
   // Search: Ctrl/Cmd+K anywhere, "/" when no dialog is open and not typing.
   if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === 'k' || e.key === 'K')) {
@@ -3128,6 +3415,7 @@ setInterval(() => {
     if (!ui.modal) renderApp({ preserveScroll: true });
   }
   tickTimer();
+  updateMusicProgressDom();
 }, 300);
 
 /* ============================================================
@@ -3236,6 +3524,14 @@ function init() {
     }
   });
   syncRedrawHook = () => setTimeout(redrawAfterSync, 0);
+  initMusic(handleMusicChange).then((res) => {
+    if (res?.handledRedirect) {
+      ui.musicOpen = true;
+      ui.musicQuery = '';
+      navigate('music');
+      if (res.connectedNow) toast('Spotify connected. Welcome to the listening room.', 'headphones');
+    }
+  }).catch(() => {});
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
@@ -3270,6 +3566,7 @@ window.__meadow = {
   get jarvis() { return jarvis; },
   get sync() { return syncStatus(); },
   get sound() { return getSoundState(); },
+  get music() { return getMusicSnapshot(); },
   navigate,
   version: '1.1.0'
 };

@@ -4,7 +4,7 @@ import {
   getLevelInfo, computeStreak, pct, fmtNum, fmtMoney, weekKeys, weekWorkouts,
   weekStudyMinutes, buildWeekBarData, habitDone, habitStreak, habitWeekCount, workoutVolume,
   kgToDisplay, weightText, fmtMonthYear, THEMES, CATEGORY_META, TASK_CATEGORIES, TASK_RECURRENCE,
-  HERO_ART_OPTIONS, HERO_ART_IDS, TODAY_WIDGETS, TODAY_WIDGET_IDS
+  HERO_ART_OPTIONS, HERO_ART_IDS, TODAY_WIDGETS, TODAY_WIDGET_IDS, VIEW_WIDGETS, VIEW_WIDGET_IDS
 } from './core.js';
 import { SCORE_TIERS, dailyScore, scoreBoost } from './score.js';
 import { daypartOf, clockText, longDateText, dayDialHtml, gardenBloomHtml } from './delight.js';
@@ -25,6 +25,7 @@ export const NAV_GROUPS = [
   { label: 'Life', items: [
     { view: 'journal', label: 'Journal', icon: 'journal' },
     { view: 'books', label: 'Books', icon: 'books' },
+    { view: 'music', label: 'Music', icon: 'music' },
     { view: 'money', label: 'Money', icon: 'money' },
     { view: 'notes', label: 'Notes', icon: 'notes' },
     { view: 'web', label: 'Web', icon: 'globe' },
@@ -34,7 +35,7 @@ export const NAV_GROUPS = [
 
 export const VIEW_TITLES = {
   today: 'Today', insights: 'Insights', calendar: 'Calendar', todos: 'To-dos', goals: 'Goals', habits: 'Habits & wellness',
-  gym: 'Gym', study: 'Study', journal: 'Journal', books: 'Books', money: 'Money', notes: 'Notes', web: 'Web', settings: 'Settings'
+  gym: 'Gym', study: 'Study', journal: 'Journal', books: 'Books', music: 'Music', money: 'Money', notes: 'Notes', web: 'Web', settings: 'Settings'
 };
 
 export function ring(percent, innerHtml = '', size = 96, stroke = 8, cls = '') {
@@ -91,24 +92,57 @@ export function emptyState(iconName, title, text, btnLabel = '', action = '', ac
 /* ============================================================
    TODAY WIDGETS
    ============================================================ */
-function todayHiddenSet(profile) {
-  const picked = Array.isArray(profile?.todayHidden) ? profile.todayHidden : [];
-  return new Set(picked.filter((id) => TODAY_WIDGET_IDS.includes(id)));
+export function widgetHiddenSet(profile, view = 'today') {
+  const allowed = Object.prototype.hasOwnProperty.call(VIEW_WIDGET_IDS, view) ? VIEW_WIDGET_IDS[view] : [];
+  if (!allowed.length) return new Set();
+  if (view === 'today' && profile && Array.isArray(profile.todayHidden)) {
+    return new Set(profile.todayHidden.filter((id) => allowed.includes(id)));
+  }
+  const map = profile && profile.widgetHidden && typeof profile.widgetHidden === 'object' && !Array.isArray(profile.widgetHidden) ? profile.widgetHidden : {};
+  const picked = Array.isArray(map[view]) ? map[view] : [];
+  return new Set(picked.filter((id) => allowed.includes(id)));
 }
-export function todayWidgetShownCount(profile) {
-  const hidden = todayHiddenSet(profile);
-  return TODAY_WIDGETS.filter((w) => !hidden.has(w.id)).length;
+export function widgetShownCount(profile, view = 'today') {
+  const hidden = widgetHiddenSet(profile, view);
+  const list = Object.prototype.hasOwnProperty.call(VIEW_WIDGETS, view) ? VIEW_WIDGETS[view] : [];
+  return list.filter((w) => !hidden.has(w.id)).length;
 }
-export function todayWidgetListHtml(profile) {
-  const hidden = todayHiddenSet(profile);
-  return TODAY_WIDGETS.map((w) => {
+export function widgetListHtml(profile, view = 'today') {
+  const list = Object.prototype.hasOwnProperty.call(VIEW_WIDGETS, view) ? VIEW_WIDGETS[view] : [];
+  const hidden = widgetHiddenSet(profile, view);
+  const action = view === 'today' ? 'today-widget-toggle' : 'view-widget-toggle';
+  return list.map((w) => {
     const on = !hidden.has(w.id);
-    return `<button type="button" class="today-widget-row ${on ? 'on' : 'off'}" data-action="today-widget-toggle" data-widget="${w.id}" aria-pressed="${on}">
+    return `<button type="button" class="today-widget-row ${on ? 'on' : 'off'}" data-action="${action}" data-view="${view}" data-widget="${w.id}" aria-pressed="${on}">
       <span class="today-widget-ico" aria-hidden="true">${icon(w.icon, 'ic-sm')}</span>
       <span class="today-widget-copy"><strong>${esc(w.name)}</strong><small>${esc(w.hint)}</small></span>
       <span class="today-widget-switch" aria-hidden="true"><i></i></span>
     </button>`;
   }).join('');
+}
+export function widgetGate(profile, view) {
+  const ids = Object.prototype.hasOwnProperty.call(VIEW_WIDGET_IDS, view) ? VIEW_WIDGET_IDS[view] : [];
+  const hidden = widgetHiddenSet(profile, view);
+  return {
+    hidden,
+    show: (id) => ids.includes(id) && !hidden.has(id),
+    allHidden: ids.length > 0 && ids.every((id) => hidden.has(id)),
+    shown: ids.filter((id) => !hidden.has(id)).length,
+    total: ids.length
+  };
+}
+export function widgetEmptyHtml(view) {
+  const title = Object.prototype.hasOwnProperty.call(VIEW_TITLES, view) ? VIEW_TITLES[view] : 'this';
+  return `<section class="card page-empty-widgets" data-widget-empty>${emptyState('settings', `A clean ${title} page`, 'Every widget is hidden. Bring back the ones you use, or keep just the page header and quick actions.', 'Choose widgets', 'open-view-widgets', view)}</section>`;
+}
+function todayHiddenSet(profile) {
+  return widgetHiddenSet(profile, 'today');
+}
+export function todayWidgetShownCount(profile) {
+  return widgetShownCount(profile, 'today');
+}
+export function todayWidgetListHtml(profile) {
+  return widgetListHtml(profile, 'today');
 }
 
 /* ============================================================
@@ -145,7 +179,7 @@ export function renderShell(state, ui, contentHtml = '') {
     { view: 'gym', label: 'Gym', icon: 'gym' },
     { view: 'study', label: 'Study', icon: 'study' }
   ];
-  const moreActive = ['insights', 'calendar', 'todos', 'goals', 'journal', 'books', 'money', 'notes', 'web', 'settings'].includes(view);
+  const moreActive = ['insights', 'calendar', 'todos', 'goals', 'journal', 'books', 'music', 'money', 'notes', 'web', 'settings'].includes(view);
 
   const moreSheet = ui.moreOpen ? `
     <div class="sheet-backdrop" data-action="close-more"></div>
@@ -155,7 +189,7 @@ export function renderShell(state, ui, contentHtml = '') {
       <div class="more-grid">
         ${[
           ['insights', 'Insights', 'chart'], ['calendar', 'Calendar', 'calendar'], ['todos', 'To-dos', 'todo'], ['goals', 'Goals', 'target'],
-          ['journal', 'Journal', 'journal'], ['books', 'Books', 'books'], ['money', 'Money', 'money'],
+          ['journal', 'Journal', 'journal'], ['books', 'Books', 'books'], ['music', 'Music', 'music'], ['money', 'Money', 'money'],
           ['notes', 'Notes', 'notes'], ['web', 'Web', 'globe'], ['settings', 'Settings', 'settings']
         ].map(([v, l, ic]) => `<button class="more-item ${view === v ? 'active' : ''}" data-action="nav" data-view="${v}"><span class="more-ico">${icon(ic)}</span><span>${l}</span></button>`).join('')}
         <button class="more-item" data-action="open-search"><span class="more-ico">${icon('search')}</span><span>Search</span></button>
@@ -215,10 +249,14 @@ export function renderShell(state, ui, contentHtml = '') {
   `;
 }
 
-function pageHead(eyebrow, title, subtitle, actionsHtml = '') {
+function pageHead(eyebrow, title, subtitle, actionsHtml = '', view = '') {
+  const widgetBtn = view && view !== 'today'
+    ? `<button class="btn btn-soft btn-sm page-widgets-btn" type="button" data-action="open-view-widgets" data-view="${esc(view)}" title="Choose widgets on ${esc(title)}">${icon('settings', 'ic-sm')} Widgets</button>`
+    : '';
+  const allActions = `${actionsHtml || ''}${widgetBtn}`;
   return `<div class="page-head">
     <div class="page-head-copy"><div class="eyebrow">${esc(eyebrow)}</div><h1>${title}</h1><p>${esc(subtitle)}</p></div>
-    ${actionsHtml ? `<div class="page-actions">${actionsHtml}</div>` : ''}
+    ${allActions ? `<div class="page-actions">${allActions}</div>` : ''}
   </div>`;
 }
 export { pageHead };

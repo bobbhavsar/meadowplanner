@@ -90,6 +90,15 @@ export function handleTodayDisplayCommand(cleaned, lower, state, api) {
   const nameOf = (id) => (TODAY_WIDGETS.find((w) => w.id === id) || {}).name || id;
   const namesOf = (ids) => ids.map(nameOf);
   const joinNames = (names) => (names.length <= 1 ? (names[0] || '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+  // Today keeps the legacy todayHidden list and the per-page map in step, like the picker does.
+  const setTodayHidden = (s, ids) => {
+    const clean = TODAY_WIDGET_IDS.filter((id) => ids.includes(id));
+    s.profile.todayHidden = clean;
+    if (!s.profile.widgetHidden || typeof s.profile.widgetHidden !== 'object' || Array.isArray(s.profile.widgetHidden)) s.profile.widgetHidden = {};
+    if (clean.length) s.profile.widgetHidden.today = clean;
+    else delete s.profile.widgetHidden.today;
+    s.profile.updatedAt = Date.now();
+  };
   const art = heroArtOption(state.profile?.heroArt);
 
   // Questions about Today widgets.
@@ -122,7 +131,7 @@ export function handleTodayDisplayCommand(cleaned, lower, state, api) {
     }
     if (api.navigate) {
       api.navigate('settings');
-      return result('Opening Settings. Find Today page widgets to choose what shows on Today.', { undoable: false });
+      return result('Opening Settings. Find Page widgets to choose what shows on Today.', { undoable: false });
     }
     return result('Open Today and tap Customize to choose what shows below the hero.');
   }
@@ -136,7 +145,7 @@ export function handleTodayDisplayCommand(cleaned, lower, state, api) {
   ];
   if (hideAll.some((re) => re.test(lower))) {
     if (hidden.size === TODAY_WIDGET_IDS.length) return result('Every Today widget is already hidden. The hero and your greeting are the whole page.');
-    api.perform((s) => { s.profile.todayHidden = [...TODAY_WIDGET_IDS]; s.profile.updatedAt = Date.now(); });
+    api.perform((s) => setTodayHidden(s, TODAY_WIDGET_IDS));
     return result('Very well. I have hidden every widget on Today. The hero and your greeting stay. Say “show all widgets” when you want them back.', { changed: true });
   }
   const showAll = [
@@ -146,7 +155,7 @@ export function handleTodayDisplayCommand(cleaned, lower, state, api) {
   ];
   if (showAll.some((re) => re.test(lower))) {
     if (!hidden.size) return result(`All ${TODAY_WIDGETS.length} Today widgets are already showing.`);
-    api.perform((s) => { s.profile.todayHidden = []; s.profile.updatedAt = Date.now(); });
+    api.perform((s) => setTodayHidden(s, []));
     return result(`All ${TODAY_WIDGETS.length} Today widgets are showing again.`, { changed: true });
   }
 
@@ -168,8 +177,7 @@ export function handleTodayDisplayCommand(cleaned, lower, state, api) {
         api.perform((s) => {
           const set = new Set(Array.isArray(s.profile.todayHidden) ? s.profile.todayHidden : []);
           toHide.forEach((id) => set.add(id));
-          s.profile.todayHidden = TODAY_WIDGET_IDS.filter((id) => set.has(id));
-          s.profile.updatedAt = Date.now();
+          setTodayHidden(s, [...set]);
         });
         const names = namesOf(toHide);
         return result(names.length === 1 ? `At once. ${names[0]} is hidden from Today.` : `At once. Hidden from Today: ${joinNames(names)}.`, { changed: true });
@@ -200,8 +208,7 @@ export function handleTodayDisplayCommand(cleaned, lower, state, api) {
         api.perform((s) => {
           const set = new Set(Array.isArray(s.profile.todayHidden) ? s.profile.todayHidden : []);
           toShow.forEach((id) => set.delete(id));
-          s.profile.todayHidden = TODAY_WIDGET_IDS.filter((id) => set.has(id));
-          s.profile.updatedAt = Date.now();
+          setTodayHidden(s, [...set]);
         });
         const names = namesOf(toShow);
         return result(names.length === 1 ? `Of course. ${names[0]} is back on Today.` : `Of course. Back on Today: ${joinNames(names)}.`, { changed: true });

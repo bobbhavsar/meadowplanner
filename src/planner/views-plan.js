@@ -4,7 +4,7 @@ import {
   fmtMonthYear, timeLabel, timeRange, timeToMinutes, relativeDay, diffDays, pct, fmtNum, fmtMoneyShort,
   CATEGORY_META, TASK_CATEGORIES, TASK_RECURRENCE, PRIORITY_META, GOAL_AREAS, habitDone, CATEGORY_META as CM
 } from './core.js';
-import { pageHead, emptyState, catPill } from './views-core.js';
+import { pageHead, emptyState, catPill, widgetGate, widgetEmptyHtml } from './views-core.js';
 
 /* ============================================================
    CALENDAR
@@ -177,6 +177,7 @@ function renderGlide(state, ui) {
 }
 
 export function renderCalendar(state, ui) {
+  const wg = widgetGate(state.profile, 'calendar');
   const cursorKey = ui.calCursor || todayKey();
   const cursor = parseDateKey(cursorKey);
   const mode = ui.calMode || 'month';
@@ -198,19 +199,20 @@ export function renderCalendar(state, ui) {
          <button class="${mode === 'month' ? 'active' : ''}" data-action="cal-mode" data-mode="month" role="tab" aria-selected="${mode === 'month'}">Month</button>
          <button class="${mode === 'week' ? 'active' : ''}" data-action="cal-mode" data-mode="week" role="tab" aria-selected="${mode === 'week'}">Week</button>
        </div>
-       <button class="btn btn-primary btn-sm" data-action="cal-new-event" data-date="${selected}">${icon('plus', 'ic-sm')} New event</button>`)}
+       <button class="btn btn-primary btn-sm" data-action="cal-new-event" data-date="${selected}">${icon('plus', 'ic-sm')} New event</button>`, 'calendar')}
     <div class="cal-topline">
       <div class="cal-nav"><button class="icon-btn" data-action="cal-prev" aria-label="Previous">${icon('chevronLeft')}</button><h2 class="serif cal-title">${esc(title)}</h2><button class="icon-btn" data-action="cal-next" aria-label="Next">${icon('chevronRight')}</button></div>
       <div class="cal-legend">${Object.entries(CATEGORY_META).map(([k, m]) => `<span style="--cat:${m.color}"><i></i>${m.label}</span>`).join('')}</div>
     </div>
-    ${renderGlide(state, ui)}
-    <div class="cal-layout ${mode === 'week' ? 'week-mode' : ''}">
-      <section class="card cal-card">
+    ${wg.show('fortnight') ? renderGlide(state, ui) : ''}
+    ${wg.show('month') || wg.show('day') ? `<div class="cal-layout ${mode === 'week' ? 'week-mode' : ''} ${wg.show('month') && wg.show('day') ? '' : 'solo'}">
+      ${wg.show('month') ? `<section class="card cal-card">
         ${mode === 'month' ? renderMonth(state, ui, cursor) : renderWeek(state, ui, cursor)}
-      </section>
-      ${renderDayPanel(state, ui, selected)}
-    </div>
+      </section>` : ''}
+      ${wg.show('day') ? renderDayPanel(state, ui, selected) : ''}
+    </div>` : ''}
     <p class="cal-hint">${icon('sparkle', 'ic-xs')} Tip: drag an event to another day in month view to move it. Click a day to see its details.</p>
+    ${wg.allHidden ? widgetEmptyHtml('calendar') : ''}
   </div>`;
 }
 
@@ -244,6 +246,8 @@ function taskRow(t, today) {
 }
 
 export function renderTodos(state, ui) {
+  const wg = widgetGate(state.profile, 'todos');
+  const showAside = wg.show('momentum') || wg.show('focus') || wg.show('quote');
   const today = todayKey();
   const filter = ui.taskFilter || 'all';
   const rawDay = String(ui.taskDay || '');
@@ -338,8 +342,8 @@ export function renderTodos(state, ui) {
 
   return `<div class="view-wrap todos-view">
     ${pageHead('Clear head, open space', 'To-dos', 'Get it out of your head. Type it the way you would say it, and it files itself.',
-      `<button class="btn btn-primary btn-sm" data-action="open-quick-add">${icon('sparkle', 'ic-sm')} Quick capture</button>`)}
-    <div class="todos-layout">
+      `<button class="btn btn-primary btn-sm" data-action="open-quick-add">${icon('sparkle', 'ic-sm')} Quick capture</button>`, 'todos')}
+    <div class="todos-layout ${showAside ? '' : 'solo'}">
       <div class="todos-main">
         <form class="quick-capture card" data-form="quick-capture" autocomplete="off">
           <div class="qc-icon">${icon('sparkle')}</div>
@@ -352,18 +356,18 @@ export function renderTodos(state, ui) {
         </form>
         <div class="qc-hints"><span>${icon('calendar', 'ic-xs')} today, tomorrow, Friday, Dec 28</span><span>${icon('clock', 'ic-xs')} at 5pm</span><span>${icon('leaf', 'ic-xs')} #study #gym #health</span><span>${icon('flame', 'ic-xs')} !high</span></div>
 
-        ${horizonHtml}
+        ${wg.show('horizon') ? horizonHtml : ''}
 
-        <section class="card tasks-card">
+        ${wg.show('list') ? `<section class="card tasks-card">
           <div class="filter-row" role="tablist" aria-label="Filter to-dos">
             ${filters.map((f) => `<button class="filter-chip ${!taskDay && filter === f.id ? 'active' : ''}" data-action="task-filter" data-filter="${f.id}">${f.label}<span>${f.count}</span></button>`).join('')}
           </div>
           ${taskDay ? `<div class="task-day-banner"><span>${icon('calendar', 'ic-xs')} Showing <strong>${esc(dayLabel)}</strong></span><button type="button" class="text-btn" data-action="task-day-clear">${icon('close', 'ic-xs')} Show all days</button></div>` : ''}
           ${listHtml || emptyState('todo', 'A clear page', 'Nothing here yet. Capture one small thing above and let it be enough.', 'Quick add a to-do', 'open-quick-add')}
-        </section>
+        </section>` : ''}
       </div>
-      <aside class="todos-aside">
-        <section class="card momentum-card">
+      ${showAside ? `<aside class="todos-aside">
+        ${wg.show('momentum') ? `<section class="card momentum-card">
           <div class="eyebrow">Today's momentum</div>
           <div class="momentum-ring">${(function () {
             const total = todayOpen + doneToday;
@@ -371,14 +375,15 @@ export function renderTodos(state, ui) {
             return `<div class="ring" style="width:104px;height:104px"><svg viewBox="0 0 104 104"><circle class="ring-track" cx="52" cy="52" r="46" stroke-width="8" fill="none"/><circle class="ring-fill" cx="52" cy="52" r="46" stroke-width="8" fill="none" stroke-dasharray="${(2 * Math.PI * 46).toFixed(1)}" stroke-dashoffset="${(2 * Math.PI * 46 * (1 - p / 100)).toFixed(1)}" transform="rotate(-90 52 52)"/></svg><div class="ring-inner"><strong>${doneToday}</strong><span>done today</span></div></div>`;
           })()}</div>
           <div class="momentum-stats"><div><strong>${open.length}</strong><span>open</span></div><div><strong>${overdue.length}</strong><span>overdue</span></div><div><strong>${done.length}</strong><span>finished</span></div></div>
-        </section>
-        <section class="card focus-next-card">
+        </section>` : ''}
+        ${wg.show('focus') ? `<section class="card focus-next-card">
           <div class="eyebrow">If you do one thing</div>
           ${focus ? `<h3>${esc(focus.title)}</h3><p>${catPill(focus.category, TASK_CATEGORIES)} ${focus.due && focus.due < today ? '<span class="text-danger">A little overdue</span>' : 'One small step is enough.'}</p><button class="btn btn-soft btn-sm btn-block" data-action="toggle-task" data-id="${esc(focus.id)}">${icon('check', 'ic-xs')} Mark it done</button>` : `<h3>Nothing pressing</h3><p>Your list is clear. That counts as progress too.</p>`}
-        </section>
-        <section class="card quote-card"><p class="serif italic">“You do not have to do it all. You only have to begin.”</p><span>— a gentle reminder</span></section>
-      </aside>
+        </section>` : ''}
+        ${wg.show('quote') ? `<section class="card quote-card"><p class="serif italic">“You do not have to do it all. You only have to begin.”</p><span>— a gentle reminder</span></section>` : ''}
+      </aside>` : ''}
     </div>
+    ${wg.allHidden ? widgetEmptyHtml('todos') : ''}
   </div>`;
 }
 
@@ -425,6 +430,7 @@ function goalCard(goal, currency) {
 }
 
 export function renderGoals(state, ui) {
+  const wg = widgetGate(state.profile, 'goals');
   const goals = state.goals || [];
   const active = goals.filter((g) => !g.completed);
   const complete = goals.filter((g) => g.completed);
@@ -433,8 +439,8 @@ export function renderGoals(state, ui) {
   const goalOff = goalC * (1 - Math.max(0, Math.min(100, avg)) / 100);
   return `<div class="view-wrap goals-view">
     ${pageHead('What you are growing toward', 'Goals', 'Big things, broken into gentle progress. Update them a little at a time.',
-      `<button class="btn btn-primary btn-sm" data-action="add-goal">${icon('plus', 'ic-sm')} New goal</button>`)}
-    <section class="goals-summary card">
+      `<button class="btn btn-primary btn-sm" data-action="add-goal">${icon('plus', 'ic-sm')} New goal</button>`, 'goals')}
+    ${wg.show('summary') ? `<section class="goals-summary card">
       <div class="goals-quote"><span class="eyebrow">A thought for the season</span><p class="serif italic">“Small steps, kept gently, become the direction of a life.”</p></div>
       <div class="goals-summary-visual">
         <div class="goals-compass" role="img" aria-label="Average goal progress: ${avg} percent">
@@ -450,11 +456,14 @@ export function renderGoals(state, ui) {
           <div><strong>${complete.length}</strong><span>completed</span></div>
         </div>
       </div>
-    </section>
-    ${goals.length === 0 ? emptyState('target', 'What would make this year feel good?', 'Add a goal you care about. You can always change the number or the pace later.', 'Create a goal', 'add-goal') : `
+    </section>` : ''}
+    ${wg.show('active') ? (goals.length === 0 ? emptyState('target', 'What would make this year feel good?', 'Add a goal you care about. You can always change the number or the pace later.', 'Create a goal', 'add-goal') : `
       <div class="goals-grid">${active.map((g) => goalCard(g, state.profile.currency)).join('')}</div>
-      ${complete.length ? `<div class="done-section"><div class="section-head"><h2>Completed</h2><span>${complete.length} goal${complete.length === 1 ? '' : 's'} brought to life</span></div><div class="goals-grid">${complete.map((g) => goalCard(g, state.profile.currency)).join('')}</div></div>` : ''}
       ${!active.length ? `<div class="goals-empty card">${emptyState('sparkle', 'Everything is complete', 'A new season, a new aim. Add another goal whenever you feel ready.', 'New goal', 'add-goal')}</div>` : ''}
-    `}
+    `) : ''}
+    ${wg.show('completed') ? (complete.length
+      ? `<div class="done-section"><div class="section-head"><h2>Completed</h2><span>${complete.length} goal${complete.length === 1 ? '' : 's'} brought to life</span></div><div class="goals-grid">${complete.map((g) => goalCard(g, state.profile.currency)).join('')}</div></div>`
+      : (wg.show('active') ? '' : `<div class="done-section"><div class="section-head"><h2>Completed</h2><span>Nothing finished yet</span></div><div class="goals-empty card">${emptyState('target', 'Nothing completed yet', 'When you finish a goal, it rests here. Keep going at your own pace, and it will show up on this shelf.', '', '')}</div></div>`)) : ''}
+    ${wg.allHidden ? widgetEmptyHtml('goals') : ''}
   </div>`;
 }

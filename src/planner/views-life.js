@@ -3,9 +3,9 @@ import {
   icon, esc, todayKey, dateKey, addDays, parseDateKey, fmtDate, fmtLongDate, fmtMonthYear, relativeDay, pct,
   fmtNum, fmtFileSize, fmtMoney, fmtMoneyShort, monthExpenses, monthKey, GOAL_AREAS, EXPENSE_CATEGORIES, BOOK_COLORS,
   THEMES, ACCENT_PRESETS, currencySymbol, daysInMonth, billsTotal, billDueInfo, monthSpendingForecast,
-  HERO_ART_OPTIONS, HERO_ART_IDS, TODAY_WIDGETS
+  HERO_ART_OPTIONS, HERO_ART_IDS, VIEW_WIDGETS
 } from './core.js';
-import { pageHead, emptyState, moodFace, MOODS, moodMeta, catPill, todayWidgetListHtml, todayWidgetShownCount } from './views-core.js';
+import { pageHead, emptyState, moodFace, MOODS, moodMeta, catPill, widgetListHtml, widgetShownCount, widgetGate, widgetEmptyHtml, VIEW_TITLES } from './views-core.js';
 import { heroArtPreviewSvg } from './hero-art.js';
 import { AI_PROVIDERS, AI_PROVIDER_ORDER, loadAiConfig, aiStatus } from './jarvis-ai.js';
 
@@ -84,6 +84,7 @@ function skyHtml(moodValue) {
    JOURNAL
    ============================================================ */
 export function renderJournal(state, ui) {
+  const wg = widgetGate(state.profile, 'journal');
   const today = todayKey();
   const entries = [...(state.journal || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
   const existing = entries.find((e) => e.date === today);
@@ -124,10 +125,10 @@ export function renderJournal(state, ui) {
 
   return `<div class="view-wrap journal-view">
     ${pageHead('Nobody asked how your day was', 'Journal', 'Pick a feeling, write a line if you feel like it. There is no right way to do this.',
-      `<span class="head-stat">${icon('feather', 'ic-xs')} ${entries.length} page${entries.length === 1 ? '' : 's'}</span>`)}
-    ${skyHtml(draft.mood)}
-    <div class="journal-layout">
-      <section class="card journal-editor">
+      `<span class="head-stat">${icon('feather', 'ic-xs')} ${entries.length} page${entries.length === 1 ? '' : 's'}</span>`, 'journal')}
+    ${wg.show('sky') ? skyHtml(draft.mood) : ''}
+    ${wg.show('editor') || wg.show('trend') || wg.show('history') ? `<div class="journal-layout ${wg.show('editor') && (wg.show('trend') || wg.show('history')) ? '' : 'solo'}">
+      ${wg.show('editor') ? `<section class="card journal-editor">
         <div class="journal-paper">
           <div class="jp-head"><div><span class="eyebrow">${esc(fmtLongDate(today))}</span><h2 class="serif">${existing ? 'Today’s page' : 'A fresh page'}</h2></div>${existing ? `<span class="saved-tag">${icon('check', 'ic-xs')} Saved</span>` : ''}</div>
           <p class="jp-label">How are you arriving today?</p>
@@ -141,18 +142,19 @@ export function renderJournal(state, ui) {
             <button class="btn btn-primary btn-block" type="submit">${icon('feather', 'ic-sm')} ${existing ? 'Update today’s page' : 'Save today’s page'} <span class="xp-tag">+30 XP</span></button>
           </form>
         </div>
-      </section>
-      <div class="journal-side">
-        <section class="card mood-trend-card">
+      </section>` : ''}
+      ${wg.show('trend') || wg.show('history') ? `<div class="journal-side">
+        ${wg.show('trend') ? `<section class="card mood-trend-card">
           <div class="card-head compact"><div><div class="eyebrow">Mood lately</div><h2>Two gentle weeks</h2></div><span class="trend-legend">${MOODS.map((m) => `<i style="background:${m.color}" title="${m.label}"></i>`).join('')}</span></div>
           <div class="mood-trend">${trend}</div>
-        </section>
-        <section class="journal-history">
+        </section>` : ''}
+        ${wg.show('history') ? `<section class="journal-history">
           <div class="section-head"><h2>Earlier pages</h2><span>${past.length} entr${past.length === 1 ? 'y' : 'ies'}</span></div>
           ${historyHtml}
-        </section>
-      </div>
-    </div>
+        </section>` : ''}
+      </div>` : ''}
+    </div>` : ''}
+    ${wg.allHidden ? widgetEmptyHtml('journal') : ''}
   </div>`;
 }
 
@@ -235,6 +237,7 @@ function shelfRowHtml(kind, label, list, emptyCopy, selectedId) {
 }
 
 export function renderBooks(state, ui) {
+  const wg = widgetGate(state.profile, 'books');
   const books = state.books || [];
   const reading = books.filter((b) => b.status === 'reading');
   const want = books.filter((b) => b.status === 'want');
@@ -303,17 +306,17 @@ export function renderBooks(state, ui) {
     ${pageHead('You used to read', 'Books', 'Keep the book where you can see it. Log a few pages at night and watch the ribbon move.',
       `<input type="file" id="book-pdf-input" accept="application/pdf,.pdf" hidden>
        <button class="btn btn-primary btn-sm" data-action="upload-book-pdf">${icon('upload', 'ic-sm')} Upload PDF</button>
-       <button class="btn btn-soft btn-sm" data-action="add-book">${icon('plus', 'ic-sm')} Add a book</button>`)}
-    <div class="books-stats">
+       <button class="btn btn-soft btn-sm" data-action="add-book">${icon('plus', 'ic-sm')} Add a book</button>`, 'books')}
+    ${wg.show('stats') ? `<div class="books-stats">
       <div class="card book-stat"><span class="bs-ico terracotta">${icon('books')}</span><div><strong>${yearFinished}<span> / ${goal}</span></strong><small>books finished this year</small></div></div>
       <div class="card book-stat"><span class="bs-ico sage">${icon('bookOpen')}</span><div><strong>${fmtNum(pagesRead)}</strong><small>pages read across your shelf</small></div></div>
       <div class="card book-stat"><span class="bs-ico gold">${icon('feather')}</span><div><strong>${reading.length}</strong><small>in progress right now</small></div></div>
       <div class="card book-stat"><span class="bs-ico blue">${icon('calendar')}</span><div><strong>${logDays}</strong><small>days with pages logged</small></div></div>
-    </div>
+    </div>` : ''}
 
-    <div class="section-head"><h2>The reading room</h2><span>${books.length ? 'Pick a spine to see it up close.' : 'Add a book and give it a home on the shelf.'}</span></div>
-    <div class="books-room">
-      <section class="card bookshelf-card" aria-label="Your bookshelf">
+    ${wg.show('shelf') || wg.show('detail') ? `<div class="section-head"><h2>The reading room</h2><span>${books.length ? 'Pick a spine to see it up close.' : 'Add a book and give it a home on the shelf.'}</span></div>
+    <div class="books-room ${wg.show('shelf') && wg.show('detail') ? '' : 'solo'}">
+      ${wg.show('shelf') ? `<section class="card bookshelf-card" aria-label="Your bookshelf">
         <div class="bookshelf-head">
           <div><span class="eyebrow">${icon('books', 'ic-xs')} The reading room</span><h2 class="serif">Your bookshelf</h2><p>Pick a spine to see it up close.</p></div>
           <svg class="shelf-plant" viewBox="0 0 100 92" aria-hidden="true">
@@ -330,9 +333,10 @@ export function renderBooks(state, ui) {
           ${shelfRowHtml('want', 'Up next', want, 'Nothing waiting. Add a book you are curious about.', selectedId)}
           ${shelfRowHtml('finished', 'Finished', finished, 'Finished books will sit here like little trophies.', selectedId)}
         </div>
-      </section>
-      ${detailHtml}
-    </div>
+      </section>` : ''}
+      ${wg.show('detail') ? detailHtml : ''}
+    </div>` : ''}
+    ${wg.allHidden ? widgetEmptyHtml('books') : ''}
   </div>`;
 }
 
@@ -340,6 +344,7 @@ export function renderBooks(state, ui) {
    MONEY
    ============================================================ */
 export function renderMoney(state, ui) {
+  const wg = widgetGate(state.profile, 'money');
   const currency = state.profile.currency || 'USD';
   const today = todayKey();
   const curMonth = monthKey(new Date());
@@ -474,9 +479,9 @@ export function renderMoney(state, ui) {
   return `<div class="view-wrap money-view">
     ${pageHead('Payday was last week. Where did it go?', 'Money', 'Put in what you spend as you go, and this number tells you what is left before you reach for your card.',
       `<div class="month-nav"><button class="icon-btn sm" data-action="money-prev" aria-label="Previous month">${icon('chevronLeft', 'ic-sm')}</button><strong>${esc(monthLabel)}</strong><button class="icon-btn sm" data-action="money-next" aria-label="Next month">${icon('chevronRight', 'ic-sm')}</button></div>
-       <button class="btn btn-primary btn-sm" data-action="add-expense">${icon('plus', 'ic-sm')} Add expense</button>`)}
+       <button class="btn btn-primary btn-sm" data-action="add-expense">${icon('plus', 'ic-sm')} Add expense</button>`, 'money')}
 
-    <section class="card budget-hero ${budget && remaining < 0 ? 'over' : ''}">
+    ${wg.show('budget') ? `<section class="card budget-hero ${budget && remaining < 0 ? 'over' : ''}">
       <div class="budget-copy">
         <span class="eyebrow">${isCurrent ? 'Left to spend this month' : `Budget for ${esc(monthLabel)}`}</span>
         ${budget > 0 ? `<h2 class="serif budget-number">${remaining >= 0 ? esc(fmtMoney(remaining, currency, remaining % 1 ? 2 : 0)) : `Over by ${esc(fmtMoney(Math.abs(remaining), currency, 2))}`}</h2>
@@ -488,36 +493,37 @@ export function renderMoney(state, ui) {
         <div class="budget-donut" style="--used:${budget > 0 ? Math.min(100, usedPct) : 0}"><div class="budget-donut-inner"><strong>${budget > 0 ? `${usedPct}%` : '—'}</strong><span>${budget > 0 ? 'of budget used' : 'no budget set'}</span></div></div>
         <small>${list.length} expense${list.length === 1 ? '' : 's'} logged</small>
       </div>
-    </section>
+    </section>` : ''}
 
-    <div class="money-smart-grid">
-      <section class="card bills-card">
+    ${wg.show('bills') || wg.show('forecast') ? `<div class="money-smart-grid ${wg.show('bills') && wg.show('forecast') ? '' : 'solo'}">
+      ${wg.show('bills') ? `<section class="card bills-card">
         <div class="card-head">
           <div><div class="eyebrow">On the horizon</div><h2>Bills &amp; subscriptions</h2></div>
           <div class="bills-head-actions">${billList.length ? `<span class="soft-count">${esc(fmtMoneyShort(monthlyBills, currency))} / mo</span>` : ''}<button class="btn btn-soft btn-sm" data-action="add-bill">${icon('plus', 'ic-xs')} Add bill</button></div>
         </div>
         ${billList.length ? `<div class="bill-list">${billRows}</div><div class="bills-foot"><span>${billsPaid} of ${billList.length} paid this month</span><span>${billsLeft > 0 ? `${esc(fmtMoneyShort(billsLeft, currency))} still to come` : 'All settled for this month'}</span></div>` : `<div class="bills-empty"><span class="bills-empty-ico">${icon('receipt', 'ic-md')}</span><p>Add rent, your phone plan or a streaming subscription so nothing takes you by surprise.</p><button class="btn btn-soft btn-sm" data-action="add-bill">${icon('plus', 'ic-xs')} Add your first bill</button></div>`}
         <p class="tiny-note">${icon('info', 'ic-xs')} Bills are reminders only. They do not change your spending totals.</p>
-      </section>
+      </section>` : ''}
 
-      <section class="card forecast-card ${forecast.isCurrent && forecast.overBudget ? 'over' : ''}">
+      ${wg.show('forecast') ? `<section class="card forecast-card ${forecast.isCurrent && forecast.overBudget ? 'over' : ''}">
         <div class="card-head"><div><div class="eyebrow">${forecast.isCurrent ? 'At this pace' : 'Month in view'}</div><h2>${forecast.isCurrent ? 'Spending forecast' : 'Month at a glance'}</h2></div><span class="forecast-ico">${icon('chart')}</span></div>
         ${forecastBody}
-      </section>
-    </div>
+      </section>` : ''}
+    </div>` : ''}
 
-    <div class="money-layout">
-      <section class="card tx-card">
+    ${wg.show('spending') || wg.show('bloom') ? `<div class="money-layout ${wg.show('spending') && wg.show('bloom') ? '' : 'solo'}">
+      ${wg.show('spending') ? `<section class="card tx-card">
         <div class="card-head"><div><div class="eyebrow">${esc(monthLabel)}</div><h2>Spending</h2></div><div class="tx-head-actions">${activeCategory ? `<button type="button" class="tx-filter-chip" data-action="money-category" data-category="" aria-label="Clear category filter">${icon('close', 'ic-xs')} ${esc(filterMeta.label)}</button>` : ''}<button class="link-btn" data-action="add-expense">${icon('plus', 'ic-xs')} Add expense</button></div></div>
         ${activeCategory ? `<p class="tx-filter-note">${icon('leaf', 'ic-xs')} Showing ${filteredList.length} ${esc(filterMeta.label.toLowerCase())} expense${filteredList.length === 1 ? '' : 's'} · ${esc(fmtMoneyShort(byCat[activeCategory], currency))}</p>` : ''}
         <div class="tx-list">${txHtml}</div>
-      </section>
-      <aside class="card breakdown-card">
+      </section>` : ''}
+      ${wg.show('bloom') ? `<aside class="card breakdown-card">
         <div class="card-head"><div><div class="eyebrow">Where it went</div><h2>Spending bloom</h2></div>${breakdown.length ? `<span class="soft-count">${breakdown.length} categor${breakdown.length === 1 ? 'y' : 'ies'}</span>` : ''}</div>
         ${bloomHtml || `<div class="bd-empty">${icon('leaf', 'ic-md')}<p>Once you log a few expenses, you'll see where the month went — gently.</p></div>`}
         ${breakdown.length ? `<div class="bd-list">${breakdownHtml}</div><div class="bd-total"><span>Total spent</span><strong>${esc(fmtMoney(spent, currency, 2))}</strong></div>` : ''}
-      </aside>
-    </div>
+      </aside>` : ''}
+    </div>` : ''}
+    ${wg.allHidden ? widgetEmptyHtml('money') : ''}
   </div>`;
 }
 
@@ -546,6 +552,7 @@ function noteTilt(n) {
 }
 
 export function renderNotes(state, ui) {
+  const wg = widgetGate(state.profile, 'notes');
   const notes = [...(state.notes || [])].sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (noteTime(b) - noteTime(a)));
   const readingNotes = notes.filter((n) => n.bookId);
   const otherNotes = notes.filter((n) => !n.bookId);
@@ -646,8 +653,8 @@ export function renderNotes(state, ui) {
 
   return `<div class="view-wrap notes-view">
     ${pageHead('For keeping track of things', 'Notes', 'Little lists, ideas and half-formed thoughts. Notes from your books land here too, bigger and saved with their page.',
-      `<button class="btn btn-primary btn-sm" data-action="add-note">${icon('plus', 'ic-sm')} New note</button>`)}
-    ${notes.length ? `<div class="notes-toolbar">
+      `<button class="btn btn-primary btn-sm" data-action="add-note">${icon('plus', 'ic-sm')} New note</button>`, 'notes')}
+    ${wg.show('toolbar') && notes.length ? `<div class="notes-toolbar">
       <div class="note-filters" role="group" aria-label="Filter notes">
         ${filterBtn('all', 'All notes', notes.length, 'notes')}
         ${filterBtn('reading', 'Reading notes', readingNotes.length, 'bookOpen')}
@@ -655,7 +662,8 @@ export function renderNotes(state, ui) {
       </div>
       <span class="notes-count">${plural(notes.length)}${readingNotes.length ? ` · ${readingNotes.length} from books` : ''}</span>
     </div>` : ''}
-    ${boardBody}
+    ${wg.show('board') ? boardBody : ''}
+    ${wg.allHidden ? widgetEmptyHtml('notes') : (!notes.length && !wg.show('board') ? (wg.show('toolbar') ? `<div class="card">${emptyState('notes', 'A blank note, if you need one', 'Jot down a gift idea, a quote you liked, or a list of things that made you laugh.', 'Write a note', 'add-note')}</div>` : widgetEmptyHtml('notes')) : '')}
   </div>`;
 }
 
@@ -715,22 +723,34 @@ export function renderSettings(state, ui) {
   const theme = THEMES.find((t) => t.id === p.theme) || THEMES[0];
   const accent = p.accent || theme.accent;
   const artId = HERO_ART_IDS.includes(p.heroArt) ? p.heroArt : 'meadow';
-  const shownWidgets = todayWidgetShownCount(p);
+  const wg = widgetGate(p, 'settings');
+  const widgetPage = ui && typeof ui.widgetSettingsPage === 'string' && Object.prototype.hasOwnProperty.call(VIEW_WIDGETS, ui.widgetSettingsPage) ? ui.widgetSettingsPage : 'today';
+  const pageWidgets = VIEW_WIDGETS[widgetPage];
+  const shownWidgets = widgetShownCount(p, widgetPage);
+  const pageIcons = { today: 'today', insights: 'chart', calendar: 'calendar', todos: 'todo', goals: 'target', habits: 'habits', gym: 'gym', study: 'study', journal: 'journal', books: 'books', music: 'music', money: 'money', notes: 'notes', web: 'globe', settings: 'settings' };
+  const widgetTabsHtml = Object.keys(VIEW_WIDGETS).map((id) => {
+    const active = id === widgetPage;
+    const hiddenCount = VIEW_WIDGETS[id].length - widgetShownCount(p, id);
+    return `<button type="button" class="widget-page-chip ${active ? 'active' : ''}" data-action="settings-widget-page" data-view="${id}" aria-pressed="${active}">${icon(pageIcons[id] || 'settings', 'ic-xs')}<span>${esc(VIEW_TITLES[id] || id)}</span>${hiddenCount ? `<em>${hiddenCount} off</em>` : ''}</button>`;
+  }).join('');
+  const widgetResetBtn = widgetPage === 'today'
+    ? `<button type="button" class="btn btn-soft btn-sm" data-action="today-widgets-reset" ${shownWidgets === pageWidgets.length ? 'disabled' : ''} data-view="today">${icon('restart', 'ic-sm')} Show all widgets</button>`
+    : `<button type="button" class="btn btn-soft btn-sm" data-action="view-widgets-reset" data-view="${widgetPage}" ${shownWidgets === pageWidgets.length ? 'disabled' : ''}>${icon('restart', 'ic-sm')} Show all widgets</button>`;
   const aiCfg = loadAiConfig();
   const aiInfo = aiStatus(aiCfg);
   const aiProvider = AI_PROVIDERS[aiCfg.provider] || null;
   return `<div class="view-wrap settings-view">
-    ${pageHead('Make it feel like your room', 'Settings', 'Your planner, your pace. Choose how Meadow looks, set your weekly rhythms and keep your data safe.')}
+    ${pageHead('Make it feel like your room', 'Settings', 'Your planner, your pace. Choose how Meadow looks, set your weekly rhythms and keep your data safe.', '', 'settings')}
     <div class="settings-grid">
-      <section class="card settings-card">
+      ${wg.show('profile') ? `<section class="card settings-card">
         <div class="settings-head"><span class="settings-ico">${icon('user')}</span><div><h2>About you</h2><p>A name for the greeting.</p></div></div>
         <form data-form="settings-profile" class="form-grid" autocomplete="off">
           <label class="field span-2"><span>Your name</span><input name="name" type="text" maxlength="30" placeholder="friend" value="${esc(p.name || '')}"></label>
           <button class="btn btn-primary btn-sm" type="submit">Save profile</button>
         </form>
-      </section>
+      </section>` : ''}
 
-      <section class="card settings-card">
+      ${wg.show('rhythms') ? `<section class="card settings-card">
         <div class="settings-head"><span class="settings-ico">${icon('target')}</span><div><h2>Your rhythms</h2><p>Gentle targets, not pressure.</p></div></div>
         <form data-form="settings-rhythm" class="form-grid two" autocomplete="off">
           <label class="field"><span>Gym sessions per week</span><input name="weeklyGymGoal" type="number" min="1" max="14" value="${esc(p.weeklyGymGoal ?? 4)}"></label>
@@ -741,9 +761,9 @@ export function renderSettings(state, ui) {
           <label class="field"><span>Weight unit</span><select name="weightUnit">${[['kg', 'Kilograms (kg)'], ['lb', 'Pounds (lb)']].map(([u, l]) => `<option value="${u}" ${u === (p.weightUnit || 'kg') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
           <button class="btn btn-primary btn-sm span-2" type="submit">Save rhythms</button>
         </form>
-      </section>
+      </section>` : ''}
 
-      <section class="card settings-card span-2 appearance-card">
+      ${wg.show('appearance') ? `<section class="card settings-card span-2 appearance-card">
         <div class="settings-head"><span class="settings-ico">${icon('palette')}</span><div><h2>Appearance</h2><p>Five themes, your own accent colour, or a photo behind it all.</p></div></div>
         <div class="theme-grid">
           ${THEMES.map((t) => `<button class="theme-option ${t.id === p.theme ? 'active' : ''}" data-action="theme-select" data-theme="${t.id}" style="--sw-bg:${t.hex};--sw-accent:${t.accent}">
@@ -767,9 +787,9 @@ export function renderSettings(state, ui) {
             ${p.background ? `<button class="text-btn danger" data-action="bg-remove">Remove photo</button>` : ''}
           </div>
         </div>
-      </section>
+      </section>` : ''}
 
-      <section class="card settings-card span-2 hero-art-settings" id="settings-hero-art">
+      ${wg.show('illustration') ? `<section class="card settings-card span-2 hero-art-settings" id="settings-hero-art">
         <div class="settings-head"><span class="settings-ico">${icon('image')}</span><div><h2>Today illustration</h2><p>Pick the living art that sits at the top of your Today page. Each one moves, reacts to your pointer and works offline.</p></div></div>
         <div class="hero-art-options" role="group" aria-label="Today illustration">
           ${HERO_ART_OPTIONS.map((o) => `<button type="button" class="hero-art-option ${o.id === artId ? 'active' : ''}" data-action="hero-art-select" data-art="${o.id}" aria-pressed="${o.id === artId}">
@@ -778,22 +798,23 @@ export function renderSettings(state, ui) {
           </button>`).join('')}
         </div>
         <p class="tiny-note">${icon('sparkle', 'ic-xs')} Your pick is saved to your profile and synced. With reduced motion turned on, the art shows a calm still picture.</p>
-      </section>
+      </section>` : ''}
 
-      <section class="card settings-card span-2 today-widgets-settings" id="settings-today-widgets">
+      ${wg.show('widgets') ? `<section class="card settings-card span-2 today-widgets-settings" id="settings-today-widgets">
         <div class="settings-head">
           <span class="settings-ico">${icon('settings')}</span>
-          <div><h2>Today page widgets</h2><p>Choose what shows below the hero on Today. Hide what you do not use, and bring it back any time. Your choices save and sync.</p></div>
-          <span class="soft-count">${shownWidgets} of ${TODAY_WIDGETS.length} showing</span>
+          <div><h2>Page widgets</h2><p>Choose what shows on each page of Meadow. Pick a page, hide what you do not use, and bring it back any time. Your choices save and sync.</p></div>
+          <span class="soft-count">${shownWidgets} of ${pageWidgets.length} showing on ${esc(VIEW_TITLES[widgetPage] || widgetPage)}</span>
         </div>
-        <div class="today-widget-list settings-list">${todayWidgetListHtml(p)}</div>
+        <div class="widget-page-tabs" role="group" aria-label="Choose a page to customize">${widgetTabsHtml}</div>
+        <div class="today-widget-list settings-list">${widgetListHtml(p, widgetPage)}</div>
         <div class="today-widget-footer">
-          <button type="button" class="btn btn-soft btn-sm" data-action="today-widgets-reset" ${shownWidgets === TODAY_WIDGETS.length ? 'disabled' : ''}>${icon('restart', 'ic-sm')} Show all widgets</button>
-          <span class="tiny-note">${icon('sparkle', 'ic-xs')} The hero, greeting and quick buttons always stay.</span>
+          ${widgetResetBtn}
+          <span class="tiny-note">${icon('sparkle', 'ic-xs')} ${widgetPage === 'today' ? 'The hero, greeting and quick buttons always stay.' : 'The page header and quick actions always stay.'}</span>
         </div>
-      </section>
+      </section>` : ''}
 
-      <section class="card settings-card span-2 jarvis-ai-settings" id="settings-jarvis-ai">
+      ${wg.show('ai') ? `<section class="card settings-card span-2 jarvis-ai-settings" id="settings-jarvis-ai">
         <div class="settings-head">
           <span class="settings-ico">${icon('sparkle')}</span>
           <div><h2>Jarvis AI</h2><p>Jarvis sends each request to AI first, then carries it out safely on this device, or answers it — free with no key, or bring your own free key.</p></div>
@@ -821,9 +842,9 @@ export function renderSettings(state, ui) {
           </div>
         </form>
         <p class="tiny-note jarvis-ai-privacy">${icon('lock', 'ic-xs')} Your key stays in this browser only — it is never synced or included in backups (switching to Free AI or Off forgets a saved key). With AI on, every request you send to Jarvis (including planner commands), your recent chat turns and (when the box above is ticked) the planner summary go to the AI service; Free AI (no key) tries free public services in turn — Kilo Gateway first, then ApiAiFree, OVHcloud and Pollinations as backups — so more than one may receive the prompt when one is busy. Undo, repeat, voice and volume controls, help and basic fallback commands stay local. The planner summary never includes note bodies, journal text or API keys. Keep private planner details for your own key.</p>
-      </section>
+      </section>` : ''}
 
-      <section class="card settings-card span-2 install-card" id="settings-install">
+      ${wg.show('install') ? `<section class="card settings-card span-2 install-card" id="settings-install">
         <div class="settings-head"><span class="settings-ico">${icon('download')}</span><div><h2>Take Meadow with you</h2><p>Install the app for a full-screen window, a home-screen icon and offline access to your planner.</p></div></div>
         <div class="install-row">
           <div class="install-copy">
@@ -833,11 +854,11 @@ export function renderSettings(state, ui) {
           ${ui.installStandalone ? `<span class="install-done">${icon('check', 'ic-sm')} Installed</span>` : `<button class="btn btn-primary btn-sm" data-action="install-app">${icon('download', 'ic-sm')} Install Meadow</button>`}
         </div>
         <p class="tiny-note">${icon('lock', 'ic-xs')} Your planner still lives in this browser. PDF books stay on this device. Sync is optional.</p>
-      </section>
+      </section>` : ''}
 
-      ${syncCardHtml(ui)}
+      ${wg.show('sync') ? syncCardHtml(ui) : ''}
 
-      <section class="card settings-card span-2 data-card">
+      ${wg.show('data') ? `<section class="card settings-card span-2 data-card">
         <div class="settings-head"><span class="settings-ico">${icon('lock')}</span><div><h2>Your data</h2><p>Saved in this browser on this device. Export a backup any time, or turn on sync above to share it with your other devices.</p></div></div>
         <div class="data-actions">
           <button class="btn btn-soft btn-sm" data-action="export-data">${icon('download', 'ic-sm')} Export everything</button>
@@ -854,7 +875,7 @@ export function renderSettings(state, ui) {
           <div><strong>${icon('calendar', 'ic-xs')} Calendar files</strong><p>Export calendar (.ics) saves your events as a file for Apple Calendar, Google Calendar or Outlook. Import calendar (.ics) brings events from another calendar into Meadow. Importing is a one-time copy; later changes in the other app do not sync back, and recurring events are added once.</p></div>
           <div><strong>${icon('chart', 'ic-xs')} Insights &amp; week card</strong><p>The Insights page shows your week in habits, focus, movement, mood, reading and money. Share week card makes a PNG image and a text summary you can post or send. Nothing leaves your device until you share it.</p></div>
           <div><strong>${icon('sparkle', 'ic-xs')} Daily score &amp; living art</strong><p>Today shows a productivity score out of 100 built from focus, movement, habits, to-dos, reading and reflection. Tap a day in the week strip to look back, or tap the ring for a cheer. Choose your Today illustration in Today illustration and switch it any time. The animation fills the hero with your greeting on top; the name and Switch button sit in the top-right corner.</p></div>
-          <div><strong>${icon('settings', 'ic-xs')} Today widgets</strong><p>Open Customize in the hero or Settings → Today page widgets to choose what appears below the hero: Big 3, productivity score, schedule, rituals, garden, gym, focus, to-dos and mood. Hidden widgets can be turned back on, or restored with Show all widgets.</p></div>
+          <div><strong>${icon('settings', 'ic-xs')} Page widgets</strong><p>Every page has a Widgets button in its header. On Today, Customize in the hero opens the same picker. In Settings → Page widgets you can pick any page, hide the blocks you do not need, and bring them back with Show all widgets. On Today that includes Big 3, productivity score, schedule, rituals, garden, gym, focus, to-dos and mood; other pages hide and show their own cards the same way.</p></div>
           <div><strong>${icon('globe', 'ic-xs')} Web page</strong><p>Web keeps the sites you open for school and study in one calm place. Add a site with its name and address, pick a category and colour, and open it from its card in a new tab. Many sites, like Schoology, block being shown inside another page, so links always open in a new tab. Ask Jarvis: “open Schoology”, “add website Notion at notion.so” or “list my websites”.</p></div>
           <div><strong>${icon('receipt', 'ic-xs')} Bills &amp; forecast</strong><p>Money → Bills &amp; subscriptions keeps rent and monthly subscriptions in one list. Tick each bill off when it is paid. The spending forecast estimates your month-end total from your pace so far.</p></div>
           <div><strong>${icon('gym', 'ic-xs')} Uploading workouts</strong><p>Gym → Upload workouts accepts CSV exports from Hevy or Strong, a spreadsheet CSV with columns like Date, Workout Name, Exercise Name, Set Order, Weight, Reps, plus JSON or plain text such as “Bench Press 3x8 60kg”.</p></div>
@@ -864,7 +885,8 @@ export function renderSettings(state, ui) {
           <div><strong>${icon('flame', 'ic-xs')} XP & soft streaks</strong><p>Tasks, habits, workouts, focus sessions, journal pages and reading all earn XP. Every 7 active days saves a day off to cover a missed day, up to 5.</p></div>
           <div><strong>${icon('bookOpen', 'ic-xs')} Reading PDFs</strong><p>Books → Upload PDF adds a book and opens it in the reader, with a timer, page slider and zoom. Large PDFs are kept in this browser’s own storage, stay on this device, and are not included in exported backups. Pages you turn in the reader count toward your reading progress.</p></div>
         </div>
-      </section>
+      </section>` : ''}
+      ${wg.allHidden ? widgetEmptyHtml('settings') : ''}
     </div>
   </div>`;
 }

@@ -3,12 +3,13 @@
 import {
   icon, esc, fmtDate, fmtMoney, fmtNum, pct, weekKeys, habitDone, habitStreak, habitWeekCount, getLevelInfo, dateKey
 } from './core.js';
-import { pageHead, moodFace, moodMeta } from './views-core.js';
+import { pageHead, moodFace, moodMeta, widgetGate, widgetEmptyHtml } from './views-core.js';
 import {
   buildWeekSummary, habitHeatmap, weeklyStudySeries, weeklyWorkoutSeries, formatMinutes
 } from './insights.js';
 
 export function renderInsights(state, ui) {
+  const wg = widgetGate(state.profile, 'insights');
   const now = new Date();
   const s = buildWeekSummary(state, now);
   const level = getLevelInfo(state.xp);
@@ -155,8 +156,8 @@ export function renderInsights(state, ui) {
   const bookPct = pct(s.finishedThisYear, s.booksGoal);
 
   return `<div class="view-wrap insights-view">
-    ${pageHead('Patterns, gently noticed', 'Insights', 'A calm look at your week — what you tended, how you felt, and where your time went. Not a scorecard.', `<button class="btn btn-primary btn-sm" data-action="share-week-card">${icon('sparkle', 'ic-sm')} Share week card</button>`)}
-    <section class="card insights-hero">
+    ${pageHead('Patterns, gently noticed', 'Insights', 'A calm look at your week — what you tended, how you felt, and where your time went. Not a scorecard.', `<button class="btn btn-primary btn-sm" data-action="share-week-card">${icon('sparkle', 'ic-sm')} Share week card</button>`, 'insights')}
+    ${wg.show('hero') ? `<section class="card insights-hero">
       <div class="insights-hero-copy">
         <span class="eyebrow">${icon('calendar', 'ic-xs')} ${esc(s.weekLabel)}</span>
         <h2 class="serif">${esc(s.headline)}</h2>
@@ -170,12 +171,12 @@ export function renderInsights(state, ui) {
           <span class="stat-chip">${icon('sparkle', 'ic-xs')} Level ${level.number}</span>
         </div>
       </div>
-    </section>
+    </section>` : ''}
 
-    <div class="insights-stats">${statTiles}</div>
+    ${wg.show('stats') ? `<div class="insights-stats">${statTiles}</div>` : ''}
 
-    <div class="grid grid-12 gap-lg">
-      <section class="card insights-heat-card span-7">
+    ${wg.show('heat') || wg.show('notes') ? `<div class="grid grid-12 gap-lg">
+      ${wg.show('heat') ? `<section class="card insights-heat-card span-${wg.show('notes') ? 7 : 12}">
         <div class="card-head">
           <div><div class="eyebrow">Rituals over time</div><h2>Twelve weeks of showing up</h2></div>
           <span class="soft-count">${s.habitsCount ? `${s.habitPct}% this week` : 'No rituals yet'}</span>
@@ -188,9 +189,9 @@ export function renderInsights(state, ui) {
           <div class="heat-habits">${habitWeekRows}${moreHabits}</div>
         </div>
         <div class="heat-foot"><span class="tiny-note">Each square is one day. Darker means more rituals kept that day.</span><span class="heat-legend"><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><span>More</span></span></div>` : `<div class="insights-empty-note">${icon('habits', 'ic-md')}<p>Plant a ritual on the Habits page and a twelve-week garden will grow here.</p><button class="btn btn-soft btn-sm" data-action="nav" data-view="habits">${icon('plus', 'ic-xs')} Add a ritual</button></div>`}
-      </section>
+      </section>` : ''}
 
-      <section class="card insights-notes-card span-5">
+      ${wg.show('notes') ? `<section class="card insights-notes-card span-${wg.show('heat') ? 5 : 12}">
         <div class="card-head"><div><div class="eyebrow">Gently noticed</div><h2>What your week is saying</h2></div><span class="insight-spark">${icon('sparkle', 'ic-sm')}</span></div>
         <ul class="insight-list">${obsHtml}</ul>
         <div class="insight-mood">
@@ -198,11 +199,11 @@ export function renderInsights(state, ui) {
           <div class="insight-mood-row">${moodCells}</div>
         </div>
         ${s.gratitude ? `<p class="insight-gratitude">${icon('heart', 'ic-xs')} <span>“${esc(s.gratitude)}”</span></p>` : ''}
-      </section>
-    </div>
+      </section>` : ''}
+    </div>` : ''}
 
-    <div class="grid grid-12 gap-lg insights-row-two">
-      <section class="card insights-trend-card span-7">
+    ${wg.show('trend') || wg.show('life') ? `<div class="grid grid-12 gap-lg insights-row-two">
+      ${wg.show('trend') ? `<section class="card insights-trend-card span-${wg.show('life') ? 7 : 12}">
         <div class="card-head">
           <div><div class="eyebrow">Last eight weeks</div><h2>Focus &amp; movement</h2></div>
           <span class="soft-count">This week: ${formatMinutes(s.studyMin)} · ${s.workoutCount} workout${s.workoutCount === 1 ? '' : 's'}</span>
@@ -218,9 +219,9 @@ export function renderInsights(state, ui) {
           </div>
         </div>
         <p class="tiny-note">${icon('info', 'ic-xs')} ${s.topSubject ? `Most of your focus went to ${esc(s.topSubject)} this week.` : 'Hover or tap a bar to see the week.'}</p>
-      </section>
+      </section>` : ''}
 
-      <section class="card insights-life-card span-5">
+      ${wg.show('life') ? `<section class="card insights-life-card span-${wg.show('trend') ? 5 : 12}">
         <div class="card-head"><div><div class="eyebrow">Money &amp; pages</div><h2>The wider picture</h2></div></div>
         <div class="life-metric">
           <div class="life-metric-head">
@@ -240,7 +241,8 @@ export function renderInsights(state, ui) {
           <div class="progress-bar"><span style="width:${bookPct}%"></span></div>
           ${readingRows ? `<div class="life-books">${readingRows}</div>` : `<p class="tiny-note">${s.finishedThisYear ? 'No book in progress right now.' : 'Finished books will gather here, one page at a time.'}</p>`}
         </div>
-      </section>
-    </div>
+      </section>` : ''}
+    </div>` : ''}
+    ${wg.allHidden ? widgetEmptyHtml('insights') : ''}
   </div>`;
 }

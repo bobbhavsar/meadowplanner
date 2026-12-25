@@ -293,3 +293,28 @@ html[data-theme="midnight"] .gt-walker { color: color-mix(in srgb, var(--goal) 6
   .glide-day:hover, .horizon-day:hover, .horizon-overdue:hover, .mosaic-cell:hover:not(.future), .launch-tile:hover, .launch-tile:hover::after, .launch-tile:hover .launch-mark, .launch-tile:hover .launch-go { transform: none; }
   .goal-card:hover .gt-walker { transform: translateX(-50%); }
 }
+
+/* ---------- Page widgets: choose what shows on every tab ---------- */
+.page-widgets-btn { white-space: nowrap; }
+.page-empty-widgets { padding: 10px; }
+.settings-grid > .page-empty-widgets { grid-column: 1 / -1; }
+.widget-page-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.widget-page-chip { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1; cursor: pointer; transition: border-color .18s, background .18s, transform .18s, box-shadow .18s; }
+.widget-page-chip:hover { border-color: var(--line-strong); background: var(--surface); transform: translateY(-1px); }
+.widget-page-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.widget-page-chip.active { background: color-mix(in srgb, var(--accent) 15%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.widget-page-chip em { font-style: normal; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink-2); }
+.widget-page-chip.active em { background: var(--accent); color: var(--accent-ink); }
+.calendar-view .cal-layout.solo, .todos-view .todos-layout.solo, .books-view .books-room.solo, .money-view .money-smart-grid.solo, .money-view .money-layout.solo, .journal-view .journal-layout.solo, .study-view .study-layout.solo, .gym-view .gym-hero-grid.solo, .gym-view .gym-chart-grid.solo { grid-template-columns: minmax(0, 1fr); }
+.wellness-grid.cols-1 { grid-template-columns: minmax(0, 1fr); }
+.wellness-grid.cols-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.gym-hero-grid.solo .gym-side { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 760px) {
+  .wellness-grid.cols-2, .gym-hero-grid.solo .gym-side { grid-template-columns: minmax(0, 1fr); }
+  .widget-page-tabs { gap: 6px; }
+  .widget-page-chip { padding: 6px 9px; font-size: 11.5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .widget-page-chip { transition: none; }
+  .widget-page-chip:hover { transform: none; }
+}
