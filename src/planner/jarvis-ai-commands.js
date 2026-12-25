@@ -5,7 +5,7 @@ export const AI_COMMAND_GROUPS = [
   {
     title: 'Open pages, the focus room and appearance',
     items: [
-      ['open <today|calendar|to-dos|goals|habits|gym|study|journal|books|money|notes|web|insights|settings|garden>', 'open money'],
+      ['open <today|calendar|to-dos|goals|habits|gym|study|journal|books|music|money|notes|web|insights|settings|garden>', 'open money'],
       ['open the book <book title>', 'open the book The Overstory'],
       ['open note <note title>', 'open note Gift ideas'],
       ['open <saved website name> or open <web address>', 'open Schoology'],
@@ -207,6 +207,22 @@ export const AI_COMMAND_GROUPS = [
       ['add note to website <name>: <text>', 'add note to website Schoology: Classes and grades'],
       ['clear the note on website <name>', 'clear the note on website Schoology'],
       ['remove website <name>', 'remove website Desmos']
+    ]
+  },
+  {
+    title: 'Music room and YouTube',
+    items: [
+      ['open music', 'open music'],
+      ['play <YouTube link> or play YouTube <link>', 'play https://www.youtube.com/watch?v=dQw4w9WgXcQ'],
+      ['play music or resume music', 'play music'],
+      ['pause music or pause YouTube', 'pause music'],
+      ['next song or previous song', 'next song'],
+      ['stop music or stop YouTube', 'stop music'],
+      ['play the demo mix or stop the demo', 'play the demo mix'],
+      ['set music volume to <0-100>', 'set music volume to 40'],
+      ['raise music volume or lower music volume', 'raise music volume'],
+      ['mute music or unmute music', 'mute music'],
+      ['what is playing? or what song is this?', 'what is playing?']
     ]
   },
   {

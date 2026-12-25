@@ -13,7 +13,8 @@
 export const MUSIC_STORAGE_KEYS = Object.freeze({
   config: 'meadow-music-config-v1',
   auth: 'meadow-music-auth-v1',
-  pending: 'meadow-music-pending-v1'
+  pending: 'meadow-music-pending-v1',
+  youtube: 'meadow-music-youtube-v1'
 });
 
 const TOKEN_URL = 'https://accounts.spotify.com/api/token';
@@ -24,6 +25,9 @@ const SDK_NAME = 'Meadow Hi-Fi';
 const CONFIG_KEY = MUSIC_STORAGE_KEYS.config;
 const AUTH_KEY = MUSIC_STORAGE_KEYS.auth;
 const PENDING_KEY = MUSIC_STORAGE_KEYS.pending;
+const YOUTUBE_KEY = MUSIC_STORAGE_KEYS.youtube;
+const YOUTUBE_API_SRC = 'https://www.youtube.com/iframe_api';
+const YOUTUBE_EMBED_HOST = 'https://www.youtube.com';
 
 export const SPOTIFY_SCOPES = Object.freeze([
   'streaming',
@@ -71,7 +75,7 @@ export function friendlySpotifyError(error) {
   if (reason === 'PREMIUM_REQUIRED' || /premium/i.test(msg) || status === 403) return 'Spotify Premium is needed for playback control inside Meadow. You can still browse and see what plays, open tracks in Spotify, or try the demo mix.';
   if (status === 429) return 'Spotify asked for a short pause. Try again in a moment.';
   if (status === 401) return 'Spotify sign-in expired. Reconnect in the music room.';
-  if (status === 400 && /redirect/i.test(msg)) return 'Spotify did not accept the redirect address. Check the Redirect URI in your Spotify app settings.';
+  if (/not matching configuration|invalid_redirect|redirect_uri.*(not match|mismatch)/i.test(msg) || (status === 400 && /redirect/i.test(msg))) return 'Spotify did not accept the redirect address. Copy the Redirect URI from step 2 and paste it into your Spotify app settings. It must match exactly, with no extra slash.';
   if (/failed to fetch|networkerror|load failed/i.test(msg) || error.network) return 'Could not reach Spotify. Check your connection and try again.';
   return msg && msg.length < 180 ? msg : 'Spotify could not do that right now. Please try again.';
 }
@@ -106,6 +110,41 @@ export function musicRedirectUri() {
   return window.location.origin + window.location.pathname;
 }
 
+export function spotifyRedirectProblem(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return 'Spotify needs the Redirect URI from step 2.';
+  if (/[\s?]/.test(raw)) return 'The Redirect URI must not have spaces or a question mark.';
+  try {
+    const url = new URL(raw);
+    if (url.username || url.password) return 'The Redirect URI must not include a user name or password.';
+    if (url.protocol === 'http:') {
+      if (url.hostname !== '127.0.0.1' && url.hostname !== '[::1]') {
+        return 'Spotify needs an https Redirect URI. http is allowed only for 127.0.0.1 on your own computer.';
+      }
+      if (!url.port) return 'Spotify needs a port in a 127.0.0.1 Redirect URI, for example http://127.0.0.1:3000/.';
+    } else if (url.protocol !== 'https:') {
+      return 'The Redirect URI must start with https://.';
+    }
+    if (url.hostname === 'localhost') return 'Spotify does not accept localhost. Use https, or 127.0.0.1 on your own computer.';
+    if (url.hash) return 'The Redirect URI must not include a # part.';
+    return '';
+  } catch {
+    return 'That is not a valid Redirect URI. Paste the full address from step 2.';
+  }
+}
+
+export function spotifyRedirectDiff(expected, entered) {
+  const a = String(expected || '').trim();
+  const b = String(entered || '').trim();
+  if (!a || !b) return '';
+  if (a === b) return '';
+  if (a === b.replace(/\/+$/, '')) return 'The saved address has a slash at the end. Spotify needs it to match exactly. Remove the slash or copy the address again.';
+  if (a.replace(/\/+$/, '') === b) return 'The saved address needs the same slash at the end as the address above. Add it or copy the address again.';
+  if (a.toLowerCase() === b.toLowerCase()) return 'Spotify treats upper and lower case letters as different. Copy the address again.';
+  if (a.replace(/\/$/, '').toLowerCase() === b.replace(/\/$/, '').toLowerCase()) return 'The saved address has a different slash or letter case. Copy the address again.';
+  return 'Spotify needs this address to match the Redirect URI in step 2 exactly.';
+}
+
 export function buildAuthorizeUrl({ clientId, redirectUri, state, codeChallenge, scopes = SPOTIFY_SCOPES }) {
   const params = new URLSearchParams({
     client_id: clientId,
@@ -129,6 +168,90 @@ export function normalizeSpotifyUrl(value, fallback = '') {
   } catch {
     return '';
   }
+}
+
+/* ---------- YouTube link parsing (pure, no browser needed) ---------- */
+
+const YOUTUBE_VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+const YOUTUBE_LIST_ID = /^[A-Za-z0-9_-]{12,80}$/;
+const YOUTUBE_HOSTS = ['youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtube-nocookie.com', 'youtu.be'];
+
+export function youtubeThumbnail(videoId) {
+  const id = String(videoId || '');
+  return YOUTUBE_VIDEO_ID.test(id) ? `https://i.ytimg.com/vi/${id}/hqdefault.jpg` : '';
+}
+
+function youtubeVideoResult(id) {
+  return {
+    ok: true,
+    kind: 'video',
+    videoId: id,
+    listId: '',
+    url: `https://www.youtube.com/watch?v=${id}`,
+    embedUrl: `https://www.youtube.com/embed/${id}`
+  };
+}
+
+function youtubePlaylistResult(id) {
+  return {
+    ok: true,
+    kind: 'playlist',
+    videoId: '',
+    listId: id,
+    url: `https://www.youtube.com/playlist?list=${id}`,
+    embedUrl: `https://www.youtube.com/embed?listType=playlist&list=${id}`
+  };
+}
+
+const YOUTUBE_LINK_ERROR = 'That does not look like a YouTube link. Paste a playlist link (youtube.com/playlist?list=...) or a video link.';
+
+export function parseYouTubeInput(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return { ok: false, error: 'Paste a YouTube playlist or video link first.' };
+  if (text.length > 600) return { ok: false, error: 'That link is too long to read. Paste just the playlist or video link.' };
+  const looksLikeLink = /^https?:\/\//i.test(text) || /^(www\.|m\.|music\.)?youtube\.com\//i.test(text) || /^youtu\.be\//i.test(text);
+  if (looksLikeLink) {
+    let url;
+    try {
+      url = new URL(/^https?:\/\//i.test(text) ? text : `https://${text}`);
+    } catch {
+      return { ok: false, error: YOUTUBE_LINK_ERROR };
+    }
+    const host = url.hostname.toLowerCase().replace(/^www\./, '');
+    if (!YOUTUBE_HOSTS.includes(host)) {
+      return { ok: false, error: 'Only YouTube links work here. Paste a youtube.com playlist or video link.' };
+    }
+    if (host === 'youtu.be') {
+      const id = url.pathname.split('/').filter(Boolean)[0] || '';
+      if (!YOUTUBE_VIDEO_ID.test(id)) return { ok: false, error: 'That YouTube video link is missing its video ID. Copy the link again.' };
+      return youtubeVideoResult(id);
+    }
+    const list = url.searchParams.get('list') || '';
+    if (list) {
+      if (!YOUTUBE_LIST_ID.test(list)) return { ok: false, error: 'That playlist ID looks incomplete. Copy the full playlist link and paste it again.' };
+      return youtubePlaylistResult(list);
+    }
+    const v = url.searchParams.get('v') || '';
+    if (v) {
+      if (!YOUTUBE_VIDEO_ID.test(v)) return { ok: false, error: 'That YouTube video link is missing its video ID. Copy the link again.' };
+      return youtubeVideoResult(v);
+    }
+    const pathId = /^\/(?:embed|shorts|live|v)\/([^/?#]+)/.exec(url.pathname);
+    if (pathId && YOUTUBE_VIDEO_ID.test(pathId[1])) return youtubeVideoResult(pathId[1]);
+    return { ok: false, error: 'That YouTube link has no video or playlist in it. Copy a playlist or video link and paste it again.' };
+  }
+  if (YOUTUBE_VIDEO_ID.test(text)) return youtubeVideoResult(text);
+  if (YOUTUBE_LIST_ID.test(text) && /^(PL|UU|LL|OL|RD|FL|WL)/.test(text)) return youtubePlaylistResult(text);
+  return { ok: false, error: YOUTUBE_LINK_ERROR };
+}
+
+/** The most recent YouTube link saved on this device, or ''. */
+export function lastYouTubeUrl() {
+  const data = readStored(YOUTUBE_KEY);
+  const url = typeof data?.url === 'string' ? data.url : '';
+  if (!url) return '';
+  const parsed = parseYouTubeInput(url);
+  return parsed.ok ? parsed.url : '';
 }
 
 function pickImage(images, prefer = 1) {
@@ -299,6 +422,17 @@ let sdkDeviceId = '';
 let libraryInFlight = null;
 let refreshInFlight = null;
 let searchSeq = 0;
+let ytPlayer = null;
+let ytPanel = null;
+let ytHost = null;
+let ytTickTimer = 0;
+let ytApiPromise = null;
+let ytOverlayBound = false;
+let ytSyncQueued = false;
+let ytSession = 0;
+let ytWatchdog = 0;
+let ytErrorSkips = 0;
+let ytErrorTimer = 0;
 
 const snapshot = {
   configured: false,
@@ -311,6 +445,8 @@ const snapshot = {
   devices: [],
   search: emptySearch(),
   sdk: emptySdk(),
+  youtube: emptyYouTube(),
+  redirectUriNote: '',
   error: ''
 };
 
@@ -369,6 +505,15 @@ function clearPending() { writeStored(PENDING_KEY, null, 'session'); }
 export function getMusicSnapshot() { return snapshot; }
 
 /* ---------- demo helpers ---------- */
+
+function resetRedirectNote() { snapshot.redirectUriNote = ''; }
+
+void resetRedirectNote;
+
+function stripRedirectFlags(url) {
+  ['redirect_uri', 'code', 'state', 'error', 'error_description'].forEach((k) => url.searchParams.delete(k));
+  return url.pathname + (url.searchParams.toString() ? `?${url.searchParams.toString()}` : '') + url.hash;
+}
 
 function demoPlaylist() {
   return {
@@ -456,6 +601,7 @@ export function tickMusic() {
 }
 
 export function musicStartDemo() {
+  resetYouTubeInternal();
   teardownSdk();
   stopPolling();
   snapshot.demo = true;
@@ -468,6 +614,7 @@ export function musicStartDemo() {
   snapshot.search = emptySearch();
   snapshot.sdk = emptySdk();
   snapshot.error = '';
+  resetRedirectNote();
   demoIndex = Math.max(0, Math.min(DEMO_TRACKS.length - 1, demoIndex || 0));
   setDemoPlayback(demoItemAt(demoIndex), { isPlaying: true, progressMs: 0 });
   startDemoTimer();
@@ -483,6 +630,7 @@ export function musicExitDemo() {
   snapshot.library = emptyLibrary();
   snapshot.search = emptySearch();
   snapshot.error = '';
+  resetRedirectNote();
   if (!wasDemo) return;
   notify();
 }
@@ -541,9 +689,30 @@ async function tokenRequest(body) {
   return data;
 }
 
-export async function connectSpotify(rawId) {
+export async function connectSpotify(rawId, rawRedirect) {
   snapshot.error = '';
+  snapshot.redirectUriNote = '';
+  resetYouTubeInternal();
   if (typeof window === 'undefined') return false;
+  if (rawRedirect !== undefined && rawRedirect !== null) {
+    const entered = String(rawRedirect).trim();
+    if (entered) {
+      const problem = spotifyRedirectProblem(entered);
+      if (problem) {
+        snapshot.error = problem;
+        snapshot.redirectUriNote = problem;
+        notify();
+        return false;
+      }
+      const expected = musicRedirectUri();
+      if (entered !== expected) {
+        snapshot.error = spotifyRedirectDiff(expected, entered) || 'Spotify needs this address to match the Redirect URI in step 2 exactly.';
+        snapshot.redirectUriNote = snapshot.error;
+        notify();
+        return false;
+      }
+    }
+  }
   const id = String(rawId ?? '').trim();
   if (!id) {
     snapshot.error = 'Paste your Spotify Client ID first.';
@@ -582,6 +751,7 @@ export function musicForgetClient() {
   saveConfig();
   snapshot.configured = false;
   snapshot.error = '';
+  snapshot.redirectUriNote = '';
   notify();
 }
 
@@ -1015,18 +1185,21 @@ export async function initMusic(callback) {
   const oauthError = url.searchParams.get('error');
   if (code || state || oauthError) {
     try {
-      ['code', 'state', 'error', 'error_description'].forEach((k) => url.searchParams.delete(k));
-      const search = url.searchParams.toString();
-      window.history.replaceState(null, '', url.pathname + (search ? `?${search}` : '') + url.hash);
+      window.history.replaceState(null, '', stripRedirectFlags(url));
     } catch { /* URL cleanup is cosmetic */ }
+    const pending = readPending();
     if (oauthError) {
+      const desc = String(url.searchParams.get('error_description') || '');
+      const redirectIssue = oauthError === 'invalid_redirect_uri' || /not matching configuration|mismatch.*redirect|redirect_uri/i.test(desc);
       snapshot.error = oauthError === 'access_denied'
         ? 'Spotify sign-in was cancelled.'
-        : `Spotify sign-in failed: ${String(oauthError).replace(/_/g, ' ')}.`;
+        : redirectIssue
+          ? 'Spotify did not accept the redirect address. Check the Redirect URI in step 2: it must match exactly, with the same slash at the end. Then press Save in your Spotify app settings.'
+          : `Spotify sign-in failed: ${String(oauthError).replace(/_/g, ' ')}.`;
+      snapshot.redirectUriNote = redirectIssue && pending && pending.redirectUri ? `Spotify sent you here for ${pending.redirectUri}. Copy this address into your Spotify app settings, press Save, then press Connect Spotify again.` : '';
       notify();
       return { connectedNow: false, handledRedirect: true };
     }
-    const pending = readPending();
     clearPending();
     if (!code || !state || !pending || state !== pending.state) {
       snapshot.error = 'Spotify sign-in could not be verified. Go back to Music and connect again.';
@@ -1085,14 +1258,580 @@ export async function initMusic(callback) {
   return { connectedNow: false, handledRedirect: false };
 }
 
+/* ---------- YouTube engine (free iframe player, no account) ---------- */
+
+function emptyYouTube() {
+  return { active: false, ready: false, loading: false, kind: '', listId: '', videoId: '', index: 0, count: 0, url: '' };
+}
+
+function ytPlayerState() {
+  if (!ytPlayer) return -1;
+  try { return Number(ytPlayer.getPlayerState()); } catch { return -1; }
+}
+
+function ytPlaylistIds() {
+  if (!ytPlayer) return [];
+  try { const ids = ytPlayer.getPlaylist?.(); return Array.isArray(ids) ? ids : []; } catch { return []; }
+}
+
+function ytCurrentMs() {
+  if (!ytPlayer) return 0;
+  try { return Math.round(Math.max(0, Number(ytPlayer.getCurrentTime?.()) || 0) * 1000); } catch { return 0; }
+}
+
+function ytVolumePercent() {
+  let v = null;
+  try { v = ytPlayer?.getVolume?.(); } catch { v = null; }
+  return Number.isFinite(Number(v)) ? Math.max(0, Math.min(100, Math.round(Number(v)))) : volume;
+}
+
+function youtubeErrorMessage(code) {
+  if (code === 2) return 'That YouTube link is not valid. Check the link and paste it again.';
+  if (code === 5) return 'The YouTube player could not play this link here. Check your connection and try again.';
+  if (code === 100) return 'That YouTube video is not available. It may be private, removed or region-locked.';
+  if (code === 101 || code === 150) return 'The owner of that video does not allow it to play on other sites. Try another video or playlist.';
+  return 'YouTube could not play that link. Check the link and paste it again.';
+}
+
+/** Loads the YouTube IFrame API script once. Resolves with window.YT. */
+export function preloadYouTubeApi() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return Promise.resolve(null);
+  if (window.YT && typeof window.YT.Player === 'function') return Promise.resolve(window.YT);
+  if (ytApiPromise) return ytApiPromise;
+  ytApiPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const fail = (message) => {
+      if (settled) return;
+      settled = true;
+      ytApiPromise = null;
+      try { window.clearTimeout(timer); } catch { /* noop */ }
+      // Remove a failed script so a later try can load it again.
+      try { document.querySelectorAll('script[data-music-youtube-api]').forEach((el) => el.remove()); } catch { /* noop */ }
+      reject(new Error(message));
+    };
+    const timer = window.setTimeout(() => fail('YouTube player timed out.'), 15000);
+    const previous = window.onYouTubeIframeAPIReady;
+    window.onYouTubeIframeAPIReady = function onYouTubeIframeAPIReady() {
+      try { if (typeof previous === 'function') previous(); } catch { /* keep going */ }
+      if (settled) return;
+      if (window.YT && typeof window.YT.Player === 'function') {
+        settled = true;
+        try { window.clearTimeout(timer); } catch { /* noop */ }
+        resolve(window.YT);
+      }
+    };
+    if (document.querySelector('script[data-music-youtube-api]')) return;
+    const script = document.createElement('script');
+    script.src = YOUTUBE_API_SRC;
+    script.async = true;
+    script.dataset.musicYoutubeApi = '1';
+    script.addEventListener('error', () => fail('YouTube script failed to load.'));
+    document.head.appendChild(script);
+  });
+  return ytApiPromise;
+}
+
+function ensureYouTubePanel() {
+  if (typeof document === 'undefined' || !document.body) return null;
+  if (ytPanel && document.body.contains(ytPanel)) return ytPanel;
+  ytPanel = document.getElementById('music-youtube-panel');
+  if (!ytPanel) {
+    ytPanel = document.createElement('div');
+    ytPanel.id = 'music-youtube-panel';
+    ytPanel.className = 'music-youtube-panel';
+    ytPanel.setAttribute('role', 'region');
+    ytPanel.setAttribute('aria-label', 'YouTube player');
+    document.body.appendChild(ytPanel);
+  }
+  return ytPanel;
+}
+
+function mountYouTubeHost() {
+  const panel = ensureYouTubePanel();
+  if (!panel) return null;
+  panel.innerHTML = '';
+  const host = document.createElement('div');
+  host.id = 'music-youtube-host';
+  host.className = 'music-youtube-host';
+  panel.appendChild(host);
+  ytHost = host;
+  return host;
+}
+
+function destroyYouTubePlayer() {
+  if (ytPlayer) {
+    try { ytPlayer.pauseVideo?.(); } catch { /* player may be gone */ }
+    try { ytPlayer.destroy?.(); } catch { /* noop */ }
+  }
+  ytPlayer = null;
+}
+
+function stopYouTubeTicker() {
+  if (ytTickTimer) { try { clearInterval(ytTickTimer); } catch { /* ignore */ } ytTickTimer = 0; }
+}
+
+function youtubeUiSignature() {
+  const yt = snapshot.youtube;
+  const pb = snapshot.playback;
+  return [
+    yt.active ? 1 : 0, yt.ready ? 1 : 0, yt.loading ? 1 : 0, yt.index, yt.count,
+    snapshot.error || '',
+    pb?.source === 'youtube' ? (pb.isPlaying ? 1 : 0) : 0,
+    pb?.track?.key || '', pb?.track?.title || '', pb?.track?.artist || '', Number(pb?.durationMs) || 0
+  ].join('|');
+}
+
+function startYouTubeTicker(sessionToken) {
+  stopYouTubeTicker();
+  if (typeof window === 'undefined') return;
+  ytTickTimer = window.setInterval(() => {
+    if (sessionToken !== ytSession || !snapshot.youtube.active || !ytPlayer) { stopYouTubeTicker(); return; }
+    syncYouTubeOverlay();
+    const pb = snapshot.playback;
+    if (!pb || pb.source !== 'youtube') return;
+    const dur = Math.round(Math.max(0, Number(ytPlayer.getDuration?.()) || 0) * 1000);
+    const cur = ytCurrentMs();
+    const state = ytPlayerState();
+    const rawIdx = Number(ytPlayer.getPlaylistIndex?.());
+    const idx = Number.isFinite(rawIdx) ? Math.max(0, rawIdx) : snapshot.youtube.index;
+    const changed = (state === 1 || state === 3) !== pb.isPlaying || (dur > 0 && dur !== pb.durationMs) || idx !== snapshot.youtube.index;
+    if (changed) {
+      const before = youtubeUiSignature();
+      readYouTubeNow();
+      if (youtubeUiSignature() !== before) notify();
+    } else {
+      snapshot.playback = { ...pb, progressMs: cur, receivedAt: Date.now() };
+    }
+  }, 500);
+}
+
+function readYouTubeNow() {
+  if (!ytPlayer) return;
+  let data = {};
+  try { data = ytPlayer.getVideoData?.() || {}; } catch { data = {}; }
+  const vid = typeof data.video_id === 'string' ? data.video_id : '';
+  const state = ytPlayerState();
+  const rawIndex = Number(ytPlayer.getPlaylistIndex?.());
+  const index = Number.isFinite(rawIndex) ? Math.max(0, rawIndex) : 0;
+  const playlist = ytPlaylistIds();
+  const durSec = Math.max(0, Number(ytPlayer.getDuration?.()) || 0);
+  const curSec = Math.max(0, Number(ytPlayer.getCurrentTime?.()) || 0);
+  const isPlaying = state === 1 || state === 3;
+  const yt = snapshot.youtube;
+  snapshot.youtube = { ...yt, index, count: playlist.length || yt.count, ready: state !== -1 || yt.ready, loading: false };
+  if (!vid && !durSec) {
+    if (!isPlaying && snapshot.playback?.source === 'youtube') snapshot.playback = { ...snapshot.playback, isPlaying: false };
+    return;
+  }
+  const [c1, c2] = fallbackPalette(`youtube|${vid || yt.listId || 'playlist'}`);
+  const title = (typeof data.title === 'string' && data.title.trim()) || (yt.kind === 'playlist' ? 'YouTube playlist' : 'YouTube video');
+  const artist = (typeof data.author === 'string' && data.author.trim()) || 'YouTube';
+  const durationMs = Math.round(durSec * 1000);
+  const track = {
+    key: `youtube:${vid || 'playlist'}`,
+    kind: 'track',
+    id: vid,
+    uri: vid ? `youtube:${vid}` : '',
+    title,
+    artist,
+    subtitle: artist,
+    album: '',
+    durationMs,
+    image: youtubeThumbnail(vid),
+    url: vid ? `https://www.youtube.com/watch?v=${vid}` : (yt.url || ''),
+    c1,
+    c2
+  };
+  snapshot.playback = {
+    isPlaying,
+    progressMs: Math.round(curSec * 1000),
+    receivedAt: Date.now(),
+    durationMs,
+    track,
+    deviceName: 'YouTube',
+    deviceId: 'youtube-embed',
+    volumePercent: ytVolumePercent(),
+    contextUri: yt.listId ? `youtube:playlist:${yt.listId}` : '',
+    shuffle: false,
+    repeat: 'off',
+    source: 'youtube'
+  };
+}
+
+function stopYouTubeWatchdog() {
+  if (ytWatchdog) { try { clearTimeout(ytWatchdog); } catch { /* ignore */ } ytWatchdog = 0; }
+}
+
+function clearYouTubeErrorTimer() {
+  if (ytErrorTimer) { try { clearTimeout(ytErrorTimer); } catch { /* ignore */ } ytErrorTimer = 0; }
+}
+
+function setYouTubeFabOverlap(overlap) {
+  if (typeof document === 'undefined') return;
+  document.body.classList.toggle('yt-player-over-fab', !!overlap);
+}
+
+/* Room for the in-room player: the whole slot must sit below the top bar and above the mobile nav. */
+function youtubeSlotBox() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+  const slot = document.getElementById('music-youtube-slot');
+  if (!slot) return null;
+  const rect = slot.getBoundingClientRect();
+  if (rect.width < 200 || rect.height < 200) return null;
+  const vw = window.innerWidth || 0;
+  const vh = window.innerHeight || 0;
+  let safeTop = 0;
+  const topbar = document.querySelector('.topbar');
+  if (topbar) {
+    const tr = topbar.getBoundingClientRect();
+    if (tr.height > 0 && tr.height < vh * 0.3) safeTop = Math.max(0, tr.bottom);
+  }
+  let safeBottom = vh;
+  const nav = document.querySelector('.mobile-nav');
+  if (nav) {
+    const nr = nav.getBoundingClientRect();
+    let shown = false;
+    try { shown = window.getComputedStyle(nav).display !== 'none'; } catch { shown = false; }
+    if (shown && nr.height > 0) safeBottom = Math.min(safeBottom, nr.top);
+  }
+  if (rect.left < 0 || rect.right > vw || rect.top < safeTop || rect.bottom > safeBottom) return null;
+  return { left: Math.round(rect.left), top: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) };
+}
+
+function dockYouTubePanel(panel) {
+  if (!panel) return;
+  panel.classList.add('is-visible', 'is-docked');
+  // The dock uses CSS position; clear the inline room geometry.
+  panel.style.left = '';
+  panel.style.top = '';
+  panel.style.width = '';
+  panel.style.height = '';
+  setYouTubeFabOverlap(false);
+}
+
+/**
+ * Picks where the single persistent YouTube player shows:
+ * - over the slot in the Music room when the whole slot is on screen;
+ * - otherwise in a small dock (other tabs, lid closed, dialog open or scrolled away).
+ * The player never hides and never pauses on its own. Only Pause or Stop YouTube stops it.
+ */
+export function syncYouTubeOverlay() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (!ytOverlayBound) {
+    ytOverlayBound = true;
+    window.addEventListener('resize', () => { if (snapshot.youtube.active) syncYouTubeOverlay(); });
+    window.addEventListener('scroll', () => { if (snapshot.youtube.active) syncYouTubeOverlay(); }, { passive: true });
+  }
+  if (!snapshot.youtube.active) {
+    if (ytPanel) {
+      ytPanel.classList.remove('is-visible', 'is-docked');
+      ytPanel.style.left = '';
+      ytPanel.style.top = '';
+      ytPanel.style.width = '';
+      ytPanel.style.height = '';
+    }
+    setYouTubeFabOverlap(false);
+    return;
+  }
+  const panel = ensureYouTubePanel();
+  if (!panel || !ytPlayer) {
+    if (panel) {
+      panel.classList.remove('is-visible', 'is-docked');
+      panel.style.left = '';
+      panel.style.top = '';
+      panel.style.width = '';
+      panel.style.height = '';
+    }
+    setYouTubeFabOverlap(false);
+    return;
+  }
+  let covered = false;
+  try {
+    covered = document.body.classList.contains('modal-open')
+      || !!document.querySelector('.modal-overlay, .sheet-backdrop, .jarvis-layer.is-open');
+  } catch { covered = false; }
+  const box = covered ? null : youtubeSlotBox();
+  if (!box) { dockYouTubePanel(panel); return; }
+  panel.classList.remove('is-docked');
+  const moved = panel.style.left !== `${box.left}px` || panel.style.top !== `${box.top}px` || panel.style.width !== `${box.width}px` || panel.style.height !== `${box.height}px`;
+  panel.style.left = `${box.left}px`;
+  panel.style.top = `${box.top}px`;
+  panel.style.width = `${box.width}px`;
+  panel.style.height = `${box.height}px`;
+  panel.classList.add('is-visible');
+  // Keep the floating Jarvis button out from under the in-room player.
+  let overlap = false;
+  const fab = document.querySelector('.jarvis-fab');
+  if (fab) {
+    const fr = fab.getBoundingClientRect();
+    overlap = fr.width > 0 && fr.height > 0 && !(fr.right <= box.left || fr.left >= box.left + box.width || fr.bottom <= box.top || fr.top >= box.top + box.height);
+  }
+  setYouTubeFabOverlap(overlap);
+  if (moved && !ytSyncQueued) {
+    ytSyncQueued = true;
+    window.requestAnimationFrame(() => {
+      ytSyncQueued = false;
+      if (snapshot.youtube.active) syncYouTubeOverlay();
+    });
+  }
+}
+
+function handleYouTubeReady(sessionToken) {
+  if (sessionToken !== ytSession || !ytPlayer) return;
+  stopYouTubeWatchdog();
+  snapshot.youtube = { ...snapshot.youtube, ready: true, loading: false };
+  try {
+    ytPlayer.setVolume(volume);
+    if (volume > 0) ytPlayer.unMute?.();
+  } catch { /* the player keeps its default level */ }
+  const count = ytPlaylistIds().length;
+  if (count) snapshot.youtube = { ...snapshot.youtube, count };
+  ytErrorSkips = 0;
+  readYouTubeNow();
+  syncYouTubeOverlay();
+  if (ytPlayer && !(snapshot.playback?.source === 'youtube' && snapshot.playback.isPlaying)) {
+    try { ytPlayer.playVideo(); } catch { /* autoplay may wait for a click on play */ }
+  }
+  notify();
+}
+
+function handleYouTubeState(sessionToken) {
+  if (sessionToken !== ytSession || !ytPlayer) return;
+  const before = youtubeUiSignature();
+  readYouTubeNow();
+  // Only real playback (not buffering) clears an error and the auto-skip count.
+  if (ytPlayerState() === 1 && snapshot.playback?.source === 'youtube') {
+    snapshot.error = '';
+    ytErrorSkips = 0;
+  }
+  syncYouTubeOverlay();
+  if (youtubeUiSignature() !== before) notify();
+}
+
+function handleYouTubeError(sessionToken, event) {
+  if (sessionToken !== ytSession) return;
+  const code = Number(event?.data);
+  readYouTubeNow();
+  snapshot.youtube = { ...snapshot.youtube, loading: false };
+  // A playlist can hold videos that block other sites. Move on by itself a few times.
+  if (snapshot.youtube.kind === 'playlist' && ytPlaylistIds().length > 1 && ytErrorSkips < 4) {
+    ytErrorSkips += 1;
+    clearYouTubeErrorTimer();
+    snapshot.error = '';
+    ytErrorTimer = window.setTimeout(() => {
+      ytErrorTimer = 0;
+      if (sessionToken !== ytSession || !ytPlayer || !snapshot.youtube.active) return;
+      try { ytPlayer.nextVideo(); } catch { /* player may be gone */ }
+    }, 400);
+    return;
+  }
+  if (snapshot.youtube.kind === 'playlist' && ytErrorSkips >= 4 && (code === 101 || code === 150)) {
+    clearYouTubeErrorTimer();
+    snapshot.error = 'Several videos in this playlist do not allow play on other sites. Try a different YouTube playlist.';
+  } else {
+    snapshot.error = youtubeErrorMessage(code);
+  }
+  if (snapshot.playback?.source === 'youtube') {
+    snapshot.playback = { ...snapshot.playback, isPlaying: false, progressMs: ytCurrentMs(), receivedAt: Date.now() };
+  }
+  notify();
+}
+
+/* Stops YouTube without notifying. Used when another music source takes over. */
+function resetYouTubeInternal() {
+  ytSession += 1;
+  stopYouTubeTicker();
+  stopYouTubeWatchdog();
+  clearYouTubeErrorTimer();
+  ytErrorSkips = 0;
+  destroyYouTubePlayer();
+  if (ytPanel) {
+    ytPanel.classList.remove('is-visible', 'is-docked');
+    ytPanel.style.left = '';
+    ytPanel.style.top = '';
+    ytPanel.style.width = '';
+    ytPanel.style.height = '';
+    ytPanel.innerHTML = '';
+  }
+  ytHost = null;
+  setYouTubeFabOverlap(false);
+  const wasActive = snapshot.youtube.active;
+  snapshot.youtube = emptyYouTube();
+  if (wasActive && snapshot.playback?.source === 'youtube') snapshot.playback = null;
+  return wasActive;
+}
+
+export async function musicStartYouTube(rawInput) {
+  const parsed = parseYouTubeInput(rawInput);
+  snapshot.error = '';
+  snapshot.redirectUriNote = '';
+  if (!parsed.ok) {
+    snapshot.error = parsed.error;
+    notify();
+    return false;
+  }
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  const prevPb = snapshot.playback;
+  if (snapshot.connected && prevPb?.isPlaying && prevPb.source !== 'youtube' && prevPb.source !== 'sdk' && prevPb.deviceId !== sdkDeviceId) {
+    try { api('/me/player/pause', { method: 'PUT' }).catch(() => {}); } catch { /* Spotify can keep playing if it refuses */ }
+  }
+  resetYouTubeInternal();
+  const token = ++ytSession;
+  teardownSdk();
+  stopPolling();
+  stopDemoTimer();
+  snapshot.demo = false;
+  snapshot.youtube = { ...emptyYouTube(), active: true, loading: true, kind: parsed.kind, listId: parsed.listId, videoId: parsed.videoId, url: parsed.url };
+  snapshot.playback = null;
+  writeStored(YOUTUBE_KEY, { input: String(rawInput ?? '').trim(), url: parsed.url, kind: parsed.kind, at: Date.now() });
+  notify();
+  let YT;
+  try {
+    YT = await preloadYouTubeApi();
+  } catch {
+    if (token !== ytSession) return false;
+    snapshot.youtube = { ...snapshot.youtube, loading: false };
+    snapshot.error = 'YouTube could not load. Check your connection and try again.';
+    notify();
+    return false;
+  }
+  if (token !== ytSession || !snapshot.youtube.active || !YT) return false;
+  destroyYouTubePlayer();
+  const host = mountYouTubeHost();
+  if (!host) {
+    snapshot.youtube = { ...snapshot.youtube, loading: false };
+    snapshot.error = 'The YouTube player could not open in this browser.';
+    notify();
+    return false;
+  }
+  const playerVars = {
+    autoplay: 0,
+    controls: 1,
+    playsinline: 1,
+    rel: 0,
+    fs: 1,
+    enablejsapi: 1,
+    origin: window.location.origin
+  };
+  if (parsed.kind === 'playlist') {
+    playerVars.list = parsed.listId;
+    playerVars.listType = 'playlist';
+  }
+  const options = {
+    width: '100%',
+    height: '100%',
+    host: YOUTUBE_EMBED_HOST,
+    playerVars,
+    events: {
+      onReady: () => handleYouTubeReady(token),
+      onStateChange: () => handleYouTubeState(token),
+      onError: (event) => handleYouTubeError(token, event)
+    }
+  };
+  if (parsed.kind === 'video') options.videoId = parsed.videoId;
+  try {
+    ytPlayer = new YT.Player(host, options);
+  } catch {
+    snapshot.youtube = { ...snapshot.youtube, loading: false };
+    snapshot.error = 'The YouTube player could not start. Try again.';
+    notify();
+    return false;
+  }
+  stopYouTubeWatchdog();
+  ytWatchdog = window.setTimeout(() => {
+    ytWatchdog = 0;
+    if (token !== ytSession || snapshot.youtube.ready || !snapshot.youtube.active) return;
+    snapshot.youtube = { ...snapshot.youtube, loading: false };
+    snapshot.error = 'YouTube is taking too long to open. Check your connection, then press play or try again.';
+    notify();
+  }, 12000);
+  startYouTubeTicker(token);
+  syncYouTubeOverlay();
+  return true;
+}
+
+export function musicExitYouTube() {
+  resetYouTubeInternal();
+  snapshot.error = '';
+  snapshot.redirectUriNote = '';
+  notify();
+}
+
+/** Resumes music without toggling it off. Starts the last YouTube link or the demo mix when nothing is active. */
+export async function musicPlay() {
+  snapshot.error = '';
+  if (snapshot.youtube.active) {
+    if (!ytPlayer) {
+      const url = snapshot.youtube.url;
+      if (!url) return false;
+      return musicStartYouTube(url);
+    }
+    const state = ytPlayerState();
+    if (state === 1 || state === 3) return true;
+    ytErrorSkips = 0;
+    try { ytPlayer.playVideo(); } catch { return false; }
+    if (snapshot.playback?.source === 'youtube' && !snapshot.playback.isPlaying) {
+      snapshot.playback = { ...snapshot.playback, isPlaying: true, receivedAt: Date.now() };
+    }
+    notify();
+    return true;
+  }
+  if (snapshot.demo) {
+    if (!snapshot.playback) return musicStartDemo();
+    if (snapshot.playback.isPlaying) return true;
+    await musicToggle();
+    return true;
+  }
+  if (snapshot.connected) {
+    if (snapshot.playback?.isPlaying) return true;
+    await musicToggle();
+    return true;
+  }
+  const url = lastYouTubeUrl();
+  if (url) return musicStartYouTube(url);
+  return false;
+}
+
+/** Pauses the current music. Returns false when nothing is playing. */
+export async function musicPause() {
+  if (snapshot.youtube.active) {
+    if (!ytPlayer) return false;
+    const state = ytPlayerState();
+    const playing = state === 1 || state === 3 || !!snapshot.playback?.isPlaying;
+    if (!playing) return false;
+    try { ytPlayer.pauseVideo(); } catch { return false; }
+    if (snapshot.playback?.source === 'youtube') {
+      snapshot.playback = { ...snapshot.playback, isPlaying: false, progressMs: ytCurrentMs(), receivedAt: Date.now() };
+      notify();
+    }
+    return true;
+  }
+  if (snapshot.demo || snapshot.connected) {
+    if (!snapshot.playback?.isPlaying) return false;
+    await musicToggle();
+    return true;
+  }
+  return false;
+}
+
+/** Stops music: ends YouTube or the demo mix, or pauses Spotify. */
+export function musicStop() {
+  if (snapshot.youtube.active) { musicExitYouTube(); return true; }
+  if (snapshot.demo) { musicExitDemo(); return true; }
+  if (snapshot.connected && snapshot.playback?.isPlaying) { musicPause().catch(() => {}); return true; }
+  return false;
+}
+
 /* ---------- public actions ---------- */
 
 export function musicClearError() {
   snapshot.error = '';
+  snapshot.redirectUriNote = '';
   notify();
 }
 
 export function musicDisconnect() {
+  resetYouTubeInternal();
   stopDemoTimer();
   stopPolling();
   teardownSdk();
@@ -1109,11 +1848,13 @@ export function musicDisconnect() {
   snapshot.search = emptySearch();
   snapshot.sdk = emptySdk();
   snapshot.error = '';
+  resetRedirectNote();
   notify();
 }
 
 export async function musicRefresh() {
   snapshot.error = '';
+  if (snapshot.youtube.active) { notify(); return true; }
   if (snapshot.demo) { notify(); return false; }
   if (!snapshot.connected) {
     snapshot.error = 'Connect Spotify first.';
@@ -1205,6 +1946,7 @@ function findMusicItem(key) {
 
 export async function musicPlayItem(key) {
   snapshot.error = '';
+  if (snapshot.youtube.active) resetYouTubeInternal();
   if (snapshot.demo) {
     let index = -1;
     if (key === 'playlist:demo') index = 0;
@@ -1301,6 +2043,26 @@ export async function musicPlayItem(key) {
 
 export async function musicToggle() {
   snapshot.error = '';
+  if (snapshot.youtube.active) {
+    const pb = snapshot.playback;
+    if (!ytPlayer) {
+      const url = snapshot.youtube.url;
+      if (url) musicStartYouTube(url);
+      else notify();
+      return;
+    }
+    try {
+      const state = ytPlayerState();
+      if (state === 1 || state === 3 || pb?.isPlaying) ytPlayer.pauseVideo();
+      else { ytErrorSkips = 0; ytPlayer.playVideo(); }
+    } catch { /* the player can drop calls during state changes */ }
+    if (pb && pb.source === 'youtube') {
+      if (pb.isPlaying) snapshot.playback = { ...pb, isPlaying: false, progressMs: ytCurrentMs(), receivedAt: Date.now() };
+      else snapshot.playback = { ...pb, isPlaying: true, receivedAt: Date.now() };
+    }
+    notify();
+    return;
+  }
   if (snapshot.demo) {
     const pb = snapshot.playback;
     if (!pb) { musicStartDemo(); return; }
@@ -1361,6 +2123,28 @@ function demoSkip(direction) {
 export async function musicSkip(direction = 1) {
   snapshot.error = '';
   const dir = Number(direction) < 0 ? -1 : 1;
+  if (snapshot.youtube.active) {
+    if (!ytPlayer) { notify(); return; }
+    if (ytPlaylistIds().length > 1) {
+      ytErrorSkips = 0;
+      clearYouTubeErrorTimer();
+      try {
+        if (dir > 0) ytPlayer.nextVideo();
+        else ytPlayer.previousVideo();
+      } catch { /* the playlist may still be loading */ }
+      return;
+    }
+    if (snapshot.youtube.kind === 'playlist') {
+      snapshot.error = 'YouTube is still loading this playlist. Try again in a moment.';
+    } else if (dir < 0 && ytCurrentMs() > 3500) {
+      try { ytPlayer.seekTo(0, true); } catch { /* player not ready */ }
+      if (snapshot.playback?.source === 'youtube') snapshot.playback = { ...snapshot.playback, progressMs: 0, receivedAt: Date.now() };
+    } else {
+      snapshot.error = 'This is one YouTube video. Paste a playlist link to skip songs.';
+    }
+    notify();
+    return;
+  }
   if (snapshot.demo) { demoSkip(dir); return; }
   if (!snapshot.connected) {
     snapshot.error = 'Connect Spotify or try the demo mix.';
@@ -1395,6 +2179,13 @@ export async function musicSeek(ms) {
   const dur = Math.max(0, Number(pb.durationMs) || 0);
   const raw = Number(ms) || 0;
   const target = Math.max(0, Math.min(dur > 0 ? dur : raw, raw));
+  if (snapshot.youtube.active) {
+    if (!ytPlayer) return;
+    try { ytPlayer.seekTo(target / 1000, true); } catch { /* player not ready */ }
+    snapshot.playback = { ...pb, progressMs: target, receivedAt: Date.now() };
+    notify();
+    return;
+  }
   if (snapshot.demo) {
     snapshot.playback = { ...pb, progressMs: target, receivedAt: Date.now() };
     if (target >= dur && pb.isPlaying && dur > 0) tickMusic();
@@ -1433,6 +2224,16 @@ export async function musicSetVolume(value) {
   const pct = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
   if (pct > 0) lastVolume = pct;
   volume = pct;
+  if (snapshot.youtube.active) {
+    if (ytPlayer) {
+      try {
+        ytPlayer.setVolume(pct);
+        ytPlayer.unMute?.();
+      } catch { /* player not ready */ }
+    }
+    if (snapshot.playback) { snapshot.playback = { ...snapshot.playback, volumePercent: pct }; notify(); }
+    return;
+  }
   if (snapshot.demo) {
     demoVolume = pct;
     if (snapshot.playback) { snapshot.playback = { ...snapshot.playback, volumePercent: pct }; notify(); }

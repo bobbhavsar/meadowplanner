@@ -13,6 +13,17 @@ function safeHttps(url) {
   return /^https:\/\//i.test(String(url || '')) ? String(url) : '';
 }
 
+function sourceText(pb) {
+  if (pb?.source === 'demo') return 'Demo mix · no sound';
+  if (pb?.source === 'youtube') return 'YouTube';
+  return `Spotify${pb?.deviceName ? ` · ${pb.deviceName}` : ''}`;
+}
+
+function youtubeLink(raw) {
+  const safe = safeHttps(raw);
+  return /^https:\/\/(www\.|m\.|music\.)?youtube\.com\//i.test(safe) ? safe : '';
+}
+
 function connectionFlags(snapshot) {
   const library = snapshot.library || {};
   const connecting = !!snapshot.connecting;
@@ -143,7 +154,21 @@ function deckNowHtml(snapshot, pb) {
     let copy = 'Connect Spotify to choose music and steer playback here, or try the silent demo mix.';
     let actions = `<button type="button" class="btn btn-primary btn-sm" data-action="music-open-setup" data-music-focus="deck-connect">${icon('headphones', 'ic-sm')} Connect Spotify</button>
       <button type="button" class="btn btn-soft btn-sm" data-action="music-demo" data-music-focus="deck-demo">${icon('disc', 'ic-sm')} Try the demo mix</button>`;
-    if (snapshot.demo) {
+    if (snapshot.youtube?.active) {
+      const yt = snapshot.youtube;
+      eyebrowText = 'Tuning in to YouTube';
+      if (snapshot.error) {
+        title = 'YouTube did not start';
+        copy = snapshot.error;
+      } else if (yt.ready) {
+        title = 'YouTube is ready';
+        copy = 'Press play on the turntable or in the YouTube player. It keeps playing while you use other tabs.';
+      } else {
+        title = 'Opening the YouTube player';
+        copy = 'The player is warming up. Press play on the turntable or in the player if it stays quiet.';
+      }
+      actions = '';
+    } else if (snapshot.demo) {
       title = 'The demo deck is quiet';
       copy = 'Pick a song from the demo crate below and the platter starts again.';
       actions = '';
@@ -181,11 +206,10 @@ function deckNowHtml(snapshot, pb) {
   const pctVal = dur > 0 ? Math.max(0, Math.min(100, (bounded / dur) * 100)) : 0;
   const vol = Math.max(0, Math.min(100, Math.round(Number(pb.volumePercent ?? 72))));
   const eyebrow = pb.isPlaying ? 'Now spinning' : 'Paused on the platter';
-  const source = pb.source === 'demo'
-    ? 'Demo mix · no sound'
-    : `Spotify${pb.deviceName ? ` · ${pb.deviceName}` : ''}`;
+  const source = sourceText(pb);
   const openUrl = (() => {
     const raw = safeHttps(track.url);
+    if (pb.source === 'youtube') return youtubeLink(raw);
     return /^https:\/\/open\.spotify\.com\//i.test(raw) ? raw : '';
   })();
   const albumLine = track.album ? `${track.kind === 'episode' ? 'From ' : ''}${track.album}` : '';
@@ -211,7 +235,7 @@ function deckNowHtml(snapshot, pb) {
         <span class="music-volume-num">${vol}%</span>
       </label>
       ${openUrl
-        ? `<a class="music-open-link" href="${esc(openUrl)}" target="_blank" rel="noopener noreferrer">Open in Spotify ${icon('arrowUpRight', 'ic-xs')}</a>`
+        ? `<a class="music-open-link" href="${esc(openUrl)}" target="_blank" rel="noopener noreferrer">${pb.source === 'youtube' ? 'Open on YouTube' : 'Open in Spotify'} ${icon('arrowUpRight', 'ic-xs')}</a>`
         : pb.source === 'demo' ? '<span class="music-demo-tag">No sound · just the feel</span>' : ''}
     </div>`;
 }
@@ -233,7 +257,7 @@ function nowPeekHtml(pb) {
   const dur = Math.max(0, Number(pb.durationMs) || 0);
   const pos = getMusicPositionMs();
   const pctVal = dur > 0 ? Math.max(0, Math.min(100, (pos / dur) * 100)) : 0;
-  const source = pb.source === 'demo' ? 'Demo mix · no sound' : `Spotify${pb.deviceName ? ` · ${pb.deviceName}` : ''}`;
+  const source = sourceText(pb);
   return `<button type="button" class="music-peek" data-action="music-toggle-lid" aria-label="Open the listening room lid to steer ${esc(track.title)}">
     <span class="music-peek-art">${artHtml(track, 'music-peek-img')}</span>
     <span class="music-peek-copy">
@@ -263,26 +287,99 @@ function closedStripHtml(snapshot = {}) {
     </div>`;
   }
   return `<div class="music-closed-strip" aria-label="What is inside">
+    <span>${icon('play', 'ic-xs')} YouTube links · free, no account</span>
     <span>${icon('disc', 'ic-xs')} Spotify playlists, search & top songs</span>
     <span>${icon('speaker', 'ic-xs')} Built-in Meadow Hi-Fi speaker</span>
-    <span>${icon('headphones', 'ic-xs')} Arrow keys skip songs</span>
     <span>${icon('music', 'ic-xs')} Demo mix needs no account</span>
   </div>`;
+}
+
+function youtubeFormHtml(snapshot, ui) {
+  const draft = String(ui.musicYouTubeDraft ?? '');
+  const busy = !!snapshot.youtube?.active && !!snapshot.youtube?.loading;
+  return `<form class="music-youtube-form" data-form="music-youtube" autocomplete="off" novalidate>
+    <span class="music-youtube-form-ico" aria-hidden="true">${icon('play', 'ic-sm')}</span>
+    <label class="sr-only" for="music-youtube-input">YouTube playlist or video link</label>
+    <input id="music-youtube-input" class="music-input" name="youtube" type="text" inputmode="url" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Paste a YouTube playlist or video link" value="${esc(draft)}" maxlength="600" data-music-focus="music-youtube-input">
+    <button class="btn btn-primary" type="submit" data-music-focus="music-youtube-submit"${busy ? ' disabled' : ''}>${icon('play', 'ic-sm')} ${busy ? 'Opening…' : 'Play YouTube'}</button>
+  </form>`;
+}
+
+function youtubeInlineHtml(snapshot, ui) {
+  return `<div class="music-youtube-inline">
+    <div class="music-youtube-inline-copy">
+      <span class="eyebrow">Free · no account</span>
+      <strong>Play YouTube ${icon('play', 'ic-xs')}</strong>
+    </div>
+    ${youtubeFormHtml(snapshot, ui)}
+  </div>`;
+}
+
+function youtubeCrateHtml(snapshot, ui, pb) {
+  const yt = snapshot.youtube || {};
+  const track = pb?.source === 'youtube' ? pb.track : null;
+  const link = youtubeLink(track?.url) || youtubeLink(yt.url) || 'https://www.youtube.com/';
+  const count = Number(yt.count) || 0;
+  const playlist = yt.kind === 'playlist';
+  const meta = playlist
+    ? `Playlist${count ? ` · ${count} video${count === 1 ? '' : 's'}` : ''}`
+    : 'Single video';
+  let stateCopy = 'Play, pause, skip, seek and set the volume from the turntable above or in the YouTube player. Music keeps playing while you use other tabs.';
+  if (snapshot.error) stateCopy = snapshot.error;
+  else if (yt.loading) stateCopy = 'Opening the YouTube player. Give it a second, then press play if it stays quiet.';
+  else if (track && !pb.isPlaying) stateCopy = 'Paused. Press play on the turntable, in the player, or tell Jarvis “play music”.';
+  return `<div class="music-crate-head music-youtube-head">
+      <div>
+        <span class="eyebrow">${icon('play', 'ic-xs')} YouTube · free, no account</span>
+        <h2 class="serif">${playlist ? 'YouTube playlist' : 'YouTube video'}</h2>
+        <p>${esc(stateCopy)}</p>
+      </div>
+      <div class="music-youtube-head-actions">
+        <span class="music-youtube-badge">${icon('disc', 'ic-xs')} ${esc(meta)}</span>
+        <a class="btn btn-soft btn-sm" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open on YouTube ${icon('arrowUpRight', 'ic-xs')}</a>
+        <button type="button" class="btn btn-soft btn-sm" data-action="music-exit-youtube" data-music-focus="music-exit-youtube">${icon('close', 'ic-xs')} Stop YouTube</button>
+      </div>
+    </div>
+    ${miniPlayerHtml(pb)}
+    <div class="music-youtube-slot" id="music-youtube-slot" role="region" aria-label="YouTube player">
+      ${!yt.ready ? `<span class="music-youtube-slot-note"><span class="music-loading-disc" aria-hidden="true"></span> Opening the YouTube player…</span>` : ''}
+    </div>
+    <div class="music-youtube-foot">
+      <div class="music-youtube-switch">
+        <span class="eyebrow">Play a different link</span>
+        ${youtubeFormHtml(snapshot, ui)}
+      </div>
+      <p class="music-tiny">${icon('info', 'ic-xs')} YouTube is free and may show ads and video. It keeps playing on other tabs and with the lid closed. Press pause or Stop YouTube to end it, or tell Jarvis “pause music”.</p>
+    </div>`;
 }
 
 function setupCardHtml(snapshot, ui) {
   const redirect = musicRedirectUri() || 'https://your-meadow-page/';
   const draft = String(ui.musicClientDraft ?? '');
+  const redirectCheck = String(ui.musicRedirectCheck ?? '');
   return `<section class="card music-setup" id="music-setup" aria-labelledby="music-setup-title">
     <div class="music-setup-head">
       <span class="music-setup-icon">${icon('headphones', 'ic-md')}</span>
       <div>
         <span class="eyebrow">One-time setup</span>
-        <h2 id="music-setup-title" class="serif">Bring Spotify into the room</h2>
-        <p>Use your own free Spotify Developer app so your listening stays private. It takes about three minutes, once. Spotify Premium is needed to play and skip inside Meadow; free accounts can still browse, search and see what is playing, and play from the Spotify app.</p>
+        <h2 id="music-setup-title" class="serif">Choose how to play</h2>
+        <p>Play YouTube free with no account, or connect Spotify with your own free Developer app so your listening stays private. A Spotify Premium account is needed for Spotify sign-in and playback in Meadow. The demo mix works with no account at all.</p>
       </div>
     </div>
     ${alertHtml(snapshot)}
+    <div class="music-youtube-card">
+      <div class="music-youtube-card-head">
+        <span class="music-youtube-card-icon" aria-hidden="true">${icon('play', 'ic-md')}</span>
+        <div>
+          <span class="eyebrow">Free · no account</span>
+          <h3 class="serif">Play YouTube</h3>
+          <p>Paste a public YouTube playlist or video link. The YouTube player plays inside the room, and the turntable above can play, skip, seek and set the volume. Music keeps playing while you use other tabs.</p>
+        </div>
+      </div>
+      ${youtubeFormHtml(snapshot, ui)}
+      <p class="music-tiny">Make the playlist public or unlisted on YouTube first. Private playlists do not play in other apps. YouTube may show ads and the player shows video. Jarvis can play a link too: say “play https://www.youtube.com/watch?v=…”.</p>
+    </div>
+    <div class="music-setup-divider"><span>or connect Spotify</span></div>
     <ol class="music-steps">
       <li>
         <span class="music-step-num" aria-hidden="true">1</span>
@@ -295,12 +392,17 @@ function setupCardHtml(snapshot, ui) {
         <span class="music-step-num" aria-hidden="true">2</span>
         <div>
           <strong>Add this page as a Redirect URI</strong>
-          <p>In the app settings, paste this address. It must match exactly, including https and any path. Under “Which API/SDKs are you planning to use?”, tick <em>Web API</em> and <em>Web Playback SDK</em>.</p>
+          <p>In your app settings, choose <em>Edit settings</em> and paste this exact address into <em>Redirect URIs</em>. It must match exactly: same https, same path, same slash at the end. If Spotify shows “redirect_uri: Not matching configuration”, paste this address again, then press <em>Save</em> at the bottom of the settings page. Under “Which API/SDKs are you planning to use?”, tick <em>Web API</em> and <em>Web Playback SDK</em>.</p>
           <div class="music-redirect">
             <code id="music-redirect-uri">${esc(redirect)}</code>
             <button type="button" class="btn btn-soft btn-sm" data-action="music-copy-redirect" data-music-focus="music-copy-redirect">${icon('link', 'ic-xs')} Copy</button>
           </div>
-          <p class="music-tiny">Spotify rules for 2026: new apps start on the Personal tier. Keep the app owner on Premium, add up to 5 listeners to the allowlist in the dashboard, and reconnect about every 6 months when Spotify expires the sign-in.</p>
+          ${snapshot.redirectUriNote ? `<p class="music-redirect-note" role="status">${icon('info', 'ic-xs')} ${esc(snapshot.redirectUriNote)}</p>` : ''}
+          <p class="music-tiny">Spotify rules for 2026: new apps start on the Personal tier. The app owner must have Spotify Premium. You can add up to 5 other listeners in the dashboard. Reconnect about every 6 months when Spotify expires the sign-in. Without Premium, you can still play YouTube above or try the demo mix below.</p>
+          <div class="music-demo-callout">
+            <span>No Spotify Premium?</span>
+            <button type="button" class="btn btn-soft btn-sm" data-action="music-demo" data-music-focus="music-demo-setup">${icon('disc', 'ic-sm')} Try the demo mix</button>
+          </div>
         </div>
       </li>
       <li>
@@ -311,6 +413,8 @@ function setupCardHtml(snapshot, ui) {
           <form class="music-connect-form" data-form="music-connect" autocomplete="off" novalidate>
             <label class="sr-only" for="music-client-id">Spotify Client ID</label>
             <input id="music-client-id" class="music-input" name="clientId" type="text" inputmode="text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Paste your 32-character Client ID" value="${esc(draft)}" aria-describedby="music-client-hint">
+            <label class="sr-only" for="music-redirect-check">The Redirect URI saved in your Spotify app settings (optional)</label>
+            <input id="music-redirect-check" class="music-input music-redirect-check" name="redirectUri" type="text" inputmode="url" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Paste the Redirect URI from your app settings (optional)" value="${esc(redirectCheck)}">
             <button class="btn btn-primary" type="submit" data-music-focus="music-connect-submit">${icon('headphones', 'ic-sm')} Connect Spotify</button>
           </form>
           <p id="music-client-hint" class="music-tiny">${snapshot.configured ? 'A Client ID is saved on this device. Paste it again to restart sign-in.' : 'Saved only in this browser. It never goes into your planner backup or sync.'}</p>
@@ -354,7 +458,7 @@ function miniPlayerHtml(pb) {
   const dur = Math.max(0, Number(pb.durationMs) || 0);
   const pos = getMusicPositionMs();
   const pctVal = dur > 0 ? Math.max(0, Math.min(100, (pos / dur) * 100)) : 0;
-  const source = pb.source === 'demo' ? 'Demo mix · no sound' : 'Spotify';
+  const source = pb.source === 'demo' ? 'Demo mix · no sound' : pb.source === 'youtube' ? 'YouTube' : 'Spotify';
   return `<div class="music-mini" role="region" aria-label="Mini player">
     <span class="music-mini-art">${artHtml(track, 'music-mini-img')}</span>
     <span class="music-mini-copy">
@@ -563,10 +667,11 @@ function connectedCrateHtml(snapshot, ui, pb) {
     ${sdkNoteHtml(snapshot)}
     ${searchFormHtml(snapshot, ui)}
     ${shelvesHtml}
-    ${snapshot.library.error && !failedFirst ? `<p class="music-crate-note is-warn">${icon('info', 'ic-xs')} ${esc(snapshot.library.error)}</p>` : ''}`;
+    ${snapshot.library.error && !failedFirst ? `<p class="music-crate-note is-warn">${icon('info', 'ic-xs')} ${esc(snapshot.library.error)}</p>` : ''}
+    ${youtubeInlineHtml(snapshot, ui)}`;
 }
 
-function demoCrateHtml(pb) {
+function demoCrateHtml(snapshot, ui, pb) {
   const mix = getDemoMix();
   const currentKey = pb?.track?.key || '';
   return `<div class="music-crate-head">
@@ -582,14 +687,16 @@ function demoCrateHtml(pb) {
       ${playlistSleeveHtml(mix.playlist, pb?.contextUri === mix.playlist.uri, !!pb?.isPlaying)}
       <div class="music-track-list">${mix.tracks.map((t) => trackRowHtml(t, currentKey, !!pb?.isPlaying)).join('')}</div>
     </div>
+    ${youtubeInlineHtml(snapshot, ui)}
     <div class="music-demo-foot">
-      <p>${icon('info', 'ic-xs')} This mix is silent and pretend. Connect Spotify for your own playlists, search and real playback.</p>
+      <p>${icon('info', 'ic-xs')} This mix is silent and pretend. Play YouTube for real music, or connect Spotify for your own playlists, search and playback.</p>
       <button type="button" class="btn btn-primary btn-sm" data-action="music-demo-connect" data-music-focus="music-demo-connect">${icon('headphones', 'ic-sm')} Connect Spotify</button>
     </div>`;
 }
 
 function crateHtml(snapshot, ui, pb) {
-  if (snapshot.demo) return demoCrateHtml(pb);
+  if (snapshot.youtube?.active) return youtubeCrateHtml(snapshot, ui, pb);
+  if (snapshot.demo) return demoCrateHtml(snapshot, ui, pb);
   if (snapshot.connected) return connectedCrateHtml(snapshot, ui, pb);
   return setupCardHtml(snapshot, ui);
 }
@@ -603,25 +710,31 @@ export function renderMusic(state, ui = {}) {
   const isPlaying = !!(pb?.isPlaying && hasTrack);
 
   const f = connectionFlags(snapshot);
-  const statusKey = f.failedFirst ? 'error' : snapshot.connected ? (f.waiting ? 'connecting' : 'connected') : snapshot.demo ? 'demo' : snapshot.connecting ? 'connecting' : 'idle';
-  const statusText = f.failedFirst
-    ? 'Spotify needs a retry'
-    : snapshot.connected
-      ? (f.waiting ? 'Loading Spotify…' : (snapshot.profile?.product === 'free' ? 'Spotify connected · Free' : 'Spotify connected'))
+  const ytActive = !!snapshot.youtube?.active;
+  const ytLoading = ytActive && !!snapshot.youtube?.loading;
+  const statusKey = ytActive ? (ytLoading ? 'connecting' : 'youtube') : f.failedFirst ? 'error' : snapshot.connected ? (f.waiting ? 'connecting' : 'connected') : snapshot.demo ? 'demo' : snapshot.connecting ? 'connecting' : 'idle';
+  const statusText = ytActive
+    ? (ytLoading ? 'YouTube · opening…' : 'YouTube · free')
+    : f.failedFirst
+      ? 'Spotify needs a retry'
+      : snapshot.connected
+        ? (f.waiting ? 'Loading Spotify…' : (snapshot.profile?.product === 'free' ? 'Spotify connected · Free' : 'Spotify connected'))
+        : snapshot.demo
+          ? 'Demo mix · no sound'
+          : snapshot.connecting
+            ? 'Connecting…'
+            : snapshot.configured
+              ? 'Spotify ready to connect'
+              : 'Not connected';
+  const headActions = ytActive
+    ? `<span class="music-status-pill is-${statusKey}"><i aria-hidden="true"></i>${esc(statusText)}</span><button class="btn btn-soft btn-sm" data-action="music-exit-youtube" data-music-focus="music-exit-youtube-top">${icon('close', 'ic-sm')} Stop YouTube</button>`
+    : `<span class="music-status-pill is-${statusKey}"><i aria-hidden="true"></i>${esc(statusText)}</span>${snapshot.connected
+      ? `<button class="btn btn-soft btn-sm" data-action="music-refresh" data-music-focus="music-refresh-top">${icon('restart', 'ic-sm')} Refresh</button>`
       : snapshot.demo
-        ? 'Demo mix · no sound'
-        : snapshot.connecting
-          ? 'Connecting…'
-          : snapshot.configured
-            ? 'Spotify ready to connect'
-            : 'Not connected';
-  const headActions = `<span class="music-status-pill is-${statusKey}"><i aria-hidden="true"></i>${esc(statusText)}</span>${snapshot.connected
-    ? `<button class="btn btn-soft btn-sm" data-action="music-refresh" data-music-focus="music-refresh-top">${icon('restart', 'ic-sm')} Refresh</button>`
-    : snapshot.demo
-      ? `<button class="btn btn-primary btn-sm" data-action="music-exit-demo" data-music-focus="music-exit-demo-top">${icon('headphones', 'ic-sm')} Connect Spotify</button>`
-      : `<button class="btn btn-primary btn-sm" data-action="music-open-setup" data-music-focus="music-open-setup-top">${icon('headphones', 'ic-sm')} ${snapshot.configured ? 'Connect Spotify' : 'Set up Spotify'}</button>`}`;
+        ? `<button class="btn btn-primary btn-sm" data-action="music-exit-demo" data-music-focus="music-exit-demo-top">${icon('headphones', 'ic-sm')} Connect Spotify</button>`
+        : `<button class="btn btn-primary btn-sm" data-action="music-open-setup" data-music-focus="music-open-setup-top">${icon('headphones', 'ic-sm')} ${snapshot.configured ? 'Connect Spotify' : 'Set up Spotify'}</button>`}`;
 
-  const alertInRoom = !!snapshot.error && (isOpen ? (snapshot.connected || snapshot.demo) : true);
+  const alertInRoom = !!snapshot.error && (isOpen ? (snapshot.connected || snapshot.demo || ytActive) : true);
 
   let lidHtml = '';
   if (isOpen) {
@@ -643,8 +756,8 @@ export function renderMusic(state, ui = {}) {
     : (hasTrack ? nowPeekHtml(pb) : closedStripHtml(snapshot));
 
   return `<div class="view-wrap music-view">
-    ${pageHead('Press play, let the room fill', 'Music', 'Your own listening room. Lift the wooden lid, drop the needle on Spotify, and skip through songs with a tap.', headActions, 'music')}
-    ${wg.show('room') ? `<section class="music-room ${isOpen ? 'is-open' : ''} ${isPlaying ? 'is-playing' : ''} ${snapshot.demo ? 'is-demo' : ''} ${snapshot.connected ? 'is-connected' : ''} ${snapshot.sdk?.ready ? 'has-speaker' : ''}" aria-label="Meadow Hi-Fi listening room">
+    ${pageHead('Press play, let the room fill', 'Music', 'Your own listening room. Lift the wooden lid, play YouTube or Spotify, and skip through songs with a tap.', headActions, 'music')}
+    ${wg.show('room') ? `<section class="music-room ${isOpen ? 'is-open' : ''} ${isPlaying ? 'is-playing' : ''} ${snapshot.demo ? 'is-demo' : ''} ${ytActive ? 'is-youtube' : ''} ${snapshot.connected ? 'is-connected' : ''} ${snapshot.sdk?.ready ? 'has-speaker' : ''}" aria-label="Meadow Hi-Fi listening room">
       ${alertInRoom ? alertHtml(snapshot) : ''}
       <div class="music-stage">
         <div class="music-cabinet">

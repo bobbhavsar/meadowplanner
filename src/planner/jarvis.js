@@ -44,7 +44,8 @@ export function createJarvis(ctx) {
     'How much did I spend today?',
     'Quiz me',
     'Customize today',
-    'Switch the animation'
+    'Switch the animation',
+    'Play the demo mix'
   ];
 
   root.innerHTML = `
@@ -295,6 +296,7 @@ export function createJarvis(ctx) {
       perform: (fn, opts) => ctx.perform(fn, opts),
       navigate: (view) => ctx.navigate(view),
       openUrl: (url) => (ctx.openUrl ? ctx.openUrl(url) : null),
+      music: ctx.music || null,
       revealWebLink: () => { if (ctx.revealWebLink) ctx.revealWebLink(); },
       getView: () => (ctx.getUi ? ctx.getUi().view : null),
       startBreathing: () => ctx.startBreathing(),

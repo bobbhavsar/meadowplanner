@@ -17,6 +17,7 @@ import { handleSkillQuery, handleSkillEdit, handleLooseFallback } from './jarvis
 import { handleTodayDisplayCommand } from './jarvis-today.js';
 import { handleWebCommand } from './jarvis-web.js';
 import { handleExtrasEdit, handleExtrasQuery, extractExpenseDay } from './jarvis-extras.js';
+import { parseYouTubeInput } from './music.js';
 
 /* ============================================================
    WAKE WORD
@@ -1260,10 +1261,14 @@ const HELP_TEXT = [
   '• “rename website Notion to Notes”, “set website Notion address to notion.so/notes”, “set category of website Notion to fun”, “add note to website Schoology: grades live here”, “clear the note on website Schoology”',
   'Pages and views:',
   '• “open insights”, “open focus room”, “start full-screen timer”, “switch to break mode”, “open the book The Overstory”',
+  'Music room and YouTube (music keeps playing while you use other tabs):',
+  '• “open music”, “play https://www.youtube.com/watch?v=…”, “play YouTube <playlist or video link>”',
+  '• “play music”, “pause music”, “resume music”, “next song”, “previous song”, “stop music”, “play the demo mix”, “stop the demo”',
+  '• “set music volume to 40”, “turn music up”, “turn music down”, “mute music”, “unmute music”, “what is playing?”',
   'AI answers and actions (on by default with free, no-key AI; change it in Settings → Jarvis AI):',
   '• Just ask me anything — “why is the sky blue?”, “explain photosynthesis simply”, “make me a 3-step study plan” — or start with “ask ai …”',
   '• With AI on, I act on requests in your own words: I send each request to AI first, the AI picks a Jarvis command, and I run it safely here. It can manage every planner area and return up to five commands at once. Try “could you pull up the book Plant Bio for me?” or “ask ai to add bill Rent $900 due day 1 and mark it paid”. Say “undo” to reverse a change',
-  '• The AI can edit to-dos, Big 3, repeat rules, events, habits, wellness, journal, study, timer, flashcards, gym, expenses, budgets, bills, notes, goals, books, websites, widgets, theme and settings. It cannot wipe all planner data, restore or import a backup, change AI settings, sign in or sync — do those in Settings',
+  '• The AI can edit to-dos, Big 3, repeat rules, events, habits, wellness, journal, study, timer, flashcards, gym, expenses, budgets, bills, notes, goals, books, websites, widgets, theme and settings, and control the Music room (play a YouTube link, pause, skip, stop, volume, mute and the demo mix). It cannot wipe all planner data, restore or import a backup, change AI settings, sign in or sync — do those in Settings',
   '• Free AI needs no key and tries several free services in turn, so it answers much more often than once a minute. You can also add your own free Google Gemini, Groq or OpenRouter key in Settings → Jarvis AI, or turn AI off',
   '• With AI on, every request (including planner commands) goes to the AI service; undo, repeat, voice/volume controls, help and basic fallback commands stay local. If AI is off or busy, basic planner commands still run locally. “help with ai” shows examples',
   'More commands:',
@@ -2002,6 +2007,240 @@ function handleRenameCommand(text, state, api) {
 }
 
 /* ============================================================
+   MUSIC ROOM AND YOUTUBE
+   ============================================================ */
+function musicCtx(api) {
+  const music = api && api.music && typeof api.music === 'object' ? api.music : null;
+  let snap = null;
+  if (music && typeof music.snapshot === 'function') {
+    try { snap = music.snapshot(); } catch { snap = null; }
+  }
+  return { music, snap: snap && typeof snap === 'object' ? snap : null };
+}
+
+function musicTrackText(pb) {
+  const t = pb && pb.track;
+  if (!t || !t.title) return '';
+  return `“${t.title}”${t.artist ? ` by ${t.artist}` : ''}`;
+}
+
+function musicSourceText(pb) {
+  if (!pb) return 'music';
+  if (pb.source === 'youtube') return 'YouTube';
+  if (pb.source === 'demo') return 'the demo mix';
+  return `Spotify${pb.deviceName ? ` on ${pb.deviceName}` : ''}`;
+}
+
+function youtubeLinkIn(text) {
+  const raw = String(text || '');
+  const m = raw.match(/https?:\/\/(?:[^\s<>"']*\.)?(?:youtube(?:-nocookie)?\.com|youtu\.be)\/[^\s<>"']*/i)
+    || raw.match(/\b(?:www\.|m\.|music\.)?youtube(?:-nocookie)?\.com\/[^\s<>"']*/i)
+    || raw.match(/\byoutu\.be\/[^\s<>"']*/i);
+  return m ? m[0].replace(/[),.;!?]+$/, '') : '';
+}
+
+function handleMusicCommand(text, lower, state, api) {
+  const line = String(text || '').replace(/[\s.!?]+$/, '').trim();
+  if (!line) return null;
+  const rawText = String(text || '');
+  const { music, snap } = musicCtx(api);
+  const hasMusic = !!music;
+  const yt = (snap && snap.youtube) || {};
+  const pb = (snap && snap.playback) || null;
+  const noMusic = () => result('Music controls are not ready yet. Open the Music tab and try again.', { undoable: false });
+  const playLink = (rawLink) => {
+    const parsed = parseYouTubeInput(rawLink);
+    if (!parsed.ok) return result(parsed.error, { undoable: false });
+    if (!hasMusic || typeof music.startYouTube !== 'function') return noMusic();
+    try { music.startYouTube(parsed.url); } catch { /* the Music tab shows any player error */ }
+    const what = parsed.kind === 'playlist' ? 'playlist' : 'video';
+    return result(`Playing that YouTube ${what} now. It keeps playing while you use other tabs. Press pause or say “pause music” to stop it.`, { undoable: false });
+  };
+
+  // YouTube link or ID: “play https://…”, “play youtube <link>”, “play <link> on youtube”, “open youtube <link>”.
+  {
+    const link = youtubeLinkIn(rawText);
+    if (link && /^(?:play|start|put on|queue|listen to|open|go to|load|run)\b/i.test(line)) return playLink(link);
+    if (!link && /^(?:play|queue|put on|listen to|start)\b/i.test(line) && /https?:\/\//i.test(line)) {
+      return result('I can only play YouTube links in the Music room. Give me a youtube.com playlist or video link.', { undoable: false });
+    }
+    const mLink = line.match(/^(?:play|start|put on|queue|listen to|load)\s+(?:the\s+)?(?:youtube\s+)?(?:playlist|video|song|track|link)\s+(.+)$/i)
+      || line.match(/^(?:play|start|put on|queue|load)\s+youtube\s+(.+)$/i)
+      || line.match(/^(?:play|put on|queue|load)\s+(.+?)\s+(?:on|from)\s+youtube$/i);
+    if (mLink) {
+      const attempt = String(mLink[1] || '').trim();
+      if (attempt && !/\s/.test(attempt) && parseYouTubeInput(attempt).ok) return playLink(attempt);
+      if (/\byoutube\b/i.test(line) || /\b(?:playlist|video|link)\b/i.test(line)) {
+        return result('Give me the YouTube link to play, for example “play https://www.youtube.com/watch?v=dQw4w9WgXcQ”. I cannot search YouTube without an API key, but I can play any public video or playlist link.', { undoable: false });
+      }
+    }
+  }
+
+  // Music volume: “set music volume to 40”, “music volume 40”, “turn music up/down”, “raise/lower music volume”.
+  let m;
+  if ((m = line.match(/^(?:set|change|turn|put|make)\s+(?:the\s+|my\s+)?(?:music|youtube|player|song)\s+volume\s+(?:to\s+)?(\d{1,3})\s*%?$/i))
+    || (m = line.match(/^(?:set|change)\s+(?:the\s+)?volume\s+(?:of|for)\s+(?:the\s+|my\s+)?(?:music|youtube|player|song)\s+(?:to\s+)?(\d{1,3})\s*%?$/i))
+    || (m = line.match(/^music\s+volume\s+(?:to\s+)?(\d{1,3})\s*%?$/i))) {
+    const pct = clamp(Math.round(Number(m[1]) || 0), 0, 100);
+    if (!hasMusic || typeof music.volume !== 'function') return noMusic();
+    try { music.volume(pct); } catch { return noMusic(); }
+    return result(pct === 0 ? 'Music muted.' : `Music volume set to ${pct} percent.`, { undoable: false });
+  }
+  if ((m = line.match(/^(?:(?:turn|put|make)\s+)?(?:the\s+|my\s+)?(?:music|youtube|song|player)\s+(up|down|louder|quieter)(?:\s+by\s+(\d{1,3})\s*%?)?$/i))
+    || (m = line.match(/^(?:raise|lower|increase|decrease|bump|cut)\s+(?:the\s+|my\s+)?(?:music|youtube|song|player)\s+volume(?:\s+by\s+(\d{1,3})\s*%?)?$/i))
+    || (m = line.match(/^music\s+(up|down|louder|quieter)(?:\s+by\s+(\d{1,3})\s*%?)?$/i))) {
+    const word = String(m[1] || '').toLowerCase();
+    const up = /^(?:up|louder)$/.test(word) || /^(?:raise|increase|bump)\b/i.test(line);
+    const step = clamp(Math.round(Number(m[2]) || 10), 1, 100);
+    const cur = clamp(Math.round(Number(pb?.volumePercent ?? 72) || 0), 0, 100);
+    const pct = clamp(up ? cur + step : cur - step, 0, 100);
+    if (!hasMusic || typeof music.volume !== 'function') return noMusic();
+    try { music.volume(pct); } catch { return noMusic(); }
+    return result(`Music volume ${up ? 'up' : 'down'} to ${pct} percent.`, { undoable: false });
+  }
+  if (/^(?:mute|silence)\s+(?:the\s+|my\s+)?(?:music|youtube|song|player|audio)\b/i.test(line) || /^(?:turn|switch)\s+(?:the\s+|my\s+)?music\s+off$/i.test(line) || /^music\s+(?:mute|muted)$/i.test(line)) {
+    if (!hasMusic || typeof music.mute !== 'function') return noMusic();
+    const cur = Math.round(Number(pb?.volumePercent ?? 72) || 0);
+    if (cur <= 0) return result('Music is already muted.', { undoable: false });
+    try { music.mute(); } catch { return noMusic(); }
+    return result('Music muted. Say “unmute music” to bring it back.', { undoable: false });
+  }
+  if (/^unmute\s+(?:the\s+|my\s+)?(?:music|youtube|song|player|audio)\b/i.test(line) || /^music\s+unmute$/i.test(line)) {
+    if (!hasMusic || typeof music.mute !== 'function') return noMusic();
+    const cur = Math.round(Number(pb?.volumePercent ?? 72) || 0);
+    if (cur > 0) return result(`Music is not muted. Volume is ${cur} percent.`, { undoable: false });
+    try { music.mute(); } catch { return noMusic(); }
+    return result('Music unmuted.', { undoable: false });
+  }
+
+  // Demo mix.
+  if (/^(?:play|start|put on|begin|spin|open)\s+(?:the\s+)?demo(?:\s+mix)?(?:\s+music)?$/i.test(line)) {
+    if (!hasMusic || typeof music.startDemo !== 'function') return noMusic();
+    try { music.startDemo(); } catch { return noMusic(); }
+    return result('The demo mix is spinning in the Music room. It is silent and pretend. Give me a YouTube link when you want real music.', { undoable: false });
+  }
+  if (/^(?:stop|end|exit|close|turn off)\s+(?:the\s+)?demo(?:\s+mix)?$/i.test(line)) {
+    if (!hasMusic || typeof music.exitDemo !== 'function') return noMusic();
+    try { music.exitDemo(); } catch { return noMusic(); }
+    return result('The demo mix is stopped.', { undoable: false });
+  }
+
+  // Stop music.
+  const stopIt = /^(?:stop|end|shut off|kill|quit)\s+(?:it|playing|this)$/i.test(line)
+    && !!(snap && (snap.youtube?.active || snap.demo || (snap.connected && snap.playback)));
+  if (stopIt || /^(?:stop|end|turn off|shut off|kill|quit|exit)\s+(?:the\s+|my\s+)?(?:music|song|track|youtube|player|playback|audio|video)$/i.test(line)) {
+    if (!hasMusic || typeof music.stop !== 'function') return noMusic();
+    const activeYt = !!(snap && snap.youtube && snap.youtube.active);
+    const activeDemo = !!(snap && snap.demo);
+    const spotifyPlaying = !!(snap && snap.connected && snap.playback && snap.playback.isPlaying);
+    if (!activeYt && !activeDemo && !spotifyPlaying) return result('Nothing is playing right now.', { undoable: false });
+    try { music.stop(); } catch { return noMusic(); }
+    return result(`Stopped ${activeYt ? 'YouTube' : activeDemo ? 'the demo mix' : 'Spotify'}.`, { undoable: false });
+  }
+
+  // Pause music.
+  if (/^(?:pause|hold)\s+(?:the\s+|my\s+)?(?:music|song|track|youtube|player|playback|audio|video)$/i.test(line)
+    || /^(?:pause|hold)\s+(?:it|this|that)$/i.test(line)
+    || (/^(?:pause|hold)$/i.test(line) && !!(snap && (snap.youtube?.active || snap.demo || (snap.connected && snap.playback))))) {
+    if (!hasMusic || typeof music.pause !== 'function') return noMusic();
+    const activeYt = !!(snap && snap.youtube && snap.youtube.active);
+    const activeDemo = !!(snap && snap.demo);
+    if (pb && !pb.isPlaying) return result(`Music is already paused on ${musicSourceText(pb)}.`, { undoable: false });
+    if (!pb && !activeYt) return result('Nothing is playing right now.', { undoable: false });
+    try { music.pause(); } catch { return noMusic(); }
+    return result(`Paused ${activeYt ? 'YouTube' : activeDemo ? 'the demo mix' : 'Spotify'}.`, { undoable: false });
+  }
+
+  // Resume / play music.
+  if (/^(?:resume|unpause|continue)(?:\s+(?:the\s+|my\s+)?(?:music|song|track|youtube|player|playback|audio|video|it))?$/i.test(line)
+    || /^(?:play|put on|start|queue|listen to)\s+(?:some\s+)?music(?:\s+on\s+youtube)?$/i.test(line)
+    || /^(?:play|put on|start|queue|listen to)\s+(?:a|the|some)\s+(?:song|track|tune|playlist)$/i.test(line)
+    || /^play\s+youtube$/i.test(line)) {
+    if (!hasMusic || typeof music.play !== 'function') return noMusic();
+    if (snap && snap.youtube?.active) {
+      if (pb?.isPlaying) return result(`Music is already playing: ${musicTrackText(pb)} on YouTube.`, { undoable: false });
+      try { music.play(); } catch { return noMusic(); }
+      return result(pb?.track ? `Resumed ${musicTrackText(pb)} on YouTube.` : 'Starting YouTube now.', { undoable: false });
+    }
+    if (snap && snap.demo) {
+      if (pb?.isPlaying) return result(`The demo mix is already playing: ${musicTrackText(pb)}.`, { undoable: false });
+      try { music.play(); } catch { return noMusic(); }
+      return result(pb?.track ? `Resumed ${musicTrackText(pb)} from the demo mix.` : 'Starting the demo mix.', { undoable: false });
+    }
+    if (snap && snap.connected) {
+      if (pb?.isPlaying) return result(`Spotify is already playing: ${musicTrackText(pb)}.`, { undoable: false });
+      try { music.play(); } catch { return noMusic(); }
+      return result(pb?.track ? `Resumed ${musicTrackText(pb)} on ${musicSourceText(pb)}.` : 'Starting Spotify playback.', { undoable: false });
+    }
+    const last = typeof music.lastYouTubeUrl === 'function' ? music.lastYouTubeUrl() : '';
+    if (last) {
+      try { music.startYouTube(last); } catch { return noMusic(); }
+      return result('Playing your last YouTube link. It keeps playing while you use other tabs.', { undoable: false });
+    }
+    if (typeof music.startDemo === 'function') {
+      try { music.startDemo(); } catch { return noMusic(); }
+      return result('The demo mix is playing. It is silent and pretend. Give me a YouTube link to play real music.', { undoable: false });
+    }
+    return noMusic();
+  }
+
+  // Skip, next and previous.
+  const wantsNext = /^(?:next|skip)(?:\s+(?:the\s+|this\s+|to\s+the\s+)?(?:song|track|video|one|music))?$/i.test(line)
+    || /^(?:skip|next)\s+(?:this\s+|the\s+)?(?:song|track|video)\b/i.test(line)
+    || /^(?:play|go to|skip to)\s+(?:the\s+)?next\s+(?:song|track|video)$/i.test(line);
+  const musicActive = !!(snap && (snap.youtube?.active || snap.demo || snap.connected));
+  const wantsPrev = (/^(?:previous|prev|last|back)$/i.test(line) && musicActive)
+    || /^(?:previous|prev|last|back)\s+(?:song|track|video)$/i.test(line)
+    || /^(?:play|go to|go back to)\s+(?:the\s+)?(?:previous|last|prev)\s+(?:song|track|video)$/i.test(line)
+    || /^go\s+back\s+a\s+(?:song|track|video)$/i.test(line);
+  if (wantsNext || wantsPrev) {
+    if (!hasMusic || typeof music.next !== 'function') return noMusic();
+    const dir = wantsNext ? 1 : -1;
+    if (snap && snap.youtube?.active) {
+      if (Number(snap.youtube.count) < 2 && snap.youtube.kind !== 'playlist') {
+        return result('This is one YouTube video, so there is no other song to skip to. Give me a YouTube playlist link for next and previous.', { undoable: false });
+      }
+      try { music.next(dir); } catch { return noMusic(); }
+      return result(dir > 0 ? 'Skipping to the next YouTube video.' : 'Going to the previous YouTube video.', { undoable: false });
+    }
+    if (!snap || (!snap.demo && !snap.connected)) return result('Nothing is playing right now.', { undoable: false });
+    try { music.next(dir); } catch { return noMusic(); }
+    const next = typeof music.snapshot === 'function' ? music.snapshot() : null;
+    const now = next?.playback?.track?.title ? ` Now playing ${musicTrackText(next.playback)}.` : '';
+    return result(`${dir > 0 ? 'Next song.' : 'Previous song.'}${now}`, { undoable: false });
+  }
+
+  // Now playing.
+  if (/^(?:what(?:'s| is) playing|what(?:'s| is) (?:on|playing on) (?:the )?(?:music|turntable|player|youtube|spotify)|what(?:'s| is) this (?:song|track|music)|what song is (?:this|playing)|what track is (?:this|playing)|now playing|what music is playing|what(?:'s| is) on the turntable)$/i.test(line)) {
+    if (pb && pb.track) {
+      const status = pb.isPlaying ? 'playing' : 'paused';
+      const extra = pb.source === 'demo' ? ' The demo mix is silent.' : '';
+      return result(`${musicTrackText(pb)} on ${musicSourceText(pb)} is ${status}.${extra}`, { undoable: false });
+    }
+    if (yt.active) return result('YouTube is open, but nothing is playing yet.', { undoable: false });
+    return result('Nothing is playing right now. Say “play music”, give me a YouTube link, or say “play the demo mix”.', { undoable: false });
+  }
+
+  // Music volume question.
+  if (/^(?:what(?:'s| is)\s+)?(?:the\s+)?music\s+volume$/i.test(line)) {
+    const cur = Math.round(Number(pb?.volumePercent ?? 72) || 0);
+    return result(`Music volume is ${cur} percent.`, { undoable: false });
+  }
+
+  // YouTube without a link: “play something on youtube”.
+  if (/^(?:play|put on|start|queue|listen to)\b/i.test(line) && /\byoutube\b/i.test(line)) {
+    if (snap && snap.youtube?.active) {
+      if (pb?.isPlaying) return result('YouTube is already playing.', { undoable: false });
+      if (typeof music.play === 'function') { try { music.play(); } catch { /* fall through */ } }
+      return result('Resuming YouTube.', { undoable: false });
+    }
+    return result('Give me the YouTube link to play, for example “play https://www.youtube.com/watch?v=dQw4w9WgXcQ”, or paste a playlist link in the Music tab.', { undoable: false });
+  }
+
+  return null;
+}
+
+/* ============================================================
    MAIN ENTRY
    ============================================================ */
 export function processAssistantText(rawInput, options = {}) {
@@ -2075,6 +2314,12 @@ export function processAssistantText(rawInput, options = {}) {
       api.navigate(view);
       return result(`Opening ${VIEW_LABELS[view] || view} for you.`);
     }
+  }
+
+  // Music room and YouTube.
+  {
+    const musicRes = handleMusicCommand(cleaned, lower, state, api);
+    if (musicRes) return musicRes;
   }
 
   // Today widgets and hero illustration commands.

@@ -27,7 +27,9 @@ import { formatClock } from './views-grow.js';
 import {
   initMusic, getMusicSnapshot, musicStartDemo, musicExitDemo, musicToggle, musicSkip, musicSeek, musicPlayItem,
   musicSetVolume, musicToggleMute, musicSearch, musicClearSearch, musicRefresh, musicTransferDevice, musicDisconnect,
-  musicForgetClient, musicClearError, connectSpotify, musicRedirectUri, updateMusicProgressDom, formatClock as formatMusicClock
+  musicForgetClient, musicClearError, connectSpotify, musicRedirectUri, updateMusicProgressDom, formatClock as formatMusicClock,
+  musicStartYouTube, musicExitYouTube, preloadYouTubeApi, syncYouTubeOverlay,
+  musicPlay, musicPause, musicStop, lastYouTubeUrl
 } from './music.js';
 import { focusRoomHtml, updateFocusRoom, enterNativeFullscreen, exitNativeFullscreen, isNativeFullscreen, FOCUS_RING_C } from './focus-room.js';
 import { createJarvis } from './jarvis.js';
@@ -65,7 +67,7 @@ const freshUi = () => ({
   icsImport: null, weekCard: null,
   installReady: pwaState.ready, installStandalone: pwaState.standalone || isStandaloneMode(),
   bookPdfDraft: null, bookPdfRemove: false, bookBusy: false,
-  musicOpen: false, musicQuery: '', musicClientDraft: '',
+  musicOpen: false, musicQuery: '', musicClientDraft: '', musicYouTubeDraft: '',
   deckDraft: null, deckEditing: false, deckImportOpen: false, deckImportText: '',
   resetDraft: { step: 0, wentWell: '', canWait: '', next: '' },
   searchQuery: '',
@@ -179,6 +181,7 @@ function renderApp(opts = {}) {
   if (ui.view === 'calendar') ensureGlideVisible();
   updateTimerDom();
   if (ui.focusRoomOpen) updateFocusRoomDom();
+  syncYouTubeOverlay();
 }
 
 function navigate(view, opts = {}) {
@@ -187,6 +190,7 @@ function navigate(view, opts = {}) {
   const pendingFocus = ui.pendingFocusDone;
   ui.pendingFocusDone = null;
   ui.view = view;
+  if (view === 'music') preloadYouTubeApi().catch(() => {});
   ui.moreOpen = false;
   ui.newPRs = null;
   if (view === 'journal') {
@@ -256,6 +260,7 @@ function renderModal() {
   if (!ui.modal) {
     modalRoot.innerHTML = '';
     document.body.classList.remove('modal-open');
+    syncYouTubeOverlay();
     return;
   }
   document.body.classList.add('modal-open');
@@ -312,7 +317,7 @@ function renderModal() {
     console.error('Meadow modal error', err);
     html = modalShell(`<div class="confirm-modal"><h2 id="modal-title" class="serif">Something went wrong</h2><p>The dialog could not be opened. Please close it and try again.</p><div class="modal-actions center"><button class="btn btn-primary" data-action="close-modal">Close</button></div></div>`);
   }
-  if (!html) { ui.modal = null; modalRoot.innerHTML = ''; document.body.classList.remove('modal-open'); return; }
+  if (!html) { ui.modal = null; modalRoot.innerHTML = ''; document.body.classList.remove('modal-open'); syncYouTubeOverlay(); return; }
   modalRoot.innerHTML = html;
   bindModalDom();
   if (isWidgetsModal(ui.modal)) {
@@ -326,6 +331,7 @@ function renderModal() {
       if (target) { try { target.focus({ preventScroll: true }); } catch { /* noop */ } }
     }
   }
+  syncYouTubeOverlay();
 }
 
 function bindModalDom() {
@@ -2559,12 +2565,17 @@ const actions = {
   /* music */
   'music-toggle-lid': () => {
     ui.musicOpen = !ui.musicOpen;
+    if (ui.musicOpen) preloadYouTubeApi().catch(() => {});
     renderApp({ preserveScroll: true });
     focusMusicByAttr('lid-toggle');
   },
+  'music-exit-youtube': () => { musicExitYouTube(); },
   'music-open-setup': () => {
     ui.musicOpen = true;
-    if (getMusicSnapshot().demo) musicExitDemo();
+    preloadYouTubeApi().catch(() => {});
+    const snap = getMusicSnapshot();
+    if (snap.youtube?.active) musicExitYouTube();
+    if (snap.demo) musicExitDemo();
     renderApp({ preserveScroll: true });
     window.setTimeout(() => {
       const setup = document.getElementById('music-setup');
@@ -3131,10 +3142,17 @@ const forms = {
       toast(`Added ${name} to your Web page.`, 'globe');
     }
   },
+  'music-youtube': (form) => {
+    const input = form.querySelector('#music-youtube-input');
+    ui.musicYouTubeDraft = input ? input.value : '';
+    return musicStartYouTube(ui.musicYouTubeDraft);
+  },
   'music-connect': (form) => {
     const input = form.querySelector('#music-client-id');
+    const redirectInput = form.querySelector('#music-redirect-check');
     ui.musicClientDraft = input ? input.value : '';
-    return connectSpotify(ui.musicClientDraft);
+    ui.musicRedirectCheck = redirectInput ? redirectInput.value : '';
+    return connectSpotify(ui.musicClientDraft, ui.musicRedirectCheck);
   },
   'music-search': (form) => {
     const input = form.querySelector('#music-search-input');
@@ -3240,7 +3258,9 @@ document.addEventListener('input', (e) => {
   if (t.id === 'search-input') { ui.searchQuery = t.value; updateSearchResultsDom(); return; }
   if (t.id === 'web-search') { ui.webQuery = t.value; filterWebCardsDom(t.value); return; }
   if (t.id === 'music-search-input') { ui.musicQuery = t.value; return; }
+  if (t.id === 'music-youtube-input') { ui.musicYouTubeDraft = t.value; return; }
   if (t.id === 'music-client-id') { ui.musicClientDraft = t.value; return; }
+  if (t.id === 'music-redirect-check') { ui.musicRedirectCheck = t.value; return; }
   if (t.matches?.('[data-music-seek]')) {
     const max = Math.max(1, Number(t.max) || 1);
     const val = Math.max(0, Number(t.value) || 0);
@@ -3451,6 +3471,21 @@ function init() {
     perform,
     navigate,
     openUrl: (url) => openWebUrl(url),
+    music: {
+      snapshot: () => getMusicSnapshot(),
+      startYouTube: (raw) => musicStartYouTube(raw),
+      exitYouTube: () => musicExitYouTube(),
+      startDemo: () => musicStartDemo(),
+      exitDemo: () => musicExitDemo(),
+      play: () => musicPlay(),
+      pause: () => musicPause(),
+      toggle: () => musicToggle(),
+      stop: () => musicStop(),
+      next: (direction) => musicSkip(direction),
+      volume: (pct) => musicSetVolume(pct),
+      mute: () => musicToggleMute(),
+      lastYouTubeUrl: () => lastYouTubeUrl()
+    },
     revealWebLink: () => { ui.webCategory = 'all'; ui.webQuery = ''; },
     startBreathing,
     openFocusRoom,
