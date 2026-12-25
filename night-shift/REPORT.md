@@ -1,7 +1,7 @@
 # Meadow night-shift report
 
-Nothing was committed. `HEAD` is still `05f5f51`, nothing was pushed, and Vercel and Supabase are unchanged.
-Everything below is in the working tree, ready for you to keep or throw away.
+Nothing from the latest round was committed. `HEAD` is still `e4db983`, nothing was pushed, and Vercel and Supabase are unchanged.
+Everything in section 21 is in the working tree, ready for you to keep or throw away.
 
 Screenshots: [undo-toast.png](undo-toast.png) · [search-modal.png](search-modal.png) · [jarvis-commands.png](jarvis-commands.png)
 
@@ -682,3 +682,47 @@ This section replaces the free-AI details in section 14 (single Pollinations ser
 - No live deploy check; nothing is pushed.
 - Touch tilt is not enabled on touch-only devices (hover-capable pointers only).
 - The 10-second interval was not left running for a full minute in the browser; the shared refresh function was exercised with mocked dates, and the initial render was checked.
+
+---
+
+## 21. Interactive visual pack: five features across Books, Journal, Money, Notes and Study
+
+Uncommitted work on top of `e4db983`; nothing was committed or pushed. Five visual features, one per page, each with real interaction instead of static decoration.
+
+### The five features
+1. **Books — reading-room bookshelf** (`views-life.js`, `main.js`, `planner-gallery.css`). The old reading cards become an illustrated bookshelf with three shelves (Currently reading, Up next, Finished), warm wood boards, a potted plant, a candle, a mini horizontal book stack and brass bookends. Every book is a clickable and keyboard-focusable spine whose colour, width, height and slight lean come from the book. Selecting a spine (new `books-select` action, `ui.bookSelected`) moves a ribbon onto it and shows the book face-out in the detail panel with progress, Log pages, Start reading, PDF reading, Add PDF and Edit book. Empty shelves and an empty shelf each have a useful gentle state. Logging pages and finishing a book from the detail panel still use the existing handlers and rewards.
+2. **Journal — mood sky** (`views-life.js`, `main.js`, `planner-gallery.css`). A full-width illustrated sky window sits above the journal layout. It changes with the chosen mood: rain, drifting cloud and pale moon for Low; mist and soft drizzle for Tender; sun and clouds for Okay; warm sun, rays and birds for Good; brighter sun and open sky for Bright. Clouds drift, rain falls, stars twinkle and rays turn slowly, all off under reduced motion. Mood buttons update the sky in place through `updateJournalSky` (with live title, copy, face, label and `data-mood`), so typed draft text is never lost. Initial and saved pages show the saved mood after reload.
+3. **Money — Spending bloom** (`views-life.js`, `main.js`, `planner-gallery.css`). The category card now opens with a flower of petals sized by each category's share, with a centre disc showing the month total or the selected category's amount and share. Petal buttons and the category legend rows share a new `money-category` action (`ui.moneyCategory`): pick a category to dim other petals, highlight the petal and row, show a filter chip/note and filter the Spending list to that category; pick it again, click the chip, the same row, or the centre disc (it becomes a “Show all spending” button while filtered) to clear. Changing months, or jumping to an expense from Search, clears the filter. Petal pointer hits are clipped to the painted part outside the centre disc, so the middle cannot select a hidden petal. Petal sizes are percentages, so the bloom scales with the card at every width. Empty months keep the category empty state.
+4. **Notes — pinboard** (`views-life.js`, `planner-gallery.css`). Notes now sit on a warm dotted pinboard with a small pinned "Pinboard" label. Regular notes get lined paper, a translucent tape strip and a slight stable tilt; pinned notes also get a terracotta push pin. Hover or focus straightens and lifts a card. Reading notes keep their own larger coloured paper gradients and tape, without the lined overlay. Filters, pinning and editing are unchanged.
+5. **Study — flashcard deck stacks** (`views-grow.js`, `planner-gallery.css`). Each deck is now a layered stack of cards (two fanning ghosts behind the face card) with a coloured top ribbon, a peek at the next due card (or top card), due/mastered counts and progress bar. Hover or focus fans the ghosts and lifts the face. **Review deck** still opens the existing flip-card review modal. Empty decks show no peek and keep the disabled button.
+- **Interaction polish**: after a spine, petal or category row is activated with the keyboard, focus returns to that same control (or to the selected category row after clearing). On screens up to 980 px wide, picking a book scrolls its detail panel into view so the face-out cover and actions are visible. On narrow screens the shelf remains first, then the detail panel is brought into view on selection.
+- **Small fix in the same area**: the Study rhythm progress bar no longer stretches to fill the tall stats card (`.study-stats-card > .progress-bar { flex: 0 0 auto; width: 100%; }`); it stays the intended thin 9 px bar.
+- **Cleanup**: removed the unused old Books card CSS from `planner-life.css` (`.reading-grid`, `.reading-card`, `.books-two-col`, `.shelf-card*`, `.finished-*`, `.book-cover.sm` and related responsive rules), dropped the unused `small` parameter from `bookCover`, removed the unreachable filtered-empty branch/CSS, and shared one small hash helper for spine and note tilt.
+
+### Files
+- Added `src/planner-gallery.css` (all five feature styles plus responsive, dark-theme-safe colours and reduced-motion rules).
+- Updated `src/planner/views-life.js` (journal sky, bookshelf, spending bloom, pinboard, `journalSkyMeta`, `updateJournalSky`), `src/planner/views-grow.js` (deck stacks), `src/planner/main.js` (import, `ui.bookSelected`, `ui.moneyCategory`, `books-select`, `money-category` with focus restoration, sky update on mood change, mobile detail reveal, `setMoneyMonth` shared by month arrows/navigation and filter clear on Search expense jumps), `index.html` (gallery stylesheet loaded last), `sw.js` (cache `meadow-planner-v42` plus the new stylesheet), `src/planner-life.css` (dead Books rules removed), `README.md` (Visual delights, Study, Journal, Books, Money and Notes bullets) and the header of this report (now points to `e4db983`).
+- Cache bumped from `meadow-planner-v41` to `meadow-planner-v42`; temporary test copies updated to expect v42.
+- No new dependencies and no new files outside `src/planner-gallery.css`, screenshots and this report.
+
+### Checks
+- `node --check` passes for all `src/planner/*.js` and `sw.js`.
+- New Node suite `/tmp/meadow-v12-test.mjs` passes 10 tests: three-shelf bookshelf markup and active spine; selection, status actions, PDF read row and empty states; five mood sky definitions and markup for default and saved moods; in-place sky update against a fake root; bloom petals, legend, centre (div when open, clear button when filtered), filter, clear and invalid category; empty month; pinboard board/label/tilt/reading cards and empty state; deck stacks, ghosts, peeks, long-text ellipsis and empty deck; integration (load order, cache v42, asset, actions, `setMoneyMonth`, focus/reveal wiring, petal hit clip, dead Books CSS removed, README wording, removed sidebar copy and banned dusk wording absent).
+- All previous temporary suites still pass (exit 0): plus 9, v3 9, v4 6, v5 8, v6 18, focus 9, v7 17, v8 18, v9 5, v10 7, v11 7.
+- Browser on the preview with fresh seed data and cache v42 active in `caches` (gallery CSS present, no v41 cache):
+  - Books: clicking a spine updates `aria-pressed`, the selected ribbon and the detail title; Enter on a focused spine selects it and keeps focus on that spine (`document.activeElement` is the selected spine); choosing a finished book shows "Finished" and the finished note; starting a want-to-read book moves it to Currently reading; logging the remaining pages finishes the book and moves it to the Finished shelf. At 390×844, tapping Piranesi scrolled the page from y=321 to y=1019 and put the detail panel at y=337–740 inside the 844 px viewport.
+  - Journal: choosing Good, typing a line and saving updates the sky to mood 4, keeps the text, and after a reload the saved page restores mood 4, the Good sky title and the text. Earlier in-place checks with Low and Bright confirmed the sky copy, colour and rain/sun layers change while typed text stays.
+  - Money: clicking the Groceries petal filters the transaction list to 2 groceries rows, shows the chip and "Showing …" note, highlights the legend row and centre amount/share; clicking the active legend row clears; month navigation clears an active filter too. Petal shapes stay inside the 300 px bloom box at 1440. Clicking the flower centre hits the centre disc (not a petal) and leaves all rows unfiltered; while filtered the centre is a button that clears and moves focus to the Groceries legend row. Enter on a focused petal or legend row filters and keeps focus on that control, and pressing Enter again clears while keeping focus. Filtering Groceries and opening the Phone bill expense from Search lands on Money with no filter and the expense visible. At 320 px the Money page has no horizontal overflow and the bloom is 246 px wide.
+  - Notes: board present, pin toggle removes and restores the pinned note with the usual toast; pinned note shows the push pin; reading cards keep their gradients (checked in cream and Midnight).
+  - Study: both stacks show the next due card front; hover fans ghosts and lifts the face; Review deck opens the review modal; flipping and pressing 2 advanced to card 2 of 6; Study rhythm bar measures 9 px.
+  - Width sweep at 320, 390, 768, 1024 and 1440 px: no horizontal overflow in any of the five views; shelf, sky, bloom, pinboard and deck stacks stay inside their cards. The two Money grid cards were constrained with `min-width: 0` to remove a 2 px overflow at 320 px.
+  - All 14 views at 390 and 1440 px render without page errors or stray "undefined" text; the only desktop overflow flag was the existing Goals page (0 px), unchanged.
+  - Midnight theme switched through Settings: bookshelf, mood sky, spending bloom, pinboard (reading notes keep readable light paper and dark ink) and deck stacks all render cleanly; theme restored to Cream.
+  - Reduced motion emulated: plants, clouds, stars, rain, sun rays, bloom halo and all new transitions are disabled.
+- Screenshots saved under `night-shift/`: `gallery-books.png`, `gallery-journal.png`, `gallery-money.png`, `gallery-money-filtered.png`, `gallery-notes.png`, `gallery-study.png`, `gallery-mobile-books.png`, `gallery-mobile-journal.png` and `gallery-mobile-money.png` (the mobile Money shot shows the open bloom and legend).
+
+### Not checked
+- No live deploy check; nothing is pushed or committed.
+- Book PDF reading itself was not re-opened in this round (the existing read button and PDF chip wiring are present; only the seed books have no PDFs).
+- Pinch/drag gestures on touch devices are not added; spines, petals, rows and buttons use normal taps, clicks and keyboard focus.
+- Animations were inspected with a static screenshot and computed reduced-motion styles, not recorded over time.

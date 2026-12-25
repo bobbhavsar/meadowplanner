@@ -298,14 +298,22 @@ export function renderStudy(state, ui) {
 
   const deckCards = (state.decks || []).map((d) => {
     const cards = d.cards || [];
-    const due = dueFlashcards(d).length;
+    const dueCards = dueFlashcards(d);
+    const due = dueCards.length;
     const mastered = cards.filter((c) => (c.box || 0) >= 3).length;
-    return `<article class="card deck-card" style="--deck:${d.color || '#6c86a3'}">
-      <div class="deck-top"><span class="deck-dot"></span><span class="eyebrow">${cards.length} card${cards.length === 1 ? '' : 's'}</span><button class="icon-btn xs" data-action="edit-deck" data-id="${esc(d.id)}" aria-label="Edit deck">${icon('edit', 'ic-xs')}</button></div>
-      <h3>${esc(d.name)}</h3>
-      <div class="deck-meta"><span>${due ? `<strong>${due}</strong> due to review` : 'All caught up for now'}</span><span>${mastered}/${cards.length} mastered</span></div>
-      <div class="progress-bar"><span style="width:${pct(mastered, cards.length)}%"></span></div>
-      <button class="btn btn-soft btn-sm btn-block" data-action="start-review" data-id="${esc(d.id)}" ${cards.length ? '' : 'disabled'}>${icon('cards', 'ic-xs')} ${cards.length ? 'Review deck' : 'Add cards to review'}</button>
+    const topCard = dueCards[0] || cards[0];
+    const peekText = topCard ? String(topCard.front || '').trim().replace(/\s+/g, ' ') : '';
+    const peek = peekText ? (peekText.length > 88 ? `${peekText.slice(0, 87).trimEnd()}…` : peekText) : '';
+    return `<article class="card deck-card deck-stack" style="--deck:${d.color || '#6c86a3'}">
+      <span class="deck-ghost g2" aria-hidden="true"></span><span class="deck-ghost g1" aria-hidden="true"></span>
+      <div class="deck-face">
+        <div class="deck-top"><span class="deck-dot"></span><span class="eyebrow">${cards.length} card${cards.length === 1 ? '' : 's'}</span><button class="icon-btn xs" data-action="edit-deck" data-id="${esc(d.id)}" aria-label="Edit deck">${icon('edit', 'ic-xs')}</button></div>
+        <h3>${esc(d.name)}</h3>
+        ${peek ? `<div class="deck-peek"><span class="eyebrow">${due ? 'Next card due' : 'Top card'}</span><p>${esc(peek)}</p></div>` : ''}
+        <div class="deck-meta"><span>${due ? `<strong>${due}</strong> due to review` : 'All caught up for now'}</span><span>${mastered}/${cards.length} mastered</span></div>
+        <div class="progress-bar"><span style="width:${pct(mastered, cards.length)}%"></span></div>
+        <button class="btn btn-soft btn-sm btn-block" data-action="start-review" data-id="${esc(d.id)}" ${cards.length ? '' : 'disabled'}>${icon('cards', 'ic-xs')} ${cards.length ? 'Review deck' : 'Add cards to review'}</button>
+      </div>
     </article>`;
   }).join('');
 

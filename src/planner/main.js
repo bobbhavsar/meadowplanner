@@ -29,6 +29,7 @@ import { createJarvis } from './jarvis.js';
 import { AI_PROVIDERS, normalizeAiConfig, saveAiConfig, askJarvisAi, aiStatus } from './jarvis-ai.js';
 import { mountHeroArt } from './hero-art.js';
 import { startDelight, launchPetals as confetti } from './delight.js';
+import { updateJournalSky } from './views-life.js';
 import { dailyScore } from './score.js';
 import { openBookReader, isReaderOpen, inspectPdf, isPdfFile, pdfErrorMessage, titleFromPdfFile } from './book-reader.js';
 import { saveBookPdf, deleteBookPdf, clearBookPdfs, pruneBookPdfs, ensurePdfRoom } from './book-storage.js';
@@ -61,7 +62,7 @@ const freshUi = () => ({
   deckDraft: null, deckEditing: false, deckImportOpen: false, deckImportText: '',
   resetDraft: { step: 0, wentWell: '', canWait: '', next: '' },
   searchQuery: '',
-  notesFilter: 'all', webCategory: 'all', webQuery: '', scoreDay: null, scoreDaySetOn: null,
+  notesFilter: 'all', webCategory: 'all', webQuery: '', moneyCategory: '', bookSelected: '', scoreDay: null, scoreDaySetOn: null,
   review: null, pendingLevelUp: null, pendingFocusDone: null, newPRs: null, modalTrigger: null, focusRoomOpen: false,
   sync: syncStatus(), syncDraft: { step: 'email', email: '', code: '' }, syncNotice: '', syncBackupAvailable: !!getSyncBackup(),
   modal: null
@@ -174,7 +175,7 @@ function navigate(view, opts = {}) {
     ensureJournalDraft();
   }
   if (view === 'calendar' && opts.date) { ui.calSelected = opts.date; ui.calCursor = opts.date; }
-  if (view === 'money' && opts.month) ui.moneyMonth = opts.month;
+  if (view === 'money' && opts.month) setMoneyMonth(opts.month);
   ui.modal = null;
   ui.review = null;
   renderModal();
@@ -599,8 +600,9 @@ function openSearchResult(kind, id) {
     const exp = (state.expenses || []).find((e) => e.id === id);
     if (!exp) return;
     dismissModal();
-    ui.moneyMonth = String(exp.date || '').slice(0, 7) || ui.moneyMonth;
-    navigate('money');
+    const month = String(exp.date || '').slice(0, 7);
+    ui.moneyCategory = '';
+    navigate('money', month ? { month } : undefined);
   }
   if (kind === 'study') {
     if (!has(state.studySessions)) return;
@@ -1927,6 +1929,7 @@ const actions = {
       const on = Number(b.dataset.mood) === ui.journalDraft.mood;
       b.classList.toggle('selected', on); b.setAttribute('aria-pressed', String(on));
     });
+    updateJournalSky(ui.journalDraft.mood);
   },
   'journal-energy': (d) => {
     ensureJournalDraft();
@@ -1938,6 +1941,21 @@ const actions = {
   /* books */
   'add-book': () => openModal({ type: 'book' }),
   'edit-book': (d) => openModal({ type: 'book', payload: { id: d.id } }),
+  'books-select': (d) => {
+    const book = state.books.find((x) => x.id === d.id);
+    if (!book || ui.bookSelected === book.id) return;
+    ui.bookSelected = book.id;
+    renderApp({ preserveScroll: true });
+    const spine = [...document.querySelectorAll('.book-spine')].find((x) => x.dataset.id === book.id);
+    if (spine) { try { spine.focus({ preventScroll: true }); } catch { /* noop */ } }
+    if (window.matchMedia && window.matchMedia('(max-width: 980px)').matches) {
+      const detail = document.querySelector('.book-detail');
+      if (detail) {
+        const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        try { detail.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); } catch { detail.scrollIntoView(); }
+      }
+    }
+  },
   'upload-book-pdf': () => document.getElementById('book-pdf-input')?.click(),
   'pick-book-pdf': () => document.getElementById('book-pdf-file-input')?.click(),
   'remove-book-pdf': (d, btn) => {
@@ -1981,6 +1999,22 @@ const actions = {
   /* money */
   'money-prev': () => shiftMoneyMonth(-1),
   'money-next': () => shiftMoneyMonth(1),
+  'money-category': (d, el) => {
+    const key = String(d.category || '');
+    if (key && !Object.prototype.hasOwnProperty.call(EXPENSE_CATEGORIES, key)) return;
+    const prev = ui.moneyCategory || '';
+    const next = key && prev !== key ? key : '';
+    if (prev === next) return;
+    const origin = el && el.closest ? el.closest('[data-action="money-category"]') : null;
+    const originKind = origin && origin.classList.contains('bloom-petal') ? 'bloom-petal' : origin && origin.classList.contains('bd-row') ? 'bd-row' : '';
+    const originCategory = origin?.dataset.category || '';
+    ui.moneyCategory = next;
+    renderApp({ preserveScroll: true });
+    let target = originKind ? [...document.querySelectorAll(`.${originKind}`)].find((x) => x.dataset.category === (key || originCategory)) : null;
+    if (!target && !next && prev) target = [...document.querySelectorAll('.bd-row')].find((x) => x.dataset.category === prev) || null;
+    if (!target) target = document.querySelector('.bd-row') || document.querySelector('.bloom-petal');
+    if (target) { try { target.focus({ preventScroll: true }); } catch { /* noop */ } }
+  },
   'add-expense': () => {
     const cur = todayKey().slice(0, 7);
     const month = ui.moneyMonth || cur;
@@ -2331,11 +2365,18 @@ const actions = {
   }
 };
 
+function setMoneyMonth(month) {
+  const next = String(month || '');
+  if (!next) return;
+  if (ui.moneyMonth !== next) ui.moneyCategory = '';
+  ui.moneyMonth = next;
+}
+
 function shiftMoneyMonth(delta) {
   const cur = ui.moneyMonth || todayKey().slice(0, 7);
   const [y, m] = cur.split('-').map(Number);
   const d = new Date(y, m - 1 + delta, 1, 12);
-  ui.moneyMonth = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  setMoneyMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
   renderApp({ preserveScroll: true });
 }
 

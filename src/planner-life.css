@@ -57,8 +57,6 @@
 .book-stat strong { font-family: var(--font-serif); font-weight: 400; font-size: 29px; line-height: 1; }
 .book-stat strong span { font-size: 16px; color: var(--ink-3); }
 .book-stat small { font-size: 10.5px; color: var(--ink-3); margin-top: 2px; line-height: 1.3; }
-.reading-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-.reading-card { display: flex; gap: 19px; padding: 20px; align-items: flex-start; }
 .book-cover { position: relative; width: 128px; flex-shrink: 0; aspect-ratio: 2 / 3; border-radius: 4px 12px 12px 4px; overflow: hidden; background: linear-gradient(150deg, color-mix(in srgb, var(--cover) 88%, #fff), var(--cover) 55%, color-mix(in srgb, var(--cover) 76%, #1e130d)); color: #fffaf3; box-shadow: 8px 12px 22px -12px rgba(30, 18, 8, .55), inset -3px 0 5px rgba(0, 0, 0, .12); display: flex; flex-direction: column; justify-content: space-between; padding: 13px 11px 12px 17px; }
 .cover-spine { position: absolute; left: 0; top: 0; bottom: 0; width: 7px; background: linear-gradient(90deg, rgba(0, 0, 0, .22), rgba(255, 255, 255, .14) 55%, rgba(0, 0, 0, .1)); }
 .cover-art { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; opacity: .8; }
@@ -66,12 +64,6 @@
 .cover-text { display: flex; flex-direction: column; gap: 4px; }
 .cover-text strong { font-family: var(--font-serif); font-weight: 400; font-size: 19px; line-height: 1.02; letter-spacing: -.005em; text-wrap: balance; }
 .cover-text span { font-size: 8.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; opacity: .8; line-height: 1.25; }
-.book-cover.sm { width: 66px; padding: 8px 7px 7px 11px; border-radius: 3px 8px 8px 3px; box-shadow: 5px 8px 14px -9px rgba(30, 18, 8, .5); }
-.book-cover.sm .cover-text strong { font-size: 11px; }
-.book-cover.sm .cover-text span { font-size: 6.5px; }
-.book-cover.sm .cover-art { display: none; }
-.reading-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.reading-info h3 { font-family: var(--font-serif); font-weight: 400; font-size: 27px; line-height: 1.05; }
 .book-author { font-size: 12px; color: var(--ink-3); margin-bottom: 6px; }
 .book-progress { display: flex; align-items: center; gap: 8px; margin-top: 3px; }
 .book-progress strong { font-size: 11.5px; font-weight: 700; color: var(--ink-2); }
@@ -79,16 +71,6 @@
 .log-pages-form { display: flex; gap: 6px; margin-top: 3px; }
 .log-pages-form input { flex: 1; min-width: 0; padding: 8px 10px; font-size: 12px; }
 .reading-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 5px; padding-top: 5px; }
-.books-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-top: 4px; }
-.shelf-card-wrap { padding: 18px 20px; }
-.shelf-cards, .finished-list { display: flex; flex-direction: column; gap: 14px; }
-.shelf-card, .finished-book { display: flex; gap: 13px; align-items: center; }
-.shelf-info, .finished-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.shelf-info strong, .finished-info strong { font-family: var(--font-serif); font-weight: 400; font-size: 19px; line-height: 1.1; }
-.shelf-info > span, .finished-info > span { font-size: 11.5px; color: var(--ink-3); }
-.shelf-actions { display: flex; align-items: center; gap: 8px; margin-top: 3px; }
-.finished-info small { font-size: 10.5px; color: var(--ink-3); margin: 2px 0; }
-.finished-info .text-btn { align-self: flex-start; font-size: 11.5px; }
 
 /* Money */
 .month-nav { display: inline-flex; align-items: center; gap: 2px; height: 34px; padding: 0 4px; border-radius: 11px; border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 78%, transparent); }
@@ -213,8 +195,6 @@
 }
 @media (max-width: 980px) {
   .journal-layout, .money-layout { grid-template-columns: 1fr; }
-  .reading-grid { grid-template-columns: 1fr; }
-  .books-two-col { grid-template-columns: 1fr; }
   .books-stats { grid-template-columns: repeat(2, 1fr); }
   .settings-grid { grid-template-columns: 1fr; }
   .settings-card.span-2 { grid-column: auto; }
@@ -227,8 +207,6 @@
   .budget-hero { flex-direction: column; align-items: flex-start; padding: 24px 20px; }
   .budget-ring-wrap { align-self: center; }
   .budget-number { font-size: 42px; }
-  .reading-card { flex-direction: column; }
-  .book-cover { width: 110px; }
   .book-stat { padding: 12px; }
   .bs-ico { width: 33px; height: 33px; }
   .accent-row, .bg-row { align-items: flex-start; }

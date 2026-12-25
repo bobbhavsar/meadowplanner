@@ -18,6 +18,68 @@ const JOURNAL_PROMPTS = [
   'What was a quiet, good moment today?'
 ];
 
+function stableHash(value) {
+  let h = 0;
+  const s = String(value || '');
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+
+const JOURNAL_SKY = {
+  1: { title: 'Soft rain, slow pace.', sub: 'Low days deserve a gentler sky.', tag: 'A low day' },
+  2: { title: 'Mist over the hills.', sub: 'Tender days still count. Hold them softly.', tag: 'A tender day' },
+  3: { title: 'A calm, even sky.', sub: 'Okay is a steady place to stand.', tag: 'An okay day' },
+  4: { title: 'Warm light on the meadow.', sub: 'Good days are worth noticing.', tag: 'A good day' },
+  5: { title: 'Bright sun, wide open sky.', sub: 'Let today feel big and warm.', tag: 'A bright day' }
+};
+
+export function journalSkyMeta(moodValue) {
+  const mood = moodMeta(moodValue);
+  return { value: mood.value, label: mood.label, color: mood.color, ...JOURNAL_SKY[mood.value] };
+}
+
+/** Update the open mood sky in place, so typing in the journal is never lost. */
+export function updateJournalSky(moodValue, root = null) {
+  const sky = root || (typeof document !== 'undefined' ? document.querySelector('[data-journal-sky]') : null);
+  if (!sky || !sky.dataset) return null;
+  const meta = journalSkyMeta(moodValue);
+  sky.dataset.mood = String(meta.value);
+  sky.style.setProperty('--mood', meta.color);
+  sky.setAttribute('aria-label', `${meta.tag}: ${meta.title} ${meta.sub}`);
+  const face = sky.querySelector('[data-sky-face]');
+  const label = sky.querySelector('[data-sky-label]');
+  const title = sky.querySelector('[data-sky-title]');
+  const sub = sky.querySelector('[data-sky-sub]');
+  if (face) face.innerHTML = moodFace(meta.value, 30);
+  if (label) label.textContent = meta.label;
+  if (title) title.textContent = meta.title;
+  if (sub) sub.textContent = meta.sub;
+  return meta;
+}
+
+function skyHtml(moodValue) {
+  const meta = journalSkyMeta(moodValue);
+  const stars = Array.from({ length: 10 }, (_, i) => `<i style="--x:${8 + ((i * 37) % 84)}%;--y:${10 + ((i * 23) % 42)}%;--d:${(2.4 + (i % 5) * 0.7).toFixed(1)}s;--delay:${(i * 0.35).toFixed(2)}s"></i>`).join('');
+  const rain = Array.from({ length: 11 }, (_, i) => `<i style="--x:${6 + ((i * 29) % 88)}%;--d:${(0.85 + (i % 4) * 0.3).toFixed(2)}s;--delay:${(i * 0.19).toFixed(2)}s"></i>`).join('');
+  return `<section class="journal-sky" data-journal-sky data-mood="${meta.value}" style="--mood:${meta.color}" role="img" aria-label="${esc(meta.tag)}: ${esc(meta.title)} ${esc(meta.sub)}">
+    <div class="sky-stars" aria-hidden="true">${stars}</div>
+    <div class="sky-orb" aria-hidden="true"><span class="sky-orb-halo"></span><span class="sky-orb-disc"></span></div>
+    <div class="sky-clouds" aria-hidden="true"><span class="sky-cloud sc1"></span><span class="sky-cloud sc2"></span><span class="sky-cloud sc3"></span></div>
+    <div class="sky-rain" aria-hidden="true">${rain}</div>
+    <div class="sky-birds" aria-hidden="true"><i></i><i></i><i></i></div>
+    <div class="sky-hills" aria-hidden="true"><svg viewBox="0 0 800 120" preserveAspectRatio="none"><path d="M0 86 C120 44 220 54 330 78 C450 102 540 42 680 58 C740 65 780 78 800 72 L800 120 L0 120Z" fill="rgba(73, 102, 75, .42)"/><path d="M0 102 C140 74 260 92 390 96 C520 100 650 72 800 88 L800 120 L0 120Z" fill="rgba(58, 86, 63, .62)"/></svg></div>
+    <div class="sky-copy">
+      <span class="eyebrow">Sky over today’s page</span>
+      <h2 class="serif" data-sky-title>${esc(meta.title)}</h2>
+      <p data-sky-sub>${esc(meta.sub)}</p>
+    </div>
+    <div class="sky-now">
+      <span class="sky-face" data-sky-face>${moodFace(meta.value, 30)}</span>
+      <span class="sky-now-text"><small>Today feels</small><strong data-sky-label>${esc(meta.label)}</strong></span>
+    </div>
+  </section>`;
+}
+
 /* ============================================================
    JOURNAL
    ============================================================ */
@@ -63,6 +125,7 @@ export function renderJournal(state, ui) {
   return `<div class="view-wrap journal-view">
     ${pageHead('Nobody asked how your day was', 'Journal', 'Pick a feeling, write a line if you feel like it. There is no right way to do this.',
       `<span class="head-stat">${icon('feather', 'ic-xs')} ${entries.length} page${entries.length === 1 ? '' : 's'}</span>`)}
+    ${skyHtml(draft.mood)}
     <div class="journal-layout">
       <section class="card journal-editor">
         <div class="journal-paper">
@@ -96,12 +159,78 @@ export function renderJournal(state, ui) {
 /* ============================================================
    BOOKS
    ============================================================ */
-function bookCover(book, small = false) {
+function bookCover(book) {
   const color = book.color || '#71875f';
-  return `<div class="book-cover ${small ? 'sm' : ''}" style="--cover:${color}">
+  return `<div class="book-cover" style="--cover:${color}">
     <div class="cover-spine"></div>
     <div class="cover-art"><span class="cover-leaf">${icon('leaf', 'ic-sm')}</span><span class="cover-rule"></span></div>
     <div class="cover-text"><strong>${esc(book.title)}</strong><span>${esc(book.author || '')}</span></div>
+  </div>`;
+}
+
+function shelfBook(book, index, selectedId) {
+  const color = book.color || BOOK_COLORS[index % BOOK_COLORS.length] || '#71875f';
+  const n = stableHash(book.id || book.title);
+  const total = Math.max(1, Number(book.totalPages) || 1);
+  const current = Math.min(total, Number(book.currentPage) || 0);
+  const percent = pct(current, total);
+  const status = book.status === 'reading' ? 'reading' : book.status === 'want' ? 'want' : 'finished';
+  const width = 46 + (n % 15);
+  const height = status === 'finished' ? 132 + (n % 26) : status === 'want' ? 134 + (n % 24) : 146 + (n % 24);
+  const lean = (((n >> 3) % 5) - 2) * 0.35;
+  const selected = selectedId === book.id;
+  const statusLabel = status === 'reading' ? `Currently reading, ${percent} percent` : status === 'want' ? 'Up next' : 'Finished';
+  return `<button type="button" class="book-spine ${selected ? 'selected' : ''}" data-action="books-select" data-id="${esc(book.id)}" aria-pressed="${selected}" aria-label="${esc(book.title)} by ${esc(book.author || 'Unknown author')} — ${statusLabel}" title="${esc(book.title)}" style="--spine:${color};--spine-w:${width}px;--spine-h:${height}px;--lean:${lean}deg;--i:${index}">
+    <span class="spine-band top" aria-hidden="true"></span>
+    <span class="spine-band bottom" aria-hidden="true"></span>
+    <span class="spine-title">${esc(book.title)}</span>
+    ${book.pdf ? `<span class="spine-pdf" aria-hidden="true">${icon('file', 'ic-xs')}</span>` : ''}
+    ${selected ? '<span class="spine-ribbon" aria-hidden="true"></span>' : ''}
+  </button>`;
+}
+
+function shelfDecor(kind) {
+  if (kind === 'reading') return `<svg class="shelf-decor decor-candle" viewBox="0 0 60 78" aria-hidden="true">
+    <ellipse cx="30" cy="73" rx="24" ry="4" fill="rgba(45,28,14,.16)"/>
+    <ellipse cx="30" cy="26" rx="22" ry="20" fill="rgba(247,196,104,.16)"/>
+    <rect x="16" y="36" width="28" height="36" rx="8" fill="#f4e7d3" stroke="rgba(110,80,50,.2)"/>
+    <rect x="20" y="41" width="20" height="25" rx="5" fill="#fcf5e8"/>
+    <ellipse cx="30" cy="37" rx="14" ry="4" fill="#e6cfb0"/>
+    <rect x="28.4" y="27" width="3.2" height="11" rx="1.5" fill="#755538"/>
+    <path d="M30 12c8 9 7 15 0 20-7-5-8-11 0-20z" fill="#f1b25b"/>
+    <path d="M30 20c3.6 4.5 3.4 8 0 10.5-3.4-2.5-3.6-6 0-10.5z" fill="#fff4c9"/>
+  </svg>`;
+  if (kind === 'want') return `<svg class="shelf-decor decor-stack" viewBox="0 0 96 52" aria-hidden="true">
+    <ellipse cx="50" cy="48" rx="38" ry="4" fill="rgba(45,28,14,.16)"/>
+    <rect x="12" y="34" width="72" height="12" rx="3.5" fill="#7c8f6d"/>
+    <rect x="18" y="23" width="62" height="12" rx="3.5" fill="#c0924d"/>
+    <rect x="14" y="12" width="66" height="12" rx="3.5" fill="#a76f7b"/>
+    <rect x="16" y="36.5" width="10" height="7" rx="2" fill="rgba(255,250,242,.55)"/>
+    <rect x="22" y="25.5" width="10" height="7" rx="2" fill="rgba(255,250,242,.5)"/>
+    <rect x="18" y="14.5" width="10" height="7" rx="2" fill="rgba(255,250,242,.5)"/>
+    <path d="M32 18h42M36 29h38M30 40h46" stroke="rgba(255,250,242,.35)" stroke-width="2.4" stroke-linecap="round"/>
+  </svg>`;
+  return `<svg class="shelf-decor decor-plant" viewBox="0 0 76 82" aria-hidden="true">
+    <ellipse cx="38" cy="77" rx="24" ry="4" fill="rgba(45,28,14,.16)"/>
+    <path d="M38 58C34 44 24 34 10 32c6 8 14 18 20 28z" fill="#7f9a76"/>
+    <path d="M38 56C40 40 50 28 64 24c-5 9-12 21-18 34z" fill="#93aa85"/>
+    <path d="M38 56C32 44 22 42 10 46c7 3 15 8 21 14z" fill="#6f8867"/>
+    <path d="M38 54C46 44 58 40 70 44c-7 4-15 9-21 15z" fill="#8aa07b"/>
+    <path d="M28 58h20l-3 17c-.4 3-2.5 5-5.5 5H36.5c-3 0-5.1-2-5.5-5z" fill="#c0805d"/>
+    <rect x="25" y="53" width="26" height="8" rx="4" fill="#d39b78"/>
+  </svg>`;
+}
+
+function shelfRowHtml(kind, label, list, emptyCopy, selectedId) {
+  const booksHtml = list.length
+    ? `${list.map((b, i) => shelfBook(b, i, selectedId)).join('')}<span class="shelf-bookend" aria-hidden="true"></span>`
+    : `<span class="shelf-empty">${esc(emptyCopy)}</span>`;
+  return `<div class="shelf-row">
+    <div class="shelf-row-head"><span class="shelf-row-label"><i></i>${esc(label)}</span><span class="shelf-row-count">${list.length} ${list.length === 1 ? 'book' : 'books'}</span></div>
+    <div class="shelf-stage">
+      <div class="shelf-books" role="group" aria-label="${esc(label)}">${booksHtml}${shelfDecor(kind)}</div>
+      <div class="shelf-board" aria-hidden="true"></div>
+    </div>
   </div>`;
 }
 
@@ -114,33 +243,61 @@ export function renderBooks(state, ui) {
   const goal = state.profile.booksGoal || 12;
   const yearFinished = finished.filter((b) => String(b.finishedAt || '').startsWith(String(new Date().getFullYear()))).length;
   const logDays = Object.keys(state.booksPagesLog || {}).length;
+  const selected = books.find((b) => b.id === ui.bookSelected) || reading[0] || want[0] || finished[0] || null;
+  const selectedId = selected?.id || '';
+  const selectedStatus = selected ? (selected.status === 'reading' ? 'reading' : selected.status === 'want' ? 'want' : 'finished') : '';
 
-  const readingCards = reading.map((b) => {
-    const total = Math.max(1, Number(b.totalPages) || 1);
-    const current = Math.min(total, Number(b.currentPage) || 0);
+  let detailHtml = `<aside class="card book-detail book-detail-empty"><div class="empty-state"><div class="empty-icon">${icon('bookOpen')}</div><h3>Your next book</h3><p>Add a book you keep meaning to open. It will take a place on the shelf.</p><button class="btn btn-soft btn-sm" type="button" data-action="add-book">${icon('plus', 'ic-sm')} Add a book</button></div></aside>`;
+  if (selected) {
+    const total = Math.max(1, Number(selected.totalPages) || 1);
+    const current = Math.min(total, Number(selected.currentPage) || 0);
     const percent = pct(current, total);
-    return `<article class="card reading-card">
-      ${bookCover(b)}
-      <div class="reading-info">
-        <span class="eyebrow">Currently reading</span>
-        <h3 class="serif">${esc(b.title)}</h3>
-        <p class="book-author">${esc(b.author || 'Unknown author')}</p>
-        <div class="book-progress"><div class="progress-bar lg"><span style="width:${percent}%"></span></div><strong>${percent}%</strong></div>
-        <span class="book-pages">p. ${current} of ${total}${current > 0 && current < total ? ` · ${total - current} pages to go` : ''}</span>
-        ${b.pdf ? `<div class="reading-read-row"><button class="btn btn-primary btn-sm" type="button" data-action="read-book" data-id="${esc(b.id)}">${icon('bookOpen', 'ic-xs')} ${current >= total ? 'Read again' : current > 0 ? 'Continue reading' : 'Read now'}</button><span class="pdf-chip" title="PDF attached">${icon('file', 'ic-xs')} PDF${b.pdf.size ? ` · ${esc(fmtFileSize(b.pdf.size))}` : ''}</span></div>` : ''}
-        <form class="log-pages-form" data-form="log-pages" data-id="${esc(b.id)}" autocomplete="off">
-          <label class="sr-only" for="pages-${esc(b.id)}">Pages read</label>
-          <input id="pages-${esc(b.id)}" name="pages" type="number" min="1" max="${Math.max(1, total - current)}" placeholder="Pages read today" ${current >= total ? 'disabled' : ''}>
-          <button class="btn ${b.pdf ? 'btn-soft' : 'btn-primary'} btn-sm" type="submit" ${current >= total ? 'disabled' : ''}>${icon('bookOpen', 'ic-xs')} Log pages</button>
+    const statusEyebrow = selectedStatus === 'reading' ? 'Currently reading' : selectedStatus === 'want' ? 'Up next' : 'Finished';
+    const pagesLine = selectedStatus === 'reading'
+      ? `p. ${current} of ${total}${current > 0 && current < total ? ` · ${total - current} pages to go` : ''}`
+      : selectedStatus === 'finished'
+        ? `${fmtNum(total)} pages${selected.finishedAt ? ` · finished ${esc(fmtDate(selected.finishedAt, { month: 'short', day: 'numeric', year: 'numeric' }))}` : ''}`
+        : `${fmtNum(total)} pages · waiting on your nightstand`;
+    const readLabel = selectedStatus === 'finished' ? 'Read again' : selectedStatus === 'want' ? 'Read PDF' : current >= total ? 'Read again' : current > 0 ? 'Continue reading' : 'Read now';
+    const pdfRow = selected.pdf
+      ? `<div class="reading-read-row book-detail-read-row"><button class="btn ${selectedStatus === 'reading' && current < total ? 'btn-primary' : 'btn-soft'} btn-sm" type="button" data-action="read-book" data-id="${esc(selected.id)}">${icon('bookOpen', 'ic-xs')} ${readLabel}</button><span class="pdf-chip" title="PDF attached">${icon('file', 'ic-xs')} PDF${selected.pdf.size ? ` · ${esc(fmtFileSize(selected.pdf.size))}` : ''}</span></div>`
+      : '';
+    const actionHtml = selectedStatus === 'reading'
+      ? `<form class="log-pages-form book-detail-log" data-form="log-pages" data-id="${esc(selected.id)}" autocomplete="off">
+          <label class="sr-only" for="pages-${esc(selected.id)}">Pages read</label>
+          <input id="pages-${esc(selected.id)}" name="pages" type="number" min="1" max="${Math.max(1, total - current)}" placeholder="Pages read today" ${current >= total ? 'disabled' : ''}>
+          <button class="btn ${selected.pdf ? 'btn-soft' : 'btn-primary'} btn-sm" type="submit" ${current >= total ? 'disabled' : ''}>${icon('bookOpen', 'ic-xs')} Log pages</button>
         </form>
-        <div class="reading-foot"><span class="tiny-note">${icon('sparkle', 'ic-xs')} +20 XP once a day for reading</span><span class="reading-tools">${b.pdf ? '' : `<button class="text-btn" data-action="edit-book" data-id="${esc(b.id)}" title="Attach a PDF in Edit book">Add PDF</button>`}<button class="icon-btn sm" data-action="edit-book" data-id="${esc(b.id)}" aria-label="Edit book">${icon('edit', 'ic-sm')}</button></span></div>
+        <p class="tiny-note">${icon('sparkle', 'ic-xs')} +20 XP once a day for reading</p>`
+      : selectedStatus === 'want'
+        ? `<div class="book-detail-cta"><button class="btn btn-primary btn-block" type="button" data-action="start-book" data-id="${esc(selected.id)}">${icon('bookOpen', 'ic-sm')} Start reading</button><p class="tiny-note">${icon('leaf', 'ic-xs')} It will move to Currently reading and earn a ribbon.</p></div>`
+        : `<p class="finished-note">${icon('sparkle', 'ic-xs')} A whole book, read. Let it sit on the shelf a while.</p>`;
+    detailHtml = `<aside class="card book-detail" aria-live="polite">
+      <div class="book-detail-head">
+        <span class="eyebrow">${statusEyebrow}</span>
+        <button class="icon-btn sm" type="button" data-action="edit-book" data-id="${esc(selected.id)}" aria-label="Edit book">${icon('edit', 'ic-sm')}</button>
       </div>
-    </article>`;
-  }).join('');
-
-  const wantHtml = want.length ? `<div class="shelf-cards">${want.map((b) => `<article class="shelf-card">${bookCover(b, true)}<div class="shelf-info"><strong class="serif">${esc(b.title)}</strong><span>${esc(b.author || '')}</span><div class="shelf-actions"><button class="text-btn" data-action="start-book" data-id="${esc(b.id)}">Start reading</button>${b.pdf ? `<button class="text-btn" data-action="read-book" data-id="${esc(b.id)}">Read PDF</button>` : ''}<button class="icon-btn xs" data-action="edit-book" data-id="${esc(b.id)}" aria-label="Edit book">${icon('edit', 'ic-xs')}</button></div></div></article>`).join('')}</div>` : `<p class="muted small">Your “want to read” shelf is empty. Add a book you keep meaning to open.</p>`;
-
-  const finishedHtml = finished.length ? `<div class="finished-list">${finished.map((b) => `<article class="finished-book">${bookCover(b, true)}<div class="finished-info"><strong class="serif">${esc(b.title)}</strong><span>${esc(b.author || '')}</span><small>${b.finishedAt ? `Finished ${esc(fmtDate(b.finishedAt, { month: 'short', day: 'numeric', year: 'numeric' }))}` : 'Finished'} · ${fmtNum(b.totalPages)} pages</small><button class="text-btn" data-action="edit-book" data-id="${esc(b.id)}">Edit book</button>${b.pdf ? `<button class="text-btn" data-action="read-book" data-id="${esc(b.id)}">Read again</button>` : ''}</div></article>`).join('')}</div>` : `<p class="muted small">Finished books will sit on this shelf, like little trophies of attention.</p>`;
+      <div class="book-detail-hero">
+        ${bookCover(selected)}
+        <div class="book-detail-meta">
+          <h3 class="serif">${esc(selected.title)}</h3>
+          <p class="book-author">${esc(selected.author || 'Unknown author')}</p>
+          <div class="book-detail-stats">
+            <div><strong>${percent}%</strong><small>read</small></div>
+            <div><strong>${fmtNum(current)}</strong><small>of ${fmtNum(total)} pages</small></div>
+          </div>
+        </div>
+      </div>
+      ${pdfRow}
+      <div class="book-progress"><div class="progress-bar lg"><span style="width:${percent}%"></span></div><strong>${percent}%</strong></div>
+      <span class="book-pages">${pagesLine}</span>
+      ${actionHtml}
+      <div class="reading-foot book-detail-foot">
+        <span class="tiny-note">${selectedStatus === 'finished' ? `${icon('check', 'ic-xs')} On the finished shelf` : selectedStatus === 'want' ? `${icon('pin', 'ic-xs')} Waiting on your shelf` : `${icon('bookOpen', 'ic-xs')} Every page counts`}</span>
+        ${selected.pdf ? '' : `<span class="reading-tools"><button class="text-btn" type="button" data-action="edit-book" data-id="${esc(selected.id)}" title="Attach a PDF in Edit book">${icon('file', 'ic-xs')} Add PDF</button></span>`}
+      </div>
+    </aside>`;
+  }
 
   return `<div class="view-wrap books-view">
     ${pageHead('You used to read', 'Books', 'Keep the book where you can see it. Log a few pages at night and watch the ribbon move.',
@@ -154,12 +311,27 @@ export function renderBooks(state, ui) {
       <div class="card book-stat"><span class="bs-ico blue">${icon('calendar')}</span><div><strong>${logDays}</strong><small>days with pages logged</small></div></div>
     </div>
 
-    <div class="section-head"><h2>On your nightstand</h2><span>${reading.length ? 'A ribbon for every book in progress.' : 'Nothing in progress — pick up something lovely.'}</span></div>
-    ${reading.length ? `<div class="reading-grid">${readingCards}</div>` : `<div class="card">${emptyState('bookOpen', 'What are you reading?', 'Add a book and log a few pages tonight. Ten pages is a lovely day.', 'Add a book', 'add-book')}</div>`}
-
-    <div class="books-two-col">
-      <section><div class="section-head sm"><h2>Up next</h2><span>${want.length} waiting</span></div><div class="card shelf-card-wrap">${wantHtml}</div></section>
-      <section><div class="section-head sm"><h2>Finished shelf</h2><span>${finished.length} read</span></div><div class="card shelf-card-wrap">${finishedHtml}</div></section>
+    <div class="section-head"><h2>The reading room</h2><span>${books.length ? 'Pick a spine to see it up close.' : 'Add a book and give it a home on the shelf.'}</span></div>
+    <div class="books-room">
+      <section class="card bookshelf-card" aria-label="Your bookshelf">
+        <div class="bookshelf-head">
+          <div><span class="eyebrow">${icon('books', 'ic-xs')} The reading room</span><h2 class="serif">Your bookshelf</h2><p>Pick a spine to see it up close.</p></div>
+          <svg class="shelf-plant" viewBox="0 0 100 92" aria-hidden="true">
+            <path d="M50 62C46 44 32 32 16 30c8 9 18 20 24 32z" fill="#7f9a76"/>
+            <path d="M50 60C52 42 64 26 82 22c-7 11-16 24-22 38z" fill="#93aa85"/>
+            <path d="M50 60C42 46 28 44 14 48c9 4 19 10 26 16z" fill="#6f8867"/>
+            <path d="M50 58C58 46 74 42 88 46c-8 5-18 11-24 18z" fill="#8aa07b"/>
+            <path d="M37 62h26l-4 22c-.5 3-3 5-6 5H47c-3 0-5.5-2-6-5z" fill="#c0805d"/>
+            <rect x="34" y="57" width="32" height="8" rx="4" fill="#d39b78"/>
+          </svg>
+        </div>
+        <div class="bookshelf">
+          ${shelfRowHtml('reading', 'Currently reading', reading, 'No book in progress. Pick one from Up next.', selectedId)}
+          ${shelfRowHtml('want', 'Up next', want, 'Nothing waiting. Add a book you are curious about.', selectedId)}
+          ${shelfRowHtml('finished', 'Finished', finished, 'Finished books will sit here like little trophies.', selectedId)}
+        </div>
+      </section>
+      ${detailHtml}
     </div>
   </div>`;
 }
@@ -187,6 +359,9 @@ export function renderMoney(state, ui) {
   const byCat = {};
   for (const e of list) { byCat[e.category] = (byCat[e.category] || 0) + (Number(e.amount) || 0); }
   const breakdown = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
+  const activeCategory = ui.moneyCategory && byCat[ui.moneyCategory] ? ui.moneyCategory : '';
+  const filterMeta = activeCategory ? (EXPENSE_CATEGORIES[activeCategory] || EXPENSE_CATEGORIES.other) : null;
+  const filteredList = activeCategory ? list.filter((e) => e.category === activeCategory) : list;
 
   const billList = [...(state.bills || [])].sort((a, b) => (Number(a.dueDay) || 1) - (Number(b.dueDay) || 1) || String(a.name || '').localeCompare(String(b.name || '')));
   const billInfos = billList.map((b) => ({ bill: b, info: billDueInfo(b, now) }));
@@ -252,7 +427,7 @@ export function renderMoney(state, ui) {
       </div>`;
   }
 
-  const txHtml = list.length ? list.map((e) => {
+  const txHtml = filteredList.length ? filteredList.map((e) => {
     const meta = EXPENSE_CATEGORIES[e.category] || EXPENSE_CATEGORIES.other;
     return `<div class="tx-row">
       <span class="tx-ico" style="--cat:${meta.color}">${icon(meta.icon)}</span>
@@ -265,8 +440,36 @@ export function renderMoney(state, ui) {
   const breakdownHtml = breakdown.length ? breakdown.map(([key, amount]) => {
     const meta = EXPENSE_CATEGORIES[key] || EXPENSE_CATEGORIES.other;
     const share = pct(amount, spent);
-    return `<div class="bd-row" style="--cat:${meta.color}"><div class="bd-top"><span><i></i>${esc(meta.label)}</span><strong>${esc(fmtMoneyShort(amount, currency))}</strong></div><div class="bd-bar"><span style="width:${share}%"></span></div><small>${share}% of this month's spending</small></div>`;
+    const active = activeCategory === key;
+    return `<button type="button" class="bd-row ${active ? 'active' : ''}" data-action="money-category" data-category="${esc(key)}" aria-pressed="${active}" style="--cat:${meta.color}"><span class="bd-top"><span><i></i>${esc(meta.label)}</span><strong>${esc(fmtMoneyShort(amount, currency))}</strong></span><span class="bd-bar"><span style="width:${share}%"></span></span><small>${share}% of this month's spending</small></button>`;
   }).join('') : `<div class="bd-empty">${icon('leaf', 'ic-md')}<p>Once you log a few expenses, you'll see where the month went — gently.</p></div>`;
+
+  const bloomHtml = breakdown.length ? (() => {
+    const maxAmount = breakdown[0][1] || 1;
+    const count = breakdown.length;
+    const petals = breakdown.map(([key, amount], i) => {
+      const meta = EXPENSE_CATEGORIES[key] || EXPENSE_CATEGORIES.other;
+      const active = activeCategory === key;
+      const len = 32 + Math.round((amount / maxAmount) * 16);
+      const angle = -90 + (360 / count) * i;
+      return `<button type="button" class="bloom-petal ${active ? 'active' : ''}" data-action="money-category" data-category="${esc(key)}" aria-pressed="${active}" aria-label="${esc(meta.label)}: ${esc(fmtMoney(amount, currency, 2))}, ${pct(amount, spent)} percent of this month's spending" title="${esc(meta.label)} · ${esc(fmtMoneyShort(amount, currency))}" style="--petal:${meta.color};--angle:${angle}deg;--len:${len}%;--petal-delay:${i * 70}ms"><span class="bloom-petal-shape"></span></button>`;
+    }).join('');
+    const activeEntry = activeCategory ? breakdown.find(([key]) => key === activeCategory) : null;
+    const activeMeta = activeEntry ? (EXPENSE_CATEGORIES[activeEntry[0]] || EXPENSE_CATEGORIES.other) : null;
+    const centerInner = `
+          <span class="bloom-center-label">${activeEntry ? esc(activeMeta.label) : 'This month'}</span>
+          <strong>${esc(fmtMoneyShort(activeEntry ? activeEntry[1] : spent, currency))}</strong>
+          <small>${activeEntry ? `${pct(activeEntry[1], spent)}% of spending` : `${breakdown.length} categor${breakdown.length === 1 ? 'y' : 'ies'}`}</small>`;
+    const centerHtml = activeEntry
+      ? `<button type="button" class="bloom-center is-clear" data-action="money-category" data-category="" aria-label="Show all spending and clear the ${esc(activeMeta.label)} filter" title="Show all spending">${centerInner}</button>`
+      : `<div class="bloom-center">${centerInner}</div>`;
+    return `<div class="spending-bloom ${activeCategory ? 'has-selection' : ''}">
+        <span class="bloom-halo" aria-hidden="true"></span>
+        ${petals}
+        ${centerHtml}
+      </div>
+      <p class="bloom-hint">${activeCategory ? `Showing ${esc(activeMeta.label)} only. Tap again to clear.` : 'Tap a petal to see just that category.'}</p>`;
+  })() : '';
 
   return `<div class="view-wrap money-view">
     ${pageHead('Payday was last week. Where did it go?', 'Money', 'Put in what you spend as you go, and this number tells you what is left before you reach for your card.',
@@ -305,13 +508,14 @@ export function renderMoney(state, ui) {
 
     <div class="money-layout">
       <section class="card tx-card">
-        <div class="card-head"><div><div class="eyebrow">${esc(monthLabel)}</div><h2>Spending</h2></div><button class="link-btn" data-action="add-expense">${icon('plus', 'ic-xs')} Add expense</button></div>
+        <div class="card-head"><div><div class="eyebrow">${esc(monthLabel)}</div><h2>Spending</h2></div><div class="tx-head-actions">${activeCategory ? `<button type="button" class="tx-filter-chip" data-action="money-category" data-category="" aria-label="Clear category filter">${icon('close', 'ic-xs')} ${esc(filterMeta.label)}</button>` : ''}<button class="link-btn" data-action="add-expense">${icon('plus', 'ic-xs')} Add expense</button></div></div>
+        ${activeCategory ? `<p class="tx-filter-note">${icon('leaf', 'ic-xs')} Showing ${filteredList.length} ${esc(filterMeta.label.toLowerCase())} expense${filteredList.length === 1 ? '' : 's'} · ${esc(fmtMoneyShort(byCat[activeCategory], currency))}</p>` : ''}
         <div class="tx-list">${txHtml}</div>
       </section>
       <aside class="card breakdown-card">
-        <div class="card-head"><div><div class="eyebrow">Where it went</div><h2>By category</h2></div></div>
-        <div class="bd-list">${breakdownHtml}</div>
-        ${breakdown.length ? `<div class="bd-total"><span>Total spent</span><strong>${esc(fmtMoney(spent, currency, 2))}</strong></div>` : ''}
+        <div class="card-head"><div><div class="eyebrow">Where it went</div><h2>Spending bloom</h2></div>${breakdown.length ? `<span class="soft-count">${breakdown.length} categor${breakdown.length === 1 ? 'y' : 'ies'}</span>` : ''}</div>
+        ${bloomHtml || `<div class="bd-empty">${icon('leaf', 'ic-md')}<p>Once you log a few expenses, you'll see where the month went — gently.</p></div>`}
+        ${breakdown.length ? `<div class="bd-list">${breakdownHtml}</div><div class="bd-total"><span>Total spent</span><strong>${esc(fmtMoney(spent, currency, 2))}</strong></div>` : ''}
       </aside>
     </div>
   </div>`;
@@ -337,6 +541,9 @@ function noteDateKey(n) {
   const t = typeof v === 'number' ? v : Date.parse(v);
   return Number.isFinite(t) ? dateKey(new Date(t)) : todayKey();
 }
+function noteTilt(n) {
+  return (((stableHash(n.id || n.title) % 5) - 2) * 0.5).toFixed(2);
+}
 
 export function renderNotes(state, ui) {
   const notes = [...(state.notes || [])].sort((a, b) => (Number(b.pinned) - Number(a.pinned)) || (noteTime(b) - noteTime(a)));
@@ -346,7 +553,7 @@ export function renderNotes(state, ui) {
   const filter = ['all', 'reading', 'pinned'].includes(ui.notesFilter) ? ui.notesFilter : 'all';
   const plural = (n) => `${n} note${n === 1 ? '' : 's'}`;
 
-  const regularCard = (n) => `<article class="note-card ${n.pinned ? 'pinned' : ''}" style="--note:${n.color || '#f4efe7'}">
+  const regularCard = (n) => `<article class="note-card ${n.pinned ? 'pinned' : ''}" style="--note:${n.color || '#f4efe7'};--tilt:${noteTilt(n)}deg">
       <div class="note-top"><span class="note-pin ${n.pinned ? 'on' : ''}">${n.pinned ? `${icon('pin', 'ic-xs')} Pinned` : 'Note'}</span><button type="button" class="icon-btn xs" data-action="toggle-pin" data-id="${esc(n.id)}" aria-label="${n.pinned ? 'Unpin note' : 'Pin note'}">${icon('pin', 'ic-xs')}</button></div>
       <button class="note-open" data-action="edit-note" data-id="${esc(n.id)}">
         <h3 class="serif">${esc(n.title || 'Untitled note')}</h3>
@@ -365,7 +572,7 @@ export function renderNotes(state, ui) {
     const autoTitle = !rawTitle || (rawTitle.toLowerCase().startsWith(bookTitle.toLowerCase()) && /p\.\s*\d+/i.test(rawTitle));
     const customTitle = autoTitle ? '' : rawTitle;
     const author = linkedBook?.author || '';
-    return `<article class="note-card reading ${n.pinned ? 'pinned' : ''}" style="--note:${n.color || '#f4efe7'};--book:${bookColor}">
+    return `<article class="note-card reading ${n.pinned ? 'pinned' : ''}" style="--note:${n.color || '#f4efe7'};--book:${bookColor};--tilt:${noteTilt(n)}deg">
       <div class="note-reading-head">
         <span class="reading-kicker">${icon('bookOpen', 'ic-xs')} Reading note</span>
         <span class="note-reading-actions">${n.pinned ? `<span class="note-pin on">${icon('pin', 'ic-xs')} Pinned</span>` : ''}<button type="button" class="icon-btn xs" data-action="toggle-pin" data-id="${esc(n.id)}" aria-label="${n.pinned ? 'Unpin note' : 'Pin note'}">${icon('pin', 'ic-xs')}</button></span>
@@ -435,6 +642,7 @@ export function renderNotes(state, ui) {
   }
 
   const filterBtn = (id, label, count, ic) => `<button type="button" class="note-filter ${filter === id ? 'active' : ''}" data-action="notes-filter" data-filter="${id}" aria-pressed="${filter === id}">${icon(ic, 'ic-xs')} <span>${label}</span><em>${count}</em></button>`;
+  const boardBody = notes.length ? `<div class="notes-pinboard"><div class="pinboard-label" aria-hidden="true">${icon('pin', 'ic-xs')} Pinboard</div>${body}</div>` : body;
 
   return `<div class="view-wrap notes-view">
     ${pageHead('For keeping track of things', 'Notes', 'Little lists, ideas and half-formed thoughts. Notes from your books land here too, bigger and saved with their page.',
@@ -447,7 +655,7 @@ export function renderNotes(state, ui) {
       </div>
       <span class="notes-count">${plural(notes.length)}${readingNotes.length ? ` · ${readingNotes.length} from books` : ''}</span>
     </div>` : ''}
-    ${body}
+    ${boardBody}
   </div>`;
 }
 
