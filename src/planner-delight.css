@@ -1,0 +1,289 @@
+/* ============================================================
+   Meadow Planner — visual delight pack (uncommitted work)
+   1 Living sky aura · 2 live clock · 3 day dial · 4 card fx
+   5 momentum orb · 6 blooming garden · 7 ember streak
+   8 mood orb · 9 petal burst
+   ============================================================ */
+
+/* ---------- 1. Living sky aura on the hero ---------- */
+.hero-eyebrow-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.daypart-chip {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px 4px 8px; border-radius: 999px;
+  font-size: 9px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+  color: color-mix(in srgb, var(--accent) 78%, var(--ink)); background: color-mix(in srgb, var(--surface) 68%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line)); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  box-shadow: 0 6px 16px -12px rgba(40, 25, 12, .45);
+}
+.daypart-chip-ico { display: inline-flex; align-items: center; }
+.daypart-chip .icon { color: var(--accent); }
+.hero-live .hero-aura { position: absolute; inset: 0; z-index: 2; pointer-events: none; overflow: hidden; border-radius: inherit; }
+.hero-live .hero-copy { z-index: 4; }
+.aura-blob {
+  position: absolute; border-radius: 50%; opacity: .5; filter: blur(8px); mix-blend-mode: screen;
+  animation: auraDrift 16s ease-in-out infinite alternate; will-change: transform;
+}
+.aura-blob.b1 { width: 360px; height: 360px; left: -110px; top: -130px; animation-delay: -2s; background: radial-gradient(circle at 35% 35%, color-mix(in srgb, var(--accent) 46%, transparent), transparent 68%); }
+.aura-blob.b2 { width: 320px; height: 320px; left: 26%; bottom: -180px; animation-delay: -7s; animation-duration: 21s; background: radial-gradient(circle, color-mix(in srgb, var(--sage) 48%, transparent), transparent 68%); }
+.aura-blob.b3 { width: 270px; height: 270px; right: 17%; top: 5%; animation-delay: -11s; animation-duration: 19s; background: radial-gradient(circle, color-mix(in srgb, var(--gold) 34%, transparent), transparent 70%); }
+.hero-live[data-daypart="dawn"] .aura-blob.b1 { background: radial-gradient(circle at 35% 35%, color-mix(in srgb, #f0a67a 48%, transparent), transparent 68%); }
+.hero-live[data-daypart="dawn"] .aura-blob.b3 { background: radial-gradient(circle, color-mix(in srgb, #f3c9a2 40%, transparent), transparent 70%); }
+.hero-live[data-daypart="day"] .aura-blob.b3 { background: radial-gradient(circle, color-mix(in srgb, #f4d58f 38%, transparent), transparent 70%); }
+.hero-live[data-daypart="dusk"] .aura-blob.b1 { background: radial-gradient(circle at 35% 35%, color-mix(in srgb, #e58c63 52%, transparent), transparent 68%); }
+.hero-live[data-daypart="dusk"] .aura-blob.b3 { background: radial-gradient(circle, color-mix(in srgb, #f0be6c 44%, transparent), transparent 70%); }
+.hero-live[data-daypart="night"] .aura-blob.b1 { background: radial-gradient(circle at 35% 35%, color-mix(in srgb, #7c85c9 48%, transparent), transparent 68%); }
+.hero-live[data-daypart="night"] .aura-blob.b2 { background: radial-gradient(circle, color-mix(in srgb, #6c9bb0 42%, transparent), transparent 68%); }
+.hero-live[data-daypart="night"] .aura-blob.b3 { background: radial-gradient(circle, color-mix(in srgb, #d4a3c4 34%, transparent), transparent 70%); }
+.aura-star {
+  position: absolute; width: 4px; height: 4px; border-radius: 50%; background: #fff7dc; opacity: 0;
+  box-shadow: 0 0 10px 2px color-mix(in srgb, var(--gold) 62%, transparent); animation: auraTwinkle 4.8s ease-in-out infinite;
+}
+.hero-live[data-daypart="night"] .aura-star, .hero-live[data-daypart="dusk"] .aura-star { opacity: .8; }
+.aura-star.s1 { left: 52%; top: 17%; animation-delay: -.4s; }
+.aura-star.s2 { left: 68%; top: 28%; animation-delay: -1.6s; animation-duration: 5.6s; }
+.aura-star.s3 { left: 86%; top: 22%; animation-delay: -2.7s; }
+.aura-star.s4 { left: 58%; top: 68%; animation-delay: -3.4s; animation-duration: 6.2s; }
+.aura-star.s5 { left: 92%; top: 58%; animation-delay: -1.1s; }
+.hero.hero-live::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 5;
+  background: linear-gradient(115deg, transparent 24%, rgba(255, 248, 235, .18) 42%, transparent 58%);
+  background-size: 240% 100%; background-position: 140% 0; mix-blend-mode: soft-light; animation: heroSheen 13s ease-in-out infinite;
+}
+@keyframes auraDrift { from { transform: translate3d(0, 0, 0) scale(1); } to { transform: translate3d(28px, -20px, 0) scale(1.08); } }
+@keyframes auraTwinkle { 0%, 100% { opacity: .1; transform: scale(.7); } 50% { opacity: .9; transform: scale(1.25); } }
+@keyframes heroSheen { 0%, 55% { background-position: 140% 0; } 85%, 100% { background-position: -40% 0; } }
+
+/* ---------- 2. Live daypart clock capsule in the top bar ---------- */
+.topbar-date.clock-capsule {
+  display: flex; align-items: center; gap: 10px; padding: 5px 14px 5px 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 72%, transparent); border: 1px solid var(--line);
+  box-shadow: var(--shadow-sm); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+}
+.clock-orb {
+  width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex: 0 0 auto; color: var(--accent);
+  background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--gold) 46%, var(--surface)), color-mix(in srgb, var(--accent) 16%, var(--surface)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent), 0 8px 18px -12px color-mix(in srgb, var(--accent) 70%, transparent);
+  animation: clockSunGlow 7s ease-in-out infinite;
+}
+.topbar-date[data-daypart="night"] .clock-orb { background: radial-gradient(circle at 34% 30%, color-mix(in srgb, var(--lavender) 52%, var(--surface)), color-mix(in srgb, var(--blue) 22%, var(--surface))); color: #fff7e8; }
+.topbar-date[data-daypart="dusk"] .clock-orb { background: radial-gradient(circle at 34% 30%, color-mix(in srgb, #e8a46c 58%, var(--surface)), color-mix(in srgb, var(--rose) 22%, var(--surface))); color: #fff7e8; }
+.clock-copy { display: flex; flex-direction: column; line-height: 1.1; gap: 2px; }
+.clock-date { font-size: 10.5px; font-weight: 600; color: var(--ink-2); letter-spacing: .01em; white-space: nowrap; }
+.clock-time { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.clock-time small { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .1em; color: var(--accent); }
+.clock-pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); animation: clockPulse 2.2s ease-out infinite; }
+@keyframes clockPulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } 70% { box-shadow: 0 0 0 6px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
+@keyframes clockSunGlow { 0%, 100% { transform: rotate(0deg) scale(1); } 50% { transform: rotate(9deg) scale(1.06); } }
+
+/* ---------- 3. 24-hour Day Dial in the schedule card ---------- */
+.schedule-head-side { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
+.day-dial { position: relative; width: 72px; height: 72px; flex: 0 0 auto; filter: drop-shadow(0 8px 14px rgba(40, 25, 12, .12)); }
+.day-dial svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.day-dial-halo { fill: color-mix(in srgb, var(--surface) 72%, transparent); stroke: color-mix(in srgb, var(--accent) 14%, transparent); stroke-width: 1; }
+.day-dial-track { fill: none; stroke: color-mix(in srgb, var(--ink) 10%, transparent); stroke-width: 2.4; }
+.day-dial-day { fill: none; stroke: color-mix(in srgb, var(--gold) 56%, transparent); stroke-width: 3; stroke-linecap: round; filter: drop-shadow(0 0 5px color-mix(in srgb, var(--gold) 42%, transparent)); }
+.day-dial-tick { stroke: color-mix(in srgb, var(--ink) 24%, transparent); stroke-width: 1.2; stroke-linecap: round; }
+.day-dial-dot { fill: var(--dot); stroke: var(--surface); stroke-width: 1.6; filter: drop-shadow(0 1px 3px color-mix(in srgb, var(--dot) 55%, transparent)); }
+.day-dial-dot.done { opacity: .45; }
+.day-dial-hand { stroke: var(--accent); stroke-width: 2.1; stroke-linecap: round; }
+.day-dial-hand-dot { fill: var(--accent); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--accent) 68%, transparent)); animation: dialPulse 2.6s ease-in-out infinite; }
+.day-dial-hub { fill: var(--surface); stroke: color-mix(in srgb, var(--accent) 26%, var(--line)); stroke-width: 1; }
+.day-dial-glyph.sun { fill: var(--gold); stroke: none; }
+.day-dial-rays { fill: none; stroke: color-mix(in srgb, var(--gold) 76%, var(--ink)); stroke-width: 1.3; stroke-linecap: round; }
+.day-dial-glyph.moon { fill: color-mix(in srgb, var(--lavender) 74%, var(--ink)); stroke: none; }
+@keyframes dialPulse { 0%, 100% { opacity: .8; } 50% { opacity: 1; } }
+
+/* ---------- 4. Holographic 3D tilt + cursor spotlight on Today cards ---------- */
+@media (hover: hover) {
+  .today-view .card { transition: transform .22s var(--ease), box-shadow .28s var(--ease), border-color .28s var(--ease); }
+  .today-view .card.fx-active {
+    transform: perspective(1000px) rotateX(var(--fx-rx, 0deg)) rotateY(var(--fx-ry, 0deg)) translateY(-2px);
+    border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
+    box-shadow: 0 28px 60px -36px rgba(40, 25, 12, .48), 0 0 0 1px color-mix(in srgb, var(--accent) 10%, transparent);
+  }
+  .today-view .card::after {
+    content: ''; position: absolute; inset: 0; border-radius: inherit; z-index: 6; pointer-events: none; opacity: 0;
+    transition: opacity .25s ease;
+    background: radial-gradient(360px circle at var(--fx-x, 50%) var(--fx-y, 50%), rgba(255, 248, 232, .55), color-mix(in srgb, var(--gold) 24%, transparent) 26%, transparent 58%);
+    mix-blend-mode: soft-light;
+  }
+  .today-view .card.fx-active::after { opacity: 1; }
+}
+
+/* ---------- 5. Momentum Orb: living score ring ---------- */
+.hero-score-dot { overflow: visible; animation: orbGlow 3.8s ease-in-out infinite; }
+.hero-score-dot::after {
+  content: ''; position: absolute; top: 50%; left: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%;
+  background: color-mix(in srgb, var(--tier) 80%, #fff); box-shadow: 0 0 8px 1px var(--tier);
+  animation: orbOrbit 5.5s linear infinite;
+}
+@keyframes orbOrbit { from { transform: rotate(0deg) translateY(-17px) scale(.9); } to { transform: rotate(360deg) translateY(-17px) scale(.9); } }
+@keyframes orbGlow {
+  0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--tier) 14%, transparent), 0 0 14px color-mix(in srgb, var(--tier) 30%, transparent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--tier) 19%, transparent), 0 0 24px color-mix(in srgb, var(--tier) 52%, transparent); }
+}
+.score-card .score-dial::after {
+  content: ''; position: absolute; top: 50%; left: 50%; width: 8px; height: 8px; margin: -4px; border-radius: 50%; z-index: 2; pointer-events: none;
+  background: color-mix(in srgb, var(--tier) 78%, #fff); box-shadow: 0 0 12px 2px var(--tier);
+  animation: scoreOrbit 9s linear infinite;
+}
+@keyframes scoreOrbit {
+  0% { transform: rotate(0deg) translateY(-67px) scale(.8); opacity: .55; }
+  50% { opacity: 1; }
+  100% { transform: rotate(360deg) translateY(-67px) scale(.8); opacity: .55; }
+}
+.score-card .score-dial-glow { animation: scoreAura 5.5s ease-in-out infinite; }
+@keyframes scoreAura { 0%, 100% { transform: scale(.94); opacity: .68; } 50% { transform: scale(1.07); opacity: 1; } }
+.score-ring-fill { filter: drop-shadow(0 0 6px color-mix(in srgb, currentColor 42%, transparent)); }
+
+/* ---------- 6. Blooming meadow scene in the garden card ---------- */
+.garden-card { overflow: hidden; }
+.garden-bloom {
+  position: relative; border-radius: 18px; overflow: hidden; min-height: 112px;
+  border: 1px solid color-mix(in srgb, var(--sage) 26%, var(--line));
+  background: linear-gradient(180deg, color-mix(in srgb, var(--gold) 22%, var(--surface)) 0%, color-mix(in srgb, var(--sage) 30%, var(--surface)) 62%, color-mix(in srgb, var(--sage) 48%, var(--surface)) 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25); animation: bloomIn .8s var(--ease) both;
+}
+html[data-theme="midnight"] .garden-bloom { background: linear-gradient(180deg, color-mix(in srgb, var(--lavender) 24%, var(--surface)) 0%, color-mix(in srgb, var(--sage) 20%, var(--surface)) 60%, color-mix(in srgb, var(--sage) 30%, var(--surface)) 100%); }
+.garden-bloom-svg { display: block; width: 100%; height: 92px; }
+.bloom-moon { fill: color-mix(in srgb, var(--gold) 55%, #fff8e9); opacity: .82; filter: drop-shadow(0 0 8px color-mix(in srgb, var(--gold) 55%, transparent)); }
+.bloom-star { fill: #fff8e6; opacity: .7; animation: starTwinkle 3.6s ease-in-out infinite; }
+.bloom-star.s2 { animation-delay: -1.2s; }
+.bloom-star.s3 { animation-delay: -2.1s; }
+.bloom-star.s4 { animation-delay: -.6s; }
+.bloom-hill.back { fill: color-mix(in srgb, var(--sage) 38%, var(--surface)); }
+.bloom-hill.front { fill: color-mix(in srgb, var(--sage) 68%, var(--surface)); }
+.bloom-stem { fill: none; stroke: color-mix(in srgb, var(--sage) 72%, #3b472f); stroke-width: 2; stroke-linecap: round; }
+html[data-theme="midnight"] .bloom-stem { stroke: color-mix(in srgb, var(--sage) 68%, #dfe9d3); }
+.bloom-leaf { fill: color-mix(in srgb, var(--sage) 68%, var(--surface)); }
+.bloom-leaf.right { fill: color-mix(in srgb, var(--sage) 52%, var(--surface)); }
+.bloom-sway { transform-box: fill-box; transform-origin: 50% 100%; animation: bloomSway 5.2s ease-in-out infinite alternate; animation-delay: var(--delay, 0s); }
+.bloom-head { transform-box: fill-box; transform-origin: 50% 50%; }
+.bloom-head.open { animation: bloomPop .9s var(--ease) both; animation-delay: calc(var(--delay, 0s) + .15s); }
+.bloom-petals ellipse { fill: color-mix(in srgb, var(--c) 64%, #fff8ec); stroke: color-mix(in srgb, var(--c) 72%, var(--ink)); stroke-width: .45; }
+.bloom-center { fill: var(--gold); }
+.bloom-bud-shape { fill: color-mix(in srgb, var(--c) 56%, var(--surface)); stroke: color-mix(in srgb, var(--c) 66%, var(--ink)); stroke-width: .6; opacity: .84; }
+.bloom-fly { fill: var(--accent); opacity: .78; }
+.bloom-fly.f1 { animation: flyOne 7s ease-in-out infinite alternate; }
+.bloom-fly.f2 { fill: var(--gold); animation: flyTwo 9s ease-in-out infinite alternate; }
+.garden-bloom-caption {
+  position: absolute; left: 8px; right: 8px; bottom: 7px; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 4px 9px; border-radius: 999px; background: color-mix(in srgb, var(--surface) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+  color: var(--ink-2); font-size: 9.5px; font-weight: 700; letter-spacing: .02em;
+}
+.bloom-dots { display: inline-flex; gap: 3px; }
+.bloom-dots i { width: 5px; height: 5px; border-radius: 50%; background: color-mix(in srgb, var(--ink) 16%, transparent); }
+.bloom-dots i.on { background: var(--accent); box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 55%, transparent); }
+@keyframes starTwinkle { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+@keyframes bloomSway { from { transform: rotate(-2.4deg); } to { transform: rotate(2.6deg); } }
+@keyframes bloomPop { 0% { transform: scale(.45); opacity: .2; } 62% { transform: scale(1.12); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+@keyframes bloomIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes flyOne { from { transform: translate(-18px, 6px) rotate(-6deg); } to { transform: translate(26px, -10px) rotate(8deg); } }
+@keyframes flyTwo { from { transform: translate(14px, -4px); } to { transform: translate(-22px, 10px); } }
+
+/* ---------- 7. Ember streak flame pill ---------- */
+.streak-pill {
+  position: relative; overflow: visible;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--gold) 15%, var(--surface)), color-mix(in srgb, var(--accent) 8%, var(--surface)));
+  border-color: color-mix(in srgb, var(--gold) 32%, var(--line)); color: color-mix(in srgb, var(--accent) 42%, var(--ink));
+}
+.streak-pill .icon { color: var(--gold); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--gold) 62%, transparent)); animation: emberFlicker 2.8s ease-in-out infinite; }
+.streak-ember { position: absolute; inset: 0; pointer-events: none; }
+.streak-ember i {
+  position: absolute; left: 16px; bottom: 9px; width: 3px; height: 3px; border-radius: 50%; background: var(--gold); opacity: 0;
+  box-shadow: 0 0 6px 1px color-mix(in srgb, var(--gold) 70%, transparent); animation: emberRise 3.2s ease-out infinite;
+}
+.streak-ember i:nth-child(1) { --ex: -6px; }
+.streak-ember i:nth-child(2) { --ex: 6px; left: 20px; bottom: 10px; animation-delay: -1.1s; animation-duration: 3.8s; background: var(--accent); }
+.streak-ember i:nth-child(3) { --ex: 2px; left: 13px; bottom: 12px; animation-delay: -2.2s; animation-duration: 3.4s; }
+@keyframes emberFlicker { 0%, 100% { transform: scale(1) rotate(-2deg); opacity: .95; } 35% { transform: scale(1.08, .95) rotate(2deg); opacity: 1; } 70% { transform: scale(.96, 1.06) rotate(-1deg); opacity: .9; } }
+@keyframes emberRise { 0% { transform: translate(0, 0) scale(.5); opacity: 0; } 20% { opacity: .9; } 70% { opacity: .6; } 100% { transform: translate(var(--ex, 6px), -24px) scale(.15); opacity: 0; } }
+
+/* ---------- 8. Mood weather orb ---------- */
+.mood-card {
+  overflow: hidden;
+  background: linear-gradient(150deg, color-mix(in srgb, var(--mood, var(--gold)) 11%, var(--surface)), color-mix(in srgb, var(--surface) 92%, transparent));
+}
+.mood-card-head { align-items: center; }
+.mood-orb-wrap { position: relative; width: 64px; height: 64px; display: grid; place-items: center; flex: 0 0 auto; }
+.mood-orb-wrap::before {
+  content: ''; position: absolute; inset: 4px; border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--mood, var(--gold)) 40%, transparent), transparent 70%);
+  filter: blur(4px); opacity: .65; animation: moodHalo 4.5s ease-in-out infinite;
+}
+.mood-orb {
+  position: relative; width: 48px; height: 48px; display: block;
+  border-radius: 46% 54% 52% 48% / 48% 46% 54% 52%;
+  background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--mood, var(--gold)) 36%, #fff8ee), color-mix(in srgb, var(--mood, var(--gold)) 78%, var(--surface)) 62%, color-mix(in srgb, var(--mood, var(--gold)) 88%, var(--ink)) 100%);
+  box-shadow: inset 0 2px 5px rgba(255, 255, 255, .55), 0 10px 22px -12px color-mix(in srgb, var(--mood, var(--gold)) 72%, transparent);
+  animation: moodMorph 7s ease-in-out infinite alternate;
+}
+.mood-orb-glow { position: absolute; right: 7px; top: 7px; width: 11px; height: 8px; border-radius: 50%; background: rgba(255, 255, 255, .55); filter: blur(1px); transform: rotate(-25deg); }
+.mood-orb-eye { position: absolute; top: 17px; width: 3.4px; height: 4.6px; border-radius: 50%; background: color-mix(in srgb, var(--ink) 78%, transparent); animation: moodBlink 5.4s ease-in-out infinite; }
+.mood-orb-eye.l { left: 14px; }
+.mood-orb-eye.r { right: 14px; }
+.mood-orb-mouth { position: absolute; left: 50%; bottom: 12px; width: 10px; height: 6px; margin-left: -5px; border-bottom: 2px solid color-mix(in srgb, var(--ink) 72%, transparent); border-radius: 0 0 50% 50%; }
+.mood-orb[data-mood="1"] .mood-orb-mouth { transform: rotate(180deg); bottom: 10px; height: 5px; width: 9px; }
+.mood-orb[data-mood="2"] .mood-orb-mouth { width: 7px; height: 4px; transform: rotate(8deg); }
+.mood-orb[data-mood="3"] .mood-orb-mouth { width: 9px; height: 0; border-radius: 99px; }
+.mood-orb[data-mood="4"] .mood-orb-mouth { width: 11px; height: 7px; }
+.mood-orb[data-mood="5"] .mood-orb-mouth { width: 12px; height: 9px; border-bottom-width: 2.4px; }
+.mood-orb[data-mood="5"] .mood-orb-eye { height: 3px; top: 18px; }
+.mood-orb[data-mood="0"] .mood-orb-mouth { width: 8px; height: 5px; }
+.mood-btn:hover { transform: translateY(-3px) scale(1.04); }
+.mood-btn:hover .mood-face { animation: moodBounce .55s var(--ease); }
+.mood-btn.selected { box-shadow: 0 0 0 3px color-mix(in srgb, var(--mood) 16%, transparent), 0 8px 16px -12px color-mix(in srgb, var(--mood) 60%, transparent); }
+@keyframes moodMorph {
+  0% { border-radius: 46% 54% 52% 48% / 48% 46% 54% 52%; transform: translateY(0) rotate(-2deg); }
+  100% { border-radius: 54% 46% 48% 52% / 52% 54% 46% 48%; transform: translateY(-4px) rotate(2deg); }
+}
+@keyframes moodHalo { 0%, 100% { transform: scale(.9); opacity: .5; } 50% { transform: scale(1.12); opacity: .85; } }
+@keyframes moodBlink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(.15); } }
+@keyframes moodBounce { 0%, 100% { transform: translateY(0) scale(1); } 50% { transform: translateY(-3px) scale(1.12); } }
+
+/* ---------- 9. Petal burst canvas stays above the page ---------- */
+#confetti-canvas { z-index: 10060; }
+
+/* Bonus polish: stop the Focus progress bar stretching tall inside its flex card. */
+.snap-card > .progress-bar { flex: 0 0 auto; width: 100%; height: 8px; }
+
+/* ---------- Responsive ---------- */
+@media (max-width: 1180px) {
+  .topbar-date.clock-capsule { gap: 8px; padding-right: 11px; }
+  .topbar-date.clock-capsule .clock-date { display: none; }
+}
+@media (max-width: 1060px) {
+  .topbar-date.clock-capsule .clock-time small { display: none; }
+}
+@media (max-width: 1024px) {
+  .topbar-date.clock-capsule { display: none; }
+}
+@media (max-width: 720px) {
+  .daypart-chip { font-size: 8.5px; padding: 3px 8px 3px 7px; }
+  .garden-bloom { min-height: 104px; }
+  .garden-bloom-svg { height: 86px; }
+}
+@media (max-width: 600px) {
+  .schedule-head-side { flex-direction: column; align-items: flex-end; gap: 4px; }
+  .day-dial { width: 54px; height: 54px; }
+  .mood-orb-wrap { width: 54px; height: 54px; }
+  .mood-orb { width: 42px; height: 42px; }
+  .mood-orb-eye { top: 14px; } .mood-orb-eye.l { left: 12px; } .mood-orb-eye.r { right: 12px; }
+  .mood-orb-mouth { bottom: 10px; }
+}
+@media (max-width: 380px) {
+  .mood-orb-wrap { width: 46px; height: 46px; }
+  .mood-orb { width: 36px; height: 36px; }
+  .mood-orb-eye { top: 12px; width: 3px; height: 4px; } .mood-orb-eye.l { left: 10px; } .mood-orb-eye.r { right: 10px; }
+  .mood-orb-mouth { bottom: 8px; width: 8px; height: 5px; margin-left: -4px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .today-view .card.fx-active { transform: none; }
+  .today-view .card::after { display: none; }
+  .mood-btn:hover { transform: none; }
+  .mood-btn:hover .mood-face { animation: none !important; }
+  .aura-blob, .aura-star, .hero.hero-live::after, .clock-orb, .clock-pulse, .hero-score-dot, .hero-score-dot::after, .score-card .score-dial::after,
+  .score-card .score-dial-glow, .day-dial-hand-dot, .garden-bloom, .bloom-sway, .bloom-head.open, .bloom-fly, .bloom-star, .streak-pill .icon, .streak-ember i,
+  .mood-orb, .mood-orb-wrap::before, .mood-orb-eye, .mood-face { animation: none !important; }
+}

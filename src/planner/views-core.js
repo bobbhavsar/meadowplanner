@@ -7,6 +7,7 @@ import {
   HERO_ART_OPTIONS, HERO_ART_IDS, TODAY_WIDGETS, TODAY_WIDGET_IDS
 } from './core.js';
 import { SCORE_TIERS, dailyScore, scoreBoost } from './score.js';
+import { daypartOf, clockText, longDateText, dayDialHtml, gardenBloomHtml } from './delight.js';
 
 export const NAV_GROUPS = [
   { label: '', items: [{ view: 'today', label: 'Today', icon: 'today' }, { view: 'insights', label: 'Insights', icon: 'chart' }] },
@@ -119,6 +120,9 @@ export function renderShell(state, ui, contentHtml = '') {
   const level = getLevelInfo(state.xp);
   const streak = computeStreak(state);
   const initial = (profile.name || 'M').trim().charAt(0).toUpperCase() || 'M';
+  const now = new Date();
+  const daypart = daypartOf(now);
+  const clockNow = clockText(now);
 
   const sideNav = NAV_GROUPS.map((group) => `
     <div class="nav-group">
@@ -184,10 +188,13 @@ export function renderShell(state, ui, contentHtml = '') {
         <button class="mobile-brand" data-action="nav" data-view="today" aria-label="Meadow home">
           <span class="brand-mark sm">${icon('logo')}</span><span class="brand-name">Meadow</span>
         </button>
-        <div class="topbar-date">${icon('sunrise', 'ic-sm')}<span>${esc(fmtLongDate(todayKey()))}</span></div>
+        <div class="topbar-date clock-capsule" data-live-clock data-daypart="${daypart.id}" title="${esc(daypart.label)} · ${esc(longDateText(now))}">
+          <span class="clock-orb" aria-hidden="true" data-daypart-orb data-icon="${daypart.icon}">${icon(daypart.icon, 'ic-sm')}</span>
+          <span class="clock-copy"><span class="clock-date" data-clock-date>${esc(longDateText(now))}</span><span class="clock-time"><i class="clock-pulse" aria-hidden="true"></i><span data-clock-time>${esc(clockNow)}</span><small data-clock-label>${esc(daypart.label)}</small></span></span>
+        </div>
         <div class="topbar-actions">
           <button class="top-pill theme-pill" data-action="cycle-theme" title="Switch theme" aria-label="Switch colour theme">${icon('palette', 'ic-sm')}<span class="hide-sm">${esc(THEMES.find((t) => t.id === profile.theme)?.name || 'Cream')}</span></button>
-          <button class="top-pill streak-pill" data-action="open-trophies" title="Your soft streak">${icon('flame', 'ic-sm')}<span>${streak} ${streak === 1 ? 'day' : 'days'}</span></button>
+          <button class="top-pill streak-pill" data-action="open-trophies" title="Your soft streak">${icon('flame', 'ic-sm')}<span>${streak} ${streak === 1 ? 'day' : 'days'}</span><span class="streak-ember" aria-hidden="true"><i></i><i></i><i></i></span></button>
           <button class="top-pill xp-pill" data-action="open-trophies" title="Experience points and level">${icon('sparkle', 'ic-sm')}<span id="topbar-xp">${fmtNum(state.xp)} XP</span></button>
           <button class="top-pill search-pill" data-action="open-search" title="Search your planner (Ctrl+K or /)" aria-label="Search your planner">${icon('search', 'ic-sm')}<span class="hide-sm">Search</span></button>
           ${ui.installReady && !ui.installStandalone ? `<button class="top-pill install-pill" data-action="install-app" title="Install Meadow on this device" aria-label="Install Meadow">${icon('download', 'ic-sm')}<span>Install</span></button>` : ''}
@@ -348,6 +355,7 @@ export function renderToday(state, ui) {
   const level = getLevelInfo(state.xp);
   const streak = computeStreak(state);
   const now = new Date();
+  const daypart = daypartOf(now);
   const nameHtml = profile.name ? esc(profile.name) : 'friend';
   const tasksToday = (state.tasks || []).filter((t) => t.due === today);
   const eventsToday = (state.events || []).filter((e) => e.date === today).sort((a, b) => (a.start || '99').localeCompare(b.start || '99'));
@@ -462,6 +470,7 @@ export function renderToday(state, ui) {
   </section>`;
 
   const todayEntry = (state.journal || []).find((j) => j.date === today);
+  const moodColor = todayEntry ? moodMeta(todayEntry.mood).color : '#c2a36b';
   const promptList = ['What made today feel lighter?', 'What is one thing you want to remember?', 'Where did you give yourself grace today?', 'What are you looking forward to?'];
   const prompt = promptList[now.getDate() % promptList.length];
   const moodButtons = MOODS.map((m) => `<button class="mood-btn ${todayEntry && todayEntry.mood === m.value ? 'selected' : ''}" data-action="quick-mood" data-mood="${m.value}" aria-label="Mood: ${m.label}" style="--mood:${m.color}">${moodFace(m.value, 26)}<span>${m.label}</span></button>`).join('');
@@ -489,9 +498,13 @@ export function renderToday(state, ui) {
         <div class="wb-actions"><button class="btn btn-soft btn-xs" data-action="start-fresh-prompt">Start fresh</button><button class="icon-btn xs" data-action="dismiss-welcome" aria-label="Dismiss welcome">${icon('close', 'ic-xs')}</button></div>
       </div>` : ''}
 
-      <section class="hero hero-live">
+      <section class="hero hero-live" data-daypart="${daypart.id}">
+        <div class="hero-aura" aria-hidden="true"><span class="aura-blob b1"></span><span class="aura-blob b2"></span><span class="aura-blob b3"></span><span class="aura-star s1"></span><span class="aura-star s2"></span><span class="aura-star s3"></span><span class="aura-star s4"></span><span class="aura-star s5"></span></div>
         <div class="hero-copy">
-          <div class="eyebrow">${esc(fmtLongDate(today))}</div>
+          <div class="hero-eyebrow-row">
+            <div class="eyebrow">${esc(fmtLongDate(today))}</div>
+            <span class="daypart-chip"><span class="daypart-chip-ico" data-daypart-chip-icon data-icon="${daypart.icon}" aria-hidden="true">${icon(daypart.icon, 'ic-xs')}</span> <span data-daypart-chip-label>${esc(daypart.label)}</span></span>
+          </div>
           <h1>${esc(greeting(now))}, <em>${nameHtml}</em>.</h1>
           <p class="hero-lead">A little progress is still progress. Here is the shape of your day — take what helps and leave the rest.</p>
           <div class="hero-actions">
@@ -530,7 +543,10 @@ export function renderToday(state, ui) {
         ${showWidget('schedule') ? `<section class="card span-${showWidget('rituals') ? 7 : 12} schedule-card">
           <div class="card-head">
             <div><div class="eyebrow">On your plate</div><h2>Today's rhythm</h2></div>
-            <button class="link-btn" data-action="nav" data-view="calendar">Open calendar ${icon('arrowRight', 'ic-xs')}</button>
+            <div class="schedule-head-side">
+              ${dayDialHtml(schedule, now, daypart)}
+              <button class="link-btn" data-action="nav" data-view="calendar">Open calendar ${icon('arrowRight', 'ic-xs')}</button>
+            </div>
           </div>
           <div class="timeline">${scheduleHtml}</div>
           <form class="inline-add" data-form="home-task" autocomplete="off">
@@ -563,6 +579,7 @@ export function renderToday(state, ui) {
               <span class="garden-xp">${level.next ? `<strong>${fmtNum(level.toNext)} XP</strong> to ${esc(level.next.name)}` : 'In full bloom'}</span>
             </div>
           </div>
+          ${gardenBloomHtml(level)}
           <div class="garden-stats">
             <span class="stat-chip">${icon('flame', 'ic-xs')} ${streak}-day streak</span>
             <span class="stat-chip">${icon('moon', 'ic-xs')} ${state.freeDays || 0} ${state.freeDays === 1 ? 'day' : 'days'} off saved</span>
@@ -597,8 +614,11 @@ export function renderToday(state, ui) {
           ${openTasks.length > 4 ? `<div class="card-foot-row"><span class="muted">+ ${openTasks.length - 4} more waiting gently</span></div>` : ''}
         </section>` : ''}
 
-        ${showWidget('mood') ? `<section class="card span-${showWidget('todos') ? 5 : 12} mood-card">
-          <div class="card-head compact"><div><div class="eyebrow">A line for today</div><h2>How are you arriving?</h2></div></div>
+        ${showWidget('mood') ? `<section class="card span-${showWidget('todos') ? 5 : 12} mood-card" data-mood="${todayEntry?.mood || 0}" style="--mood:${moodColor}">
+          <div class="card-head compact mood-card-head">
+            <div><div class="eyebrow">A line for today</div><h2>How are you arriving?</h2></div>
+            <span class="mood-orb-wrap" aria-hidden="true"><span class="mood-orb" data-mood="${todayEntry?.mood || 0}"><i class="mood-orb-glow"></i><i class="mood-orb-eye l"></i><i class="mood-orb-eye r"></i><i class="mood-orb-mouth"></i></span></span>
+          </div>
           ${todayEntry ? `<p class="mood-today">Today you felt <strong>${esc(moodMeta(todayEntry.mood).label.toLowerCase())}</strong>. ${todayEntry.text ? 'Your page is written — you can always add more.' : 'Your page is waiting for a line or two.'}</p>` : `<p class="mood-prompt">${esc(prompt)}</p>`}
           <div class="mood-row">${moodButtons}</div>
           <button class="link-btn" data-action="nav" data-view="journal">${todayEntry ? 'Open today’s page' : 'Write a line in your journal'} ${icon('arrowRight', 'ic-xs')}</button>

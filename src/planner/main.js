@@ -28,6 +28,7 @@ import { focusRoomHtml, updateFocusRoom, enterNativeFullscreen, exitNativeFullsc
 import { createJarvis } from './jarvis.js';
 import { AI_PROVIDERS, normalizeAiConfig, saveAiConfig, askJarvisAi, aiStatus } from './jarvis-ai.js';
 import { mountHeroArt } from './hero-art.js';
+import { startDelight, launchPetals as confetti } from './delight.js';
 import { dailyScore } from './score.js';
 import { openBookReader, isReaderOpen, inspectPdf, isPdfFile, pdfErrorMessage, titleFromPdfFile } from './book-reader.js';
 import { saveBookPdf, deleteBookPdf, clearBookPdfs, pruneBookPdfs, ensurePdfRoom } from './book-storage.js';
@@ -73,7 +74,6 @@ let focusRoomTrigger = null;
 const appEl = document.getElementById('app');
 const modalRoot = document.getElementById('modal-root');
 const toastRoot = document.getElementById('toast-root');
-const confettiCanvas = document.getElementById('confetti-canvas');
 
 /* ============================================================
    THEME + RENDER
@@ -358,43 +358,6 @@ function floatXp(amount, anchor) {
   el.style.transform = 'translate(-50%, 0)';
   document.body.appendChild(el);
   setTimeout(() => el.remove(), 1350);
-}
-
-function confetti() {
-  if (!confettiCanvas || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const ctx = confettiCanvas.getContext('2d');
-  if (!ctx) return;
-  const dpr = window.devicePixelRatio || 1;
-  const W = window.innerWidth, H = window.innerHeight;
-  confettiCanvas.width = W * dpr; confettiCanvas.height = H * dpr;
-  confettiCanvas.style.width = `${W}px`; confettiCanvas.style.height = `${H}px`;
-  ctx.scale(dpr, dpr);
-  const colors = ['#b6603b', '#71875f', '#c1914c', '#8c76a3', '#6c86a3', '#d98f76', '#e8d5b5'];
-  const pieces = Array.from({ length: 140 }, () => ({
-    x: W / 2 + (Math.random() - 0.5) * W * 0.35, y: H * 0.36 + (Math.random() - 0.5) * 60,
-    vx: (Math.random() - 0.5) * 12, vy: -Math.random() * 13 - 4,
-    g: 0.32 + Math.random() * 0.16, size: 5 + Math.random() * 7, color: colors[Math.floor(Math.random() * colors.length)],
-    rot: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.28, shape: Math.random() > 0.45 ? 'rect' : 'circle', life: 1
-  }));
-  const start = performance.now();
-  const draw = (now) => {
-    const t = now - start;
-    ctx.clearRect(0, 0, W, H);
-    let alive = 0;
-    for (const p of pieces) {
-      p.vy += p.g; p.x += p.vx; p.y += p.vy; p.vx *= 0.992; p.rot += p.vr;
-      if (t > 1500) p.life -= 0.022;
-      if (p.life <= 0 || p.y > H + 40) continue;
-      alive++;
-      ctx.save(); ctx.globalAlpha = Math.max(0, Math.min(1, p.life)); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillStyle = p.color;
-      if (p.shape === 'rect') ctx.fillRect(-p.size / 2, -p.size / 3, p.size, p.size * 0.62);
-      else { ctx.beginPath(); ctx.arc(0, 0, p.size * 0.38, 0, Math.PI * 2); ctx.fill(); }
-      ctx.restore();
-    }
-    if (alive > 0 && t < 3200) requestAnimationFrame(draw);
-    else ctx.clearRect(0, 0, W, H);
-  };
-  requestAnimationFrame(draw);
 }
 
 function showLevelUp(index) {
@@ -1594,11 +1557,12 @@ const actions = {
           };
         }
       }
-      perform((s) => {
+      const res = perform((s) => {
         t.done = true; t.completedAt = Date.now();
         if (s.focusTimer && s.focusTimer.taskId === t.id) s.focusTimer.taskId = null;
         if (nextTask) { s.tasks.push(nextTask); t.nextId = nextTask.id; }
       }, { active: true, xp: 15, key: `task:${t.id}`, anchor });
+      if (res.newLevel <= res.prevLevel) confetti({ small: true, anchor });
       if (nextTask) {
         setTimeout(() => toast(`Repeats ${TASK_RECURRENCE[rec].toLowerCase()} · next on ${fmtDate(nextTask.due, { month: 'short', day: 'numeric' })}.`, 'todo'), 560);
       }
@@ -1674,7 +1638,7 @@ const actions = {
     if (!h.completions) h.completions = {};
     const anchor = anchorRect(el);
     if (!h.completions[key]) {
-      perform((s) => {
+      const res = perform((s) => {
         const dayKey = `habitday:${h.id}:${key}`;
         const oldMark = Number(s.tombstones?.[dayKey]) || 0;
         const stamp = Math.max(Date.now(), oldMark + 1);
@@ -1682,6 +1646,7 @@ const actions = {
         if (s.tombstones) delete s.tombstones[dayKey];
         h.updatedAt = stamp;
       }, { active: key === todayKey(), xp: 10, key: `habit:${h.id}:${key}`, anchor });
+      if (res.newLevel <= res.prevLevel) confetti({ small: true, anchor });
     } else {
       perform((s) => {
         delete h.completions[key];
@@ -3086,6 +3051,7 @@ function init() {
   ui.installStandalone = pwaState.standalone;
   applyTheme();
   renderApp({ scrollTop: true });
+  startDelight();
   jarvis = createJarvis({
     getState: () => state,
     getUi: () => ui,

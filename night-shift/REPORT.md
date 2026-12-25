@@ -637,3 +637,48 @@ This section replaces the free-AI details in section 14 (single Pollinations ser
 - Interactive click-through was only run on the preview; the live deploy is verified after push by polling `sw.js` for v39 and fetching the changed files.
 - Search does not look inside PDF page text, attached photos or Wellness logs (water, sleep, breathing); those were never part of search.
 - No visual layout changed; the search dialog was used in the browser but not reviewed with a new screenshot.
+
+
+
+---
+
+## 20. Visual Delight Pack: nine new visual features on Today
+
+### What changed
+- **New file `src/planner/delight.js`**: pure helpers (`daypartOf`, `clockText`, `longDateText`, `dialGlyphHtml`, `dayDialAria`, `liveDetailState`) plus the two Today SVG builders (`dayDialHtml`, `gardenBloomHtml`) and the petal celebration (`launchPetals`). `startDelight()` starts a ten-second interval and delegated pointer listeners.
+- **Complete live refresh**: `refreshLiveDetails(now)` updates the top-bar clock, date, daypart label, daypart icons, daypart chip text and icon, Day Dial hand and hub glyph (sun or moon), Day Dial accessible label and clock capsule title together. The four dayparts are First light, Daylight, Evening and Nightfall; the dusk period shows "Evening". `views-core.js` renders matching `data-*` hooks so nothing stays stale across a boundary.
+- **New file `src/planner-delight.css`** (loaded last in `index.html`): styling for the nine features, dark-theme support, responsive layouts down to 320 px, a compact top-bar clock at 1025–1180 px, and a reduced-motion block for the new tilt, spotlight, hover bounce and animations.
+- **Today and shell markup (`src/planner/views-core.js`)**: the shell renders the live clock capsule (`data-live-clock`) and the streak ember pill. Today renders the hero aura stars and blobs, the daypart chip, the Day Dial, the garden bloom scene and the mood orb. The mood card takes `data-mood` and a `--mood` colour from today's logged mood (soft gold when none is logged). The sidebar keeps only the existing garden level card; the year-progress ring is removed.
+- **Petal celebration (`src/planner/main.js` imports `launchPetals as confetti`)**: the canvas renderer lives in `delight.js` and draws petals, leaves, sparkles and dots in the active theme colours. It cancels the previous animation frame and supports a small anchored burst at the clicked button. Finishing a to-do or habit without a level-up gets the small burst; level-ups and the other existing celebration spots get the full burst. `startDelight()` runs in `init()` after the first render.
+- **Cache (`sw.js`)**: `CACHE_NAME` is `meadow-planner-v41` and caches `./src/planner-delight.css` and `./src/planner/delight.js`.
+- **Bonus fix (outside the nine)**: `.snap-card > .progress-bar` is pinned to 8 px high in `planner-delight.css`. Before, the shared `.progress-bar { flex: 1 }` rule stretched it into a tall vertical pill inside the column-flex Focus card; screenshot review showed the bug and it is now fixed.
+- **Docs**: README has a Visual delights bullet; this section records the work. Screenshots are saved under `night-shift/`.
+
+### The nine visual features
+1. **Living sky aura + daypart chip** — soft drifting colour blobs, twinkles and a slow sheen behind the hero content; the hero gets `data-daypart` (dawn, day, dusk, night) and shows a matching chip such as "Evening" or "First light". The chip and aura follow daypart changes live.
+2. **Live clock capsule** — the top bar date grows into a capsule with a glowing daypart orb, full date, ticking time, daypart label and a pulse dot; it updates every 10 seconds and hides on small screens.
+3. **24-hour Day Dial** — Today's rhythm header gets a circular 24-hour dial with tick marks, coloured dots for timed events and to-dos, a live hand for the current time and a sun or moon hub, with an accessible text label that refreshes with the clock.
+4. **Card tilt + cursor spotlight** — Today cards lean slightly toward the pointer and show a soft radial sheen that follows the cursor, using CSS custom properties and one delegated pointer listener. It turns off under reduced motion or without hover.
+5. **Momentum Orb** — the score ring gains an orbiting spark, a breathing glow and a spark that travels the large score dial, plus the existing momentum pill.
+6. **Blooming Meadow scene** — Your garden gets a small illustrated meadow with seven swaying flowers and leaves, twinkling stars, a soft golden glow disc, a drifting butterfly-like sprite and a small glowing firefly dot, plus a caption, seven progress dots and buds that open as you level up ("4 of 7 blooms open").
+7. **Ember Streak pill** — the top-bar streak pill gets a flickering flame and three rising sparks (all animation off under reduced motion).
+8. **Mood Weather Orb** — the mood card gets a gradient blob with eyes, mouth, halo and mood-specific colours and expressions for the five moods; the mood buttons bounce softly on hover.
+9. **Botanical Petal Burst** — confetti is now drawn as petals, leaves, sparkles and dots in the active theme colours, with a small burst from the clicked check when you finish a to-do or habit and a full-page burst for level-ups and other celebrations.
+
+### Checks
+- `node --check` passes for all `src/planner/*.js` and `sw.js`; `sw.js` cache is `meadow-planner-v41`.
+- New Node suite `/tmp/meadow-v11-test.mjs` passes 7 tests: daypart boundaries and labels (Evening for dusk); clock and date helper values; live snapshot values for night, dawn, clock, title, dial hand and accessible label; Today markup markers, live hooks, 8 Day Dial dots and bloom count; mood card and orb output for mood 5 and blank state; shell clock, streak and orb hook markup with no year ring; CSS, HTML load order, service worker assets and JS wiring. The suite also checks that the removed daypart label, year ring and year helper are gone from app files and README.
+- All previous suites pass: v10 search, v9, v8, v7, v6, focus (temp copy checks v41), v5, v4, v3, plus (all exit 0). Two older temporary tests assumed the sample bill's "due day 26"; the day rolled over during this session, so those temp assertions now accept the seed's current due day (no product code change).
+- Browser on the preview:
+  - Fresh sample week at 1440×1100: clock capsule, "Evening" daypart chip, aura, Day Dial (72 px, 8 dots), garden scene (4 of 7 blooms open), mood orb and streak pill present; the sidebar has only the garden level card and no year ring; no page errors.
+  - Live boundary check by calling the exported refresh function with mocked dates on the real page: 10:10 PM showed Nightfall and 6:30 PM showed Evening. Chip label, clock label, hub glyph, clock capsule title and hero daypart all updated together.
+  - Hovering the score card sets `fx-active` and renders the spotlight and tilt; clicking a to-do check paints petals (57 sampled pixels) and updates state.
+  - At the garden/mood scroll position the bloom scene and mood orb are both in view, with no horizontal overflow. At 390×844 px there is no horizontal overflow, the clock capsule is hidden, the chip reads "Evening" and there is no year ring.
+  - Width sweep from 320 to 1440 px: no document overflow and no top-bar action overflow. All 14 views render with the live clock capsule and without a year ring, no modal leftovers and no page errors. Reduced motion from load keeps card tilt off and stops the aura animation.
+  - Service worker cache `meadow-planner-v41` is active in the preview.
+- Screenshots saved under `night-shift/`: `visual-delight-overview.png` (2×2 contact sheet), `visual-delight-hero.png`, `visual-delight-momentum.png`, `visual-delight-cards.png`, `visual-delight-petals.png` and `visual-delight-mobile.png`.
+
+### Not checked
+- No live deploy check; nothing is pushed.
+- Touch tilt is not enabled on touch-only devices (hover-capable pointers only).
+- The 10-second interval was not left running for a full minute in the browser; the shared refresh function was exercised with mocked dates, and the initial render was checked.
