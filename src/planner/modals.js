@@ -576,16 +576,23 @@ export function modalTrophies(state) {
 
 /* ---------- Weekly reset ---------- */
 const RESET_STEPS = [
-  { key: 'wentWell', eyebrow: 'Step 1 of 3', title: 'What went well?', sub: 'Look back kindly. Small wins count — especially the quiet ones.', placeholder: 'A few things I am glad I did or noticed…' },
-  { key: 'canWait', eyebrow: 'Step 2 of 3', title: 'What can wait?', sub: 'Give yourself permission to set something down, postpone it, or ask for help.', placeholder: 'Things that do not need my energy right now…' },
-  { key: 'next', eyebrow: 'Step 3 of 3', title: 'What is next?', sub: 'Choose one or two gentle priorities for the week ahead. Not a whole overhaul.', placeholder: 'One or two things I want to make room for…' }
+  { key: 'wentWell', short: 'Look back', icon: 'feather', eyebrow: 'Step 1 of 3', title: 'What went well?', sub: 'Look back kindly. Small wins count — especially the quiet ones.', placeholder: 'A few things I am glad I did or noticed…' },
+  { key: 'canWait', short: 'Set down', icon: 'wind', eyebrow: 'Step 2 of 3', title: 'What can wait?', sub: 'Give yourself permission to set something down, postpone it, or ask for help.', placeholder: 'Things that do not need my energy right now…' },
+  { key: 'next', short: 'Begin', icon: 'sunrise', eyebrow: 'Step 3 of 3', title: 'What is next?', sub: 'Choose one or two gentle priorities for the week ahead. Not a whole overhaul.', placeholder: 'One or two things I want to make room for…' }
 ];
 export function modalReset(resetDraft) {
   const step = Math.max(0, Math.min(2, resetDraft.step || 0));
   const s = RESET_STEPS[step];
+  const ritualSteps = RESET_STEPS.map((it, i) => `<div class="rr-step ${i === step ? 'active' : ''} ${i < step ? 'done' : ''}" role="listitem" ${i === step ? 'aria-current="step"' : ''}>
+    <span class="rr-dot">${i < step ? icon('check', 'ic-sm') : icon(it.icon, 'ic-sm')}</span>
+    <span class="rr-copy"><strong>${esc(it.short)}</strong><small>Step ${i + 1} of 3</small></span>
+  </div>`).join('');
   return modalShell(`
     <div class="reset-modal">
-      <div class="reset-steps">${RESET_STEPS.map((_, i) => `<span class="${i === step ? 'active' : ''} ${i < step ? 'done' : ''}"></span>`).join('')}</div>
+      <div class="reset-ritual" role="list" aria-label="Weekly reset steps">
+        <span class="rr-track" aria-hidden="true"><i style="width:${(step / 2) * 100}%"></i></span>
+        ${ritualSteps}
+      </div>
       ${mHead('Your weekly reset', s.title, s.sub)}
       <form id="reset-form" data-form="reset-form" autocomplete="off">
         <label class="sr-only" for="reset-input">${esc(s.title)}</label>

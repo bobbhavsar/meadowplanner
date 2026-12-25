@@ -134,6 +134,48 @@ function renderDayPanel(state, ui, selectedKey) {
   </aside>`;
 }
 
+function renderGlide(state, ui) {
+  const today = todayKey();
+  const selected = ui.calSelected || today;
+  const start = startOfWeek(parseDateKey(selected));
+  const end = addDays(start, 13);
+  const startKey = dateKey(start), endKey = dateKey(end);
+  const rangeLabel = start.getMonth() === end.getMonth()
+    ? `${fmtDate(startKey, { month: 'long', day: 'numeric' })} – ${end.getDate()}`
+    : `${fmtDate(startKey, { month: 'short', day: 'numeric' })} – ${fmtDate(endKey, { month: 'short', day: 'numeric' })}`;
+  let evTotal = 0, tkTotal = 0;
+  const days = Array.from({ length: 14 }, (_, i) => {
+    const d = addDays(start, i);
+    const key = dateKey(d);
+    const evs = eventsOn(state, key);
+    const openTks = tasksOn(state, key).filter((t) => !t.done);
+    evTotal += evs.length;
+    tkTotal += openTks.length;
+    const cats = [...new Set(evs.map((e) => e.category || 'personal'))].slice(0, 3);
+    const dots = [
+      ...cats.map((c) => {
+        const meta = CATEGORY_META[c] || CATEGORY_META.personal;
+        return `<i class="glide-dot" style="--cat:${meta.color}"></i>`;
+      }),
+      ...(openTks.length ? ['<i class="glide-dot todo"></i>'] : [])
+    ].slice(0, 4).join('');
+    const aria = `${fmtDate(key, { weekday: 'long', month: 'long', day: 'numeric' })}${evs.length ? `, ${evs.length} event${evs.length === 1 ? '' : 's'}` : ''}${openTks.length ? `, ${openTks.length} open to-do${openTks.length === 1 ? '' : 's'}` : ''}`;
+    return `<button type="button" class="glide-day ${key === selected ? 'selected' : ''} ${key === today ? 'today' : ''} ${evs.length || openTks.length ? 'has-items' : ''}" data-action="cal-select" data-date="${key}" aria-pressed="${key === selected}" aria-label="${esc(aria)}" title="${esc(aria)}">
+      <span class="glide-dow">${fmtDate(key, { weekday: 'short' })}</span>
+      <span class="glide-date">${d.getDate()}</span>
+      <span class="glide-month">${d.getDate() === 1 ? esc(fmtDate(key, { month: 'short' })) : ''}</span>
+      <span class="glide-dots" aria-hidden="true">${dots || '<i class="glide-dot none"></i>'}</span>
+    </button>`;
+  }).join('');
+  return `<section class="card cal-glide-card" aria-label="Fortnight overview">
+    <div class="cal-glide-head">
+      <div class="cal-glide-title"><span class="eyebrow">${icon('calendar', 'ic-xs')} Fortnight at a glance</span><strong>${esc(rangeLabel)}</strong></div>
+      <span class="cal-glide-sum">${icon('leaf', 'ic-xs')} ${evTotal} event${evTotal === 1 ? '' : 's'} · ${tkTotal} open to-do${tkTotal === 1 ? '' : 's'}</span>
+    </div>
+    <div class="cal-glide-track" role="group" aria-label="Pick a day from these two weeks">${days}</div>
+  </section>`;
+}
+
 export function renderCalendar(state, ui) {
   const cursorKey = ui.calCursor || todayKey();
   const cursor = parseDateKey(cursorKey);
@@ -161,6 +203,7 @@ export function renderCalendar(state, ui) {
       <div class="cal-nav"><button class="icon-btn" data-action="cal-prev" aria-label="Previous">${icon('chevronLeft')}</button><h2 class="serif cal-title">${esc(title)}</h2><button class="icon-btn" data-action="cal-next" aria-label="Next">${icon('chevronRight')}</button></div>
       <div class="cal-legend">${Object.entries(CATEGORY_META).map(([k, m]) => `<span style="--cat:${m.color}"><i></i>${m.label}</span>`).join('')}</div>
     </div>
+    ${renderGlide(state, ui)}
     <div class="cal-layout ${mode === 'week' ? 'week-mode' : ''}">
       <section class="card cal-card">
         ${mode === 'month' ? renderMonth(state, ui, cursor) : renderWeek(state, ui, cursor)}
@@ -203,6 +246,8 @@ function taskRow(t, today) {
 export function renderTodos(state, ui) {
   const today = todayKey();
   const filter = ui.taskFilter || 'all';
+  const rawDay = String(ui.taskDay || '');
+  const taskDay = rawDay === 'overdue' || /^\d{4}-\d{2}-\d{2}$/.test(rawDay) ? rawDay : '';
   const all = state.tasks || [];
   const open = all.filter((t) => !t.done);
   const done = all.filter((t) => t.done);
@@ -223,7 +268,15 @@ export function renderTodos(state, ui) {
   const sortDone = (list) => [...list].sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0));
 
   let groups = [];
-  if (filter === 'all') {
+  if (taskDay === 'overdue') {
+    groups.push({ title: 'Overdue', sub: `${overdue.length} waiting`, items: sortOpen(overdue), day: true });
+  } else if (taskDay) {
+    const dayAll = all.filter((t) => t.due === taskDay);
+    const dayOpen = sortOpen(dayAll.filter((t) => !t.done));
+    const dayDone = sortDone(dayAll.filter((t) => t.done));
+    const dayTitle = taskDay === today ? 'Due today' : fmtDate(taskDay, { weekday: 'long', month: 'short', day: 'numeric' });
+    groups.push({ title: dayTitle, sub: `${dayOpen.length} open · ${dayAll.length} total`, items: [...dayOpen, ...dayDone], day: true });
+  } else if (filter === 'all') {
     const tToday = open.filter((t) => t.due && t.due <= today);
     const tUp = open.filter((t) => t.due && t.due > today);
     const tSome = open.filter((t) => !t.due);
@@ -237,12 +290,12 @@ export function renderTodos(state, ui) {
   } else if (filter === 'someday') {
     groups.push({ title: 'Someday', sub: 'For when the time is right', items: sortOpen(open.filter((t) => !t.due)) });
   }
-  if (filter === 'done' || (filter === 'all' && done.length)) {
+  if (!taskDay && (filter === 'done' || (filter === 'all' && done.length))) {
     groups.push({ title: 'Completed', sub: `${done.length} little wins`, items: sortDone(done), done: true });
   }
 
-  const listHtml = groups.filter((g) => g.items.length || filter !== 'all').map((g) => {
-    if (!g.items.length) return `<div class="task-group"><div class="task-group-head"><h3>${esc(g.title)}</h3><span>${esc(g.sub)}</span></div>${emptyState('todo', 'Nothing here yet', filter === 'done' ? 'Finished tasks will rest here.' : 'Add a small next step above — it can wait for someday.', '', '')}</div>`;
+  const listHtml = groups.filter((g) => g.items.length || filter !== 'all' || !!taskDay).map((g) => {
+    if (!g.items.length) return `<div class="task-group"><div class="task-group-head"><h3>${esc(g.title)}</h3><span>${esc(g.sub)}</span></div>${emptyState('todo', 'Nothing here yet', taskDay ? (taskDay === 'overdue' ? 'No overdue tasks. Everything is gently on track.' : 'Nothing is due on this day. A little breathing room.') : filter === 'done' ? 'Finished tasks will rest here.' : 'Add a small next step above — it can wait for someday.', '', '')}</div>`;
     return `<div class="task-group ${g.done ? 'done-group' : ''}">
       <div class="task-group-head"><h3>${esc(g.title)}</h3><span>${esc(g.sub)}</span></div>
       <div class="task-items">${g.items.map((t) => taskRow(t, today)).join('')}</div>
@@ -252,6 +305,36 @@ export function renderTodos(state, ui) {
   const todayOpen = open.filter((t) => t.due && t.due <= today).length;
   const doneToday = done.filter((t) => t.completedAt && dateKey(new Date(t.completedAt)) === today).length;
   const focus = sortOpen(open.filter((t) => t.due && t.due <= today))[0];
+
+  const horizonKeys = Array.from({ length: 7 }, (_, i) => dateKey(addDays(parseDateKey(today), i)));
+  const horizonDays = horizonKeys.map((k) => {
+    const d = parseDateKey(k);
+    const dueOpen = open.filter((t) => t.due === k);
+    const n = dueOpen.length;
+    const cats = [...new Set(dueOpen.map((t) => t.category || 'personal'))].slice(0, 3);
+    const isSel = taskDay === k;
+    const isToday = k === today;
+    const aria = `${fmtDate(k, { weekday: 'long', month: 'long', day: 'numeric' })}: ${n ? `${n} open to-do${n === 1 ? '' : 's'}` : 'no open to-dos'}`;
+    return `<button type="button" class="horizon-day ${isSel ? 'selected' : ''} ${isToday ? 'today' : ''} ${n ? 'has-tasks' : ''}" data-action="task-day" data-day="${k}" aria-pressed="${isSel}" aria-label="${esc(aria)}" title="${esc(aria)}">
+      <span class="hd-dow">${fmtDate(k, { weekday: 'short' })}</span>
+      <span class="hd-date">${d.getDate()}</span>
+      <span class="hd-dots" aria-hidden="true">${cats.length ? cats.map((c) => { const meta = TASK_CATEGORIES[c] || { color: '#b96f52' }; return `<i style="--cat:${meta.color}"></i>`; }).join('') : '<i class="none"></i>'}</span>
+      <span class="hd-count">${n ? `${n} open` : 'free'}</span>
+    </button>`;
+  }).join('');
+  const horizonRange = `${fmtDate(horizonKeys[0], { month: 'short', day: 'numeric' })} – ${fmtDate(horizonKeys[6], { month: 'short', day: 'numeric' })}`;
+  const next7Open = horizonKeys.reduce((n, k) => n + open.filter((t) => t.due === k).length, 0);
+  const horizonHtml = `<section class="card todo-horizon" aria-label="Next seven days of to-dos">
+    <div class="horizon-head">
+      <div class="horizon-title"><span class="eyebrow">${icon('calendar', 'ic-xs')} Week horizon</span><strong>${esc(horizonRange)}</strong></div>
+      <div class="horizon-side">
+        <span class="horizon-sum">${icon('sparkle', 'ic-xs')} ${next7Open} open in the next 7 days</span>
+        ${overdue.length ? `<button type="button" class="horizon-overdue ${taskDay === 'overdue' ? 'active' : ''}" data-action="task-day" data-day="overdue" aria-pressed="${taskDay === 'overdue'}">${icon('flame', 'ic-xs')} ${overdue.length} overdue</button>` : ''}
+      </div>
+    </div>
+    <div class="horizon-days" role="group" aria-label="Filter to-dos by day">${horizonDays}</div>
+  </section>`;
+  const dayLabel = taskDay === 'overdue' ? 'overdue tasks' : taskDay ? fmtDate(taskDay, { weekday: 'long', month: 'short', day: 'numeric' }) : '';
 
   return `<div class="view-wrap todos-view">
     ${pageHead('Clear head, open space', 'To-dos', 'Get it out of your head. Type it the way you would say it, and it files itself.',
@@ -269,10 +352,13 @@ export function renderTodos(state, ui) {
         </form>
         <div class="qc-hints"><span>${icon('calendar', 'ic-xs')} today, tomorrow, Friday, Dec 28</span><span>${icon('clock', 'ic-xs')} at 5pm</span><span>${icon('leaf', 'ic-xs')} #study #gym #health</span><span>${icon('flame', 'ic-xs')} !high</span></div>
 
+        ${horizonHtml}
+
         <section class="card tasks-card">
           <div class="filter-row" role="tablist" aria-label="Filter to-dos">
-            ${filters.map((f) => `<button class="filter-chip ${filter === f.id ? 'active' : ''}" data-action="task-filter" data-filter="${f.id}">${f.label}<span>${f.count}</span></button>`).join('')}
+            ${filters.map((f) => `<button class="filter-chip ${!taskDay && filter === f.id ? 'active' : ''}" data-action="task-filter" data-filter="${f.id}">${f.label}<span>${f.count}</span></button>`).join('')}
           </div>
+          ${taskDay ? `<div class="task-day-banner"><span>${icon('calendar', 'ic-xs')} Showing <strong>${esc(dayLabel)}</strong></span><button type="button" class="text-btn" data-action="task-day-clear">${icon('close', 'ic-xs')} Show all days</button></div>` : ''}
           ${listHtml || emptyState('todo', 'A clear page', 'Nothing here yet. Capture one small thing above and let it be enough.', 'Quick add a to-do', 'open-quick-add')}
         </section>
       </div>
@@ -312,6 +398,7 @@ function deadlineText(goal) {
 function goalCard(goal, currency) {
   const area = GOAL_AREAS[goal.category] || GOAL_AREAS.personal;
   const percent = pct(goal.current, goal.target);
+  const trailPct = goal.completed ? 100 : Math.max(0, Math.min(100, Number(percent) || 0));
   const unit = goal.category === 'money' ? '' : ` ${goal.unit || ''}`;
   const currentLabel = goal.category === 'money' ? fmtMoneyShort(goal.current, currency) : fmtNum(goal.current, 1);
   const targetLabel = goal.category === 'money' ? fmtMoneyShort(goal.target, currency) : fmtNum(goal.target, 1);
@@ -320,7 +407,13 @@ function goalCard(goal, currency) {
     <h3>${esc(goal.title)}</h3>
     ${goal.why ? `<p class="goal-why">${esc(goal.why)}</p>` : ''}
     <div class="goal-progress-row"><span class="goal-current serif">${currentLabel}</span><span class="goal-target">of ${targetLabel}${unit}</span><span class="goal-remain">${goal.completed ? 'what a lovely thing' : `${percent}% there`}</span></div>
-    <div class="progress-bar lg"><span style="width:${percent}%"></span></div>
+    <div class="goal-trail ${goal.completed ? 'is-complete' : ''}" role="img" aria-label="${goal.completed ? 'Goal complete' : `${trailPct}% of the way to ${esc(goal.title)}`}">
+      <div class="gt-track">
+        <span class="gt-fill" style="width:${trailPct}%"></span>
+        ${[25, 50, 75, 100].map((m) => `<span class="gt-node ${trailPct >= m ? 'on' : ''} ${m === 100 ? 'end' : ''}" style="left:${m}%">${m === 100 && (goal.completed || trailPct >= 100) ? icon('flower', 'ic-xs') : ''}</span>`).join('')}
+        ${goal.completed ? '' : `<span class="gt-walker" style="left:${trailPct}%">${icon('leaf', 'ic-xs')}</span>`}
+      </div>
+    </div>
     <div class="goal-foot">
       <span class="goal-deadline">${icon('calendar', 'ic-xs')} ${esc(deadlineText(goal))}</span>
       <div class="goal-actions">
@@ -335,16 +428,27 @@ export function renderGoals(state, ui) {
   const goals = state.goals || [];
   const active = goals.filter((g) => !g.completed);
   const complete = goals.filter((g) => g.completed);
-  const avg = active.length ? Math.round(active.reduce((n, g) => n + pct(Math.min(g.current, g.target), g.target), 0) / active.length) : 0;
+  const avg = goals.length ? Math.round(goals.reduce((n, g) => n + (g.completed ? 100 : pct(Math.min(g.current, g.target), g.target)), 0) / goals.length) : 0;
+  const goalC = 2 * Math.PI * 44;
+  const goalOff = goalC * (1 - Math.max(0, Math.min(100, avg)) / 100);
   return `<div class="view-wrap goals-view">
     ${pageHead('What you are growing toward', 'Goals', 'Big things, broken into gentle progress. Update them a little at a time.',
       `<button class="btn btn-primary btn-sm" data-action="add-goal">${icon('plus', 'ic-sm')} New goal</button>`)}
     <section class="goals-summary card">
       <div class="goals-quote"><span class="eyebrow">A thought for the season</span><p class="serif italic">“Small steps, kept gently, become the direction of a life.”</p></div>
-      <div class="goals-summary-stats">
-        <div><strong>${active.length}</strong><span>in progress</span></div>
-        <div><strong>${complete.length}</strong><span>completed</span></div>
-        <div class="goals-avg"><strong>${avg}%</strong><span>average progress</span></div>
+      <div class="goals-summary-visual">
+        <div class="goals-compass" role="img" aria-label="Average goal progress: ${avg} percent">
+          <svg viewBox="0 0 104 104" aria-hidden="true">
+            <defs><linearGradient id="goalGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="gc-stop-a"/><stop offset="1" class="gc-stop-b"/></linearGradient></defs>
+            <circle class="gc-track" cx="52" cy="52" r="44" />
+            <circle class="gc-fill" cx="52" cy="52" r="44" stroke-dasharray="${goalC.toFixed(1)}" stroke-dashoffset="${goalOff.toFixed(1)}" transform="rotate(-90 52 52)" />
+          </svg>
+          <div class="gc-center"><strong>${avg}<small>%</small></strong><span>average</span></div>
+        </div>
+        <div class="goals-summary-stats">
+          <div><strong>${active.length}</strong><span>in progress</span></div>
+          <div><strong>${complete.length}</strong><span>completed</span></div>
+        </div>
       </div>
     </section>
     ${goals.length === 0 ? emptyState('target', 'What would make this year feel good?', 'Add a goal you care about. You can always change the number or the pace later.', 'Create a goal', 'add-goal') : `

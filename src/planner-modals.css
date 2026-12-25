@@ -131,10 +131,6 @@
 .trophy-card div span { font-size: 10px; color: var(--ink-3); line-height: 1.35; }
 .trophy-card.locked { opacity: .55; background: transparent; }
 .trophy-card.locked .trophy-ico { background: var(--surface-3); color: var(--ink-3); }
-.reset-steps { display: flex; gap: 5px; margin-bottom: 16px; }
-.reset-steps span { height: 4px; flex: 1; border-radius: 99px; background: var(--surface-3); transition: background .25s; }
-.reset-steps span.active { background: var(--accent); }
-.reset-steps span.done { background: color-mix(in srgb, var(--accent) 45%, var(--surface-3)); }
 .reset-modal textarea.modal-input { font-family: var(--font-serif); font-size: 18px; line-height: 1.55; resize: vertical; min-height: 130px; background: var(--surface-2); }
 .reset-modal textarea.modal-input:focus { border-color: var(--accent); background: var(--surface); box-shadow: 0 0 0 3px var(--accent-soft); outline: none; }
 .confirm-modal { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding: 4px 2px 0; }

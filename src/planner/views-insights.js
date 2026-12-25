@@ -1,7 +1,7 @@
 // Meadow Planner — Insights view: a calm weekly look at habits, focus,
 // movement, mood, reading and money.
 import {
-  icon, esc, fmtDate, fmtMoney, fmtNum, pct, weekKeys, habitDone, habitStreak, habitWeekCount, getLevelInfo
+  icon, esc, fmtDate, fmtMoney, fmtNum, pct, weekKeys, habitDone, habitStreak, habitWeekCount, getLevelInfo, dateKey
 } from './core.js';
 import { pageHead, moodFace, moodMeta } from './views-core.js';
 import {
@@ -18,6 +18,67 @@ export function renderInsights(state, ui) {
   const keys = weekKeys(now);
   const today = s.today;
   const dayInitials = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+  const taskDoneDay = (t) => {
+    if (!t || !t.done) return null;
+    const raw = t.completedAt;
+    const stamp = typeof raw === 'number' ? raw : (typeof raw === 'string' ? Date.parse(raw) : NaN);
+    if (Number.isFinite(stamp)) return dateKey(new Date(stamp));
+    return t.due || null;
+  };
+  const tendedDays = s.elapsedKeys.filter((k) => (
+    (state.habits || []).some((h) => habitDone(h, k))
+    || (state.studySessions || []).some((x) => x.date === k && (Number(x.minutes) || 0) > 0)
+    || (state.workouts || []).some((w) => w.date === k)
+    || (state.journal || []).some((j) => j.date === k)
+    || Number((state.booksPagesLog || {})[k]) > 0
+    || (state.tasks || []).some((t) => taskDoneDay(t) === k)
+  )).length;
+  const clampPct = (v) => Math.max(0, Math.min(100, Math.round(Number(v) || 0)));
+  const balanceDims = [
+    { key: 'habits', label: 'Rituals', short: 'Rituals', tone: 'sage', value: s.habitsCount ? clampPct(s.habitPct) : 0 },
+    { key: 'move', label: 'Movement', short: 'Movement', tone: 'blue', value: clampPct(pct(s.workoutCount, s.workoutGoal)) },
+    { key: 'focus', label: 'Focus', short: 'Focus', tone: 'gold', value: clampPct(pct(s.studyMin, s.studyGoal)) },
+    { key: 'mood', label: 'Mood', short: 'Mood', tone: 'lav', value: s.moodCheckins ? clampPct((s.moodAvg / 5) * 100) : 0 },
+    { key: 'days', label: 'Days tended', short: 'Days', tone: 'accent', value: clampPct(s.elapsedKeys.length ? pct(tendedDays, s.elapsedKeys.length) : 0) }
+  ];
+  const balanceAvg = Math.round(balanceDims.reduce((n, d) => n + d.value, 0) / balanceDims.length);
+  const radarPoint = (radius, index) => {
+    const angle = ((-90 + (360 / 5) * index) * Math.PI) / 180;
+    return [140 + Math.cos(angle) * radius, 140 + Math.sin(angle) * radius];
+  };
+  const radarShape = (getRadius) => balanceDims.map((d, i) => {
+    const [x, y] = radarPoint(getRadius(d, i), i);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(' ');
+  const balanceRings = [0.34, 0.67, 1].map((scale) => `<polygon class="balance-grid ${scale === 1 ? 'outer' : ''}" points="${radarShape(() => 100 * scale)}" />`).join('');
+  const balanceSpokes = balanceDims.map((d, i) => {
+    const [x, y] = radarPoint(100, i);
+    return `<line class="balance-spoke" x1="140" y1="140" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" />`;
+  }).join('');
+  const balanceShapePoints = radarShape((d) => 100 * (d.value / 100));
+  const balanceDots = balanceDims.map((d, i) => {
+    const [x, y] = radarPoint(100 * (d.value / 100), i);
+    return `<circle class="balance-dot tone-${d.tone}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4.3" />`;
+  }).join('');
+  const balanceLabel = `Week balance star: ${balanceDims.map((d) => `${d.label} ${d.value} percent`).join(', ')}. Average ${balanceAvg} percent.`;
+  const balanceCard = `<div class="balance-card ${balanceAvg ? '' : 'is-empty'}" role="img" aria-label="${esc(balanceLabel)}">
+    <div class="balance-head">
+      <span class="eyebrow">${icon('sparkle', 'ic-xs')} Week balance</span>
+      <span class="balance-score"><strong>${balanceAvg}%</strong><small>in rhythm</small></span>
+    </div>
+    <div class="balance-radar">
+      <svg class="balance-svg" viewBox="0 0 280 280" aria-hidden="true">
+        <circle class="balance-halo" cx="140" cy="140" r="116" />
+        ${balanceRings}
+        ${balanceSpokes}
+        <polygon class="balance-shape" points="${balanceShapePoints}" />
+        ${balanceDots}
+        <circle class="balance-core" cx="140" cy="140" r="3.5" />
+      </svg>
+    </div>
+    <div class="balance-legend">${balanceDims.map((d) => `<span class="bl-item tone-${d.tone}"><i></i>${esc(d.short)}<strong>${d.value}%</strong></span>`).join('')}</div>
+  </div>`;
 
   const stats = [
     { cls: 'accent', icon: 'todo', label: 'To-dos done', value: fmtNum(s.tasksDone), sub: 'finished this week' },
@@ -102,9 +163,12 @@ export function renderInsights(state, ui) {
         <p>Every number here is yours. Keep what helps, and let the rest be information, not a verdict.</p>
       </div>
       <div class="insights-hero-side">
-        <span class="stat-chip">${icon('flame', 'ic-xs')} ${s.streak}-day streak</span>
-        <span class="stat-chip">${icon('habits', 'ic-xs')} ${s.habitTicks} ritual check-in${s.habitTicks === 1 ? '' : 's'}</span>
-        <span class="stat-chip">${icon('sparkle', 'ic-xs')} Level ${level.number}</span>
+        ${balanceCard}
+        <div class="insights-hero-chips">
+          <span class="stat-chip">${icon('flame', 'ic-xs')} ${s.streak}-day streak</span>
+          <span class="stat-chip">${icon('habits', 'ic-xs')} ${s.habitTicks} ritual check-in${s.habitTicks === 1 ? '' : 's'}</span>
+          <span class="stat-chip">${icon('sparkle', 'ic-xs')} Level ${level.number}</span>
+        </div>
       </div>
     </section>
 

@@ -94,6 +94,7 @@ export function renderWeb(state, ui) {
   const catsUsed = Object.values(counts).filter((n) => n > 0).length;
 
   const sorted = sortWebLinks(links);
+  const pinnedLinks = sorted.filter((l) => l.pinned);
   const inCategory = sorted.filter((l) => filter === 'all' || webCategoryOf(l) === filter);
   const matches = (l) => !q || webSearchText(l).includes(q);
   const cards = inCategory.map((l) => cardHtml(l, !matches(l))).join('');
@@ -144,6 +145,25 @@ export function renderWeb(state, ui) {
     ${heroArtHtml()}
   </section>`;
 
+  const launchpad = total && pinnedLinks.length ? `<section class="card web-launchpad" aria-label="Pinned quick launch">
+    <div class="web-launch-head">
+      <div><span class="eyebrow">${icon('pin', 'ic-xs')} Pinned launchpad</span><strong>Your everyday sites, one click away</strong></div>
+      <span class="web-launch-count">${pinnedLinks.length} pinned</span>
+    </div>
+    <div class="web-launch-row">
+      ${pinnedLinks.map((l) => {
+        const cat = categoryOf(l);
+        const host = webHost(l.url);
+        const name = l.name || host || 'Website';
+        return `<a class="launch-tile" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer" style="--web:${esc(l.color || cat.color)}" aria-label="Open ${esc(name)} in a new tab" title="${esc(name)}${host ? ` · ${esc(host)}` : ''}">
+          <span class="launch-mark" aria-hidden="true">${esc(webMonogram(name))}<i class="launch-badge">${icon(cat.icon, 'ic-xs')}</i></span>
+          <span class="launch-copy"><strong>${esc(name)}</strong><small>${esc(host || 'Saved link')}</small></span>
+          <span class="launch-go" aria-hidden="true">${icon('arrowUpRight', 'ic-xs')}</span>
+        </a>`;
+      }).join('')}
+    </div>
+  </section>` : '';
+
   const addBtn = `<button class="btn btn-primary btn-sm" data-action="web-add">${icon('plus', 'ic-sm')} Add website</button>`;
 
   let body = '';
@@ -183,6 +203,7 @@ export function renderWeb(state, ui) {
   return `<div class="view-wrap web-view">
     ${pageHead('For school, notes and everything online', 'Web', 'A quiet home for the websites you open all the time. Save a link once, then open it in a new tab from a card that matches the rest of Meadow.', addBtn)}
     ${hero}
+    ${launchpad}
     ${body}
   </div>`;
 }

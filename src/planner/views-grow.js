@@ -1,6 +1,6 @@
 // Meadow Planner — Habits & wellness, Gym and Study views.
 import {
-  icon, esc, todayKey, weekKeys, parseDateKey, addDays, dateKey, fmtDate, relativeDay, timeLabel,
+  icon, esc, todayKey, weekKeys, parseDateKey, addDays, dateKey, startOfWeek, fmtDate, relativeDay, timeLabel,
   pct, fmtNum, fmtMoney, round, kgToDisplay, weightText, kgToDisplay as k2d, weekWorkouts, workoutVolume,
   workoutSetCount, formatExercise, personalRecords, lastNWeeksWorkouts, weekStudyMinutes, buildWeekBarData,
   dueFlashcards, STUDY_SUBJECTS, HABIT_COLORS, WORKOUT_TYPES, CATEGORY_META, habitDone, habitStreak, habitWeekCount,
@@ -20,9 +20,10 @@ export function renderHabits(state, ui) {
   const streak = computeStreak(state);
   const freeDays = state.freeDays || 0;
   const activeCount = Number(state.activeDayCount) || 0;
+  const cycleFull = activeCount > 0 && activeCount % 7 === 0;
   const intoCycle = activeCount === 0 ? 0 : (activeCount % 7 === 0 ? 7 : activeCount % 7);
-  const toNext = 7 - (activeCount % 7 === 0 && activeCount > 0 ? 7 : activeCount % 7);
-  const nextTokenIn = activeCount % 7 === 0 && activeCount > 0 ? 7 : 7 - (activeCount % 7);
+  const nextTokenIn = cycleFull ? 0 : 7 - (activeCount % 7);
+  const cycleDoneCopy = 'All 7 active days complete — a day off earned.';
   const water = state.wellness?.water?.[today] || 0;
   const sleep = Number(state.wellness?.sleep?.[today] ?? 0);
   const breaths = state.wellness?.breathing?.[today] || 0;
@@ -62,6 +63,24 @@ export function renderHabits(state, ui) {
     return `<button class="glass-btn ${i < water ? 'filled' : ''}" data-action="water-set" data-count="${i + 1}" aria-label="Glass ${i + 1} of ${waterGoal}: ${targetText}" title="${targetText}">${icon('droplet', 'ic-sm')}</button>`;
   }).join('');
 
+  const orbitDots = Array.from({ length: 7 }, (_, i) => {
+    const angle = ((-90 + (360 / 7) * i) * Math.PI) / 180;
+    const x = (66 + Math.cos(angle) * 54).toFixed(1);
+    const y = (66 + Math.sin(angle) * 54).toFixed(1);
+    const on = i < intoCycle;
+    const next = !on && i === intoCycle;
+    return `<circle class="orbit-dot ${on ? 'on' : ''} ${next ? 'next' : ''}" cx="${x}" cy="${y}" r="4.6" />`;
+  }).join('');
+  const orbitLabel = `${streak ? `${streak}-day streak.` : 'A fresh start.'} ${cycleFull ? cycleDoneCopy : `${intoCycle} of 7 active days toward your next day off.`}`;
+  const streakOrbit = `<div class="streak-orbit" role="img" aria-label="${esc(orbitLabel)}">
+    <span class="orbit-spark" aria-hidden="true"></span>
+    <svg class="orbit-svg" viewBox="0 0 132 132" aria-hidden="true">
+      <circle class="orbit-path" cx="66" cy="66" r="54" />
+      ${orbitDots}
+    </svg>
+    <div class="streak-flame">${icon('flame')}<strong>${streak}</strong><span>day streak</span></div>
+  </div>`;
+
   return `<div class="view-wrap habits-view">
     ${pageHead('Little things, kept', 'Habits & wellness', 'Come back to yourself a little each day. Miss a day? A saved day off has your back.',
       `<button class="btn btn-primary btn-sm" data-action="add-habit">${icon('plus', 'ic-sm')} New habit</button>`)}
@@ -73,11 +92,11 @@ export function renderHabits(state, ui) {
         <p>A missed day does not erase your progress. Every seven active days earns one day off, saved for the days life gets full.</p>
         <div class="streak-progress">
           <div class="progress-bar w-48"><span style="width:${Math.round((intoCycle / 7) * 100)}%"></span></div>
-          <span>${nextTokenIn} more active ${nextTokenIn === 1 ? 'day' : 'days'} to your next day off</span>
+          <span>${cycleFull ? cycleDoneCopy : `${nextTokenIn} more active ${nextTokenIn === 1 ? 'day' : 'days'} to your next day off`}</span>
         </div>
       </div>
       <div class="streak-visual">
-        <div class="streak-flame">${icon('flame')}<strong>${streak}</strong><span>day streak</span></div>
+        ${streakOrbit}
         <div class="streak-tokens"><span class="token-pill">${icon('moon', 'ic-xs')} <strong>${freeDays}</strong> day${freeDays === 1 ? '' : 's'} off saved</span><small>${freeDays > 0 ? 'Auto-used if you miss a day.' : 'Earn one every 7 active days.'}</small></div>
       </div>
     </section>
@@ -184,6 +203,75 @@ export function renderGym(state, ui) {
     </article>`;
   }).join('');
 
+  const byDate = new Map();
+  for (const w of workouts) {
+    if (!byDate.has(w.date)) byDate.set(w.date, []);
+    byDate.get(w.date).push(w);
+  }
+  const MOSAIC_WEEKS = 12;
+  const mosaicStart = addDays(startOfWeek(now), -7 * (MOSAIC_WEEKS - 1));
+  const mosaicDays = Array.from({ length: MOSAIC_WEEKS * 7 }, (_, i) => {
+    const d = addDays(mosaicStart, i);
+    const key = dateKey(d);
+    const list = byDate.get(key) || [];
+    const vol = list.reduce((n, w) => n + workoutVolume(w), 0);
+    const mins = list.reduce((n, w) => n + (Number(w.durationMin) || 0), 0);
+    return { key, d, list, vol, mins, future: key > today, today: key === today };
+  });
+  const mosaicDetail = (d) => {
+    const dateLabel = fmtDate(d.key, { weekday: 'short', month: 'short', day: 'numeric' });
+    if (d.future) return `${dateLabel}: coming up`;
+    if (!d.list.length) return `${dateLabel}: rest day`;
+    return `${dateLabel}: ${d.list.length} workout${d.list.length === 1 ? '' : 's'}${d.vol ? ` · ${fmtNum(kgToDisplay(d.vol, unit))} ${unit} volume` : ''}${d.mins ? ` · ${d.mins} min` : ''}`;
+  };
+  const mosaicPicked = mosaicDays.find((d) => d.key === ui.gymMosaicDay) || null;
+  const mosaicMaxVol = Math.max(1, ...mosaicDays.map((d) => d.vol));
+  const mosaicCells = mosaicDays.map((d) => {
+    let level = 0;
+    if (!d.future && d.list.length) {
+      level = d.vol > 0 ? Math.max(1, Math.min(4, Math.ceil((d.vol / mosaicMaxVol) * 4))) : Math.max(1, Math.min(4, Math.ceil(d.mins / 25)));
+    }
+    const detail = mosaicDetail(d);
+    const picked = d.key === ui.gymMosaicDay;
+    const cls = `mosaic-cell l${level}${d.future ? ' future' : ''}${d.today ? ' is-today' : ''}${picked ? ' picked' : ''}`;
+    const attrs = `class="${cls}" title="${esc(detail)}"`;
+    if (!d.future && (d.list.length || d.today)) {
+      return `<button type="button" ${attrs} data-action="mosaic-day" data-day="${d.key}" aria-pressed="${picked}" aria-label="${esc(detail)}"></button>`;
+    }
+    return `<span ${attrs}></span>`;
+  }).join('');
+  const pickedDetail = mosaicPicked ? mosaicDetail(mosaicPicked) : '';
+  const mosaicMoved = mosaicDays.filter((d) => !d.future && d.list.length).length;
+  const mosaicWeeks = Array.from({ length: MOSAIC_WEEKS }, (_, w) => {
+    const days = mosaicDays.slice(w * 7, w * 7 + 7);
+    return { sessions: days.reduce((n, d) => n + d.list.length, 0), start: days[0].key };
+  });
+  const mosaicActiveWeeks = mosaicWeeks.filter((w) => w.sessions > 0).length;
+  const mosaicBest = [...mosaicWeeks].sort((a, b) => b.sessions - a.sessions)[0];
+  const mosaicCard = `<section class="card gym-mosaic-card">
+    <div class="card-head">
+      <div><div class="eyebrow">Last 12 weeks</div><h2>Movement mosaic</h2></div>
+      <span class="soft-count">${mosaicMoved} day${mosaicMoved === 1 ? '' : 's'} moved</span>
+    </div>
+    <div class="mosaic-layout">
+      <div class="mosaic-chart">
+        <div class="mosaic-dows" aria-hidden="true"><span>Mon</span><span></span><span>Wed</span><span></span><span>Fri</span><span></span><span>Sun</span></div>
+        <div class="mosaic-grid" role="group" aria-label="Movement mosaic for the last twelve weeks. ${mosaicMoved} active day${mosaicMoved === 1 ? '' : 's'} in ${mosaicActiveWeeks} of 12 weeks.">${mosaicCells}</div>
+      </div>
+      <div class="mosaic-side">
+        <div class="mosaic-stats">
+          <div><strong>${mosaicMoved}</strong><span>days moved</span></div>
+          <div><strong>${mosaicActiveWeeks}<small>/12</small></strong><span>weeks active</span></div>
+          <div><strong>${mosaicBest?.sessions || '—'}</strong><span>best week</span></div>
+        </div>
+        <div class="mosaic-legend" aria-hidden="true"><span>Rest</span><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i><span>Strong</span></div>
+        ${mosaicPicked
+          ? `<p class="mosaic-note mosaic-pick" aria-live="polite">${icon('sparkle', 'ic-xs')} <strong>${esc(pickedDetail)}</strong><span>Select again to clear.</span></p>`
+          : `<p class="mosaic-note">${icon('sparkle', 'ic-xs')} Each square is one day. Deeper sage means a bigger session, and the ring marks today. Hover or tap a coloured square for that day's numbers.</p>`}
+      </div>
+    </div>
+  </section>`;
+
   return `<div class="view-wrap gym-view">
     ${pageHead('Move well, rest well', 'Gym', 'Strength, runs, stretches — every kind of movement counts. Upload your workouts or log them here.',
       `<button class="btn btn-soft btn-sm" data-action="open-import">${icon('upload', 'ic-sm')} Upload workouts</button>
@@ -206,6 +294,8 @@ export function renderGym(state, ui) {
         <section class="card gym-mini"><span class="gym-mini-ico gold">${icon('flame')}</span><div><span class="eyebrow">Personal bests</span><strong>${prs.length || '—'}</strong><small>${prs[0] ? `top lift: ${fmtNum(round(kgToDisplay(prs[0].weight, unit), 1), 1)} ${unit} ${esc(prs[0].name)}` : 'log a weighted set to see yours'}</small></div></section>
       </div>
     </div>
+
+    ${mosaicCard}
 
     <div class="gym-chart-grid">
       <section class="card gym-chart-card">

@@ -50,7 +50,8 @@ const freshUi = () => ({
   view: 'today',
   moreOpen: false,
   calMode: 'month', calCursor: todayKey(), calSelected: todayKey(),
-  taskFilter: 'all',
+  taskFilter: 'all', taskDay: '',
+  gymMosaicDay: '',
   moneyMonth: todayKey().slice(0, 7),
   journalDraft: null, journalMoodPreset: null,
   breathRunning: false, breathInterval: null, breathStartAt: 0, breathEndAt: 0,
@@ -147,6 +148,17 @@ function scoreSelectedDay() {
   return /^\d{4}-\d{2}-\d{2}$/.test(k) && k <= today ? k : today;
 }
 
+function ensureGlideVisible() {
+  const track = appEl.querySelector('.cal-glide-track');
+  const picked = track && track.querySelector('.glide-day.selected');
+  if (!track || !picked || track.scrollWidth <= track.clientWidth + 1) return;
+  const g = picked.getBoundingClientRect(), t = track.getBoundingClientRect();
+  const pad = 8;
+  if (g.left >= t.left + pad && g.right <= t.right - pad) return;
+  const target = Math.max(0, Math.min(track.scrollWidth - track.clientWidth, track.scrollLeft + (g.left + g.width / 2) - (t.left + t.width / 2)));
+  track.scrollLeft = target;
+}
+
 function renderApp(opts = {}) {
   const preserveScroll = opts.preserveScroll && !opts.scrollTop;
   const y = window.scrollY;
@@ -158,6 +170,7 @@ function renderApp(opts = {}) {
   document.title = `${VIEW_TITLES[ui.view] || 'Today'} · ${APP_NAME}`;
   if (opts.scrollTop) window.scrollTo(0, 0);
   else if (preserveScroll) window.scrollTo(0, y);
+  if (ui.view === 'calendar') ensureGlideVisible();
   updateTimerDom();
   if (ui.focusRoomOpen) updateFocusRoomDom();
 }
@@ -624,8 +637,20 @@ function openSearchResult(kind, id) {
 
 function shiftCalendar(delta) {
   const cursor = parseDateKey(ui.calCursor || todayKey());
-  if ((ui.calMode || 'month') === 'month') ui.calCursor = dateKey(new Date(cursor.getFullYear(), cursor.getMonth() + delta, 1, 12));
-  else ui.calCursor = dateKey(addDays(cursor, delta * 7));
+  const selected = parseDateKey(ui.calSelected || dateKey(cursor));
+  if ((ui.calMode || 'month') === 'month') {
+    const next = new Date(cursor.getFullYear(), cursor.getMonth() + delta, 1, 12);
+    const lastDay = new Date(next.getFullYear(), next.getMonth() + 1, 0, 12).getDate();
+    ui.calCursor = dateKey(next);
+    ui.calSelected = dateKey(new Date(next.getFullYear(), next.getMonth(), Math.min(selected.getDate(), lastDay), 12));
+  } else {
+    const start = startOfWeek(cursor);
+    const inWeek = startOfWeek(selected).getTime() === start.getTime();
+    const offset = inWeek ? Math.round((selected.getTime() - start.getTime()) / 86400000) : (cursor.getDay() + 6) % 7;
+    const nextStart = addDays(start, delta * 7);
+    ui.calCursor = dateKey(addDays(cursor, delta * 7));
+    ui.calSelected = dateKey(addDays(nextStart, offset));
+  }
   renderApp({ preserveScroll: true });
 }
 
@@ -1577,7 +1602,32 @@ const actions = {
     dismissModal();
     removeWithUndo('tasks', d.id, 'To-do removed.', 'trash');
   },
-  'task-filter': (d) => { ui.taskFilter = d.filter || 'all'; renderApp({ preserveScroll: true }); },
+  'task-filter': (d) => {
+    const filter = d.filter || 'all';
+    ui.taskFilter = filter;
+    ui.taskDay = '';
+    renderApp({ preserveScroll: true });
+    const chip = [...document.querySelectorAll('.filter-chip')].find((x) => x.dataset.filter === filter);
+    if (chip) { try { chip.focus({ preventScroll: true }); } catch { /* noop */ } }
+  },
+  'task-day': (d, el) => {
+    const raw = String(d.day || '');
+    const day = raw === 'overdue' || /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : '';
+    if (!day) return;
+    const origin = el && el.closest ? el.closest('[data-action="task-day"]') : null;
+    const isOverdue = origin ? origin.classList.contains('horizon-overdue') : day === 'overdue';
+    ui.taskFilter = 'all';
+    ui.taskDay = ui.taskDay === day ? '' : day;
+    renderApp({ preserveScroll: true });
+    const target = document.querySelector(isOverdue ? '.horizon-overdue' : `.horizon-day[data-day="${day}"]`);
+    if (target) { try { target.focus({ preventScroll: true }); } catch { /* noop */ } }
+  },
+  'task-day-clear': () => {
+    ui.taskDay = '';
+    renderApp({ preserveScroll: true });
+    const target = document.querySelector('.horizon-day.today') || document.querySelector('.filter-chip.active');
+    if (target) { try { target.focus({ preventScroll: true }); } catch { /* noop */ } }
+  },
   'quick-mood': (d) => navigate('journal', { mood: Number(d.mood) }),
   'open-big3': () => openModal({ type: 'big3' }),
   'big3-toggle': (d) => {
@@ -1610,11 +1660,19 @@ const actions = {
     }
     renderApp({ preserveScroll: true });
   },
-  'cal-select': (d) => {
+  'cal-select': (d, el) => {
     if (!d.date) return;
+    const origin = el && el.closest ? el.closest('[data-action="cal-select"]') : null;
     ui.calSelected = d.date;
     if ((ui.calMode || 'month') === 'month' && String(ui.calCursor || '').slice(0, 7) !== d.date.slice(0, 7)) ui.calCursor = d.date;
     renderApp({ preserveScroll: true });
+    if (origin) {
+      const cls = origin.classList;
+      const selector = cls.contains('glide-day') ? `.glide-day[data-date="${d.date}"]` : cls.contains('wk-dayhead') ? `.wk-dayhead[data-date="${d.date}"]` : `.cal-cell[data-date="${d.date}"]`;
+      const target = document.querySelector(selector);
+      if (target) { try { target.focus({ preventScroll: true }); } catch { /* noop */ } }
+    }
+    ensureGlideVisible();
   },
   'cal-new-event': (d) => openModal({ type: 'event', payload: { defaults: { date: d.date || ui.calSelected || todayKey() } } }),
   'week-slot-new': (d, el, e) => {
@@ -1713,6 +1771,13 @@ const actions = {
     toast(`${n} workout${n === 1 ? '' : 's'} added to your log.`, 'gym');
   },
   'log-workout': () => openWorkoutModal(null),
+  'mosaic-day': (d) => {
+    if (!d.day) return;
+    ui.gymMosaicDay = ui.gymMosaicDay === d.day ? '' : d.day;
+    renderApp({ preserveScroll: true });
+    const cell = [...document.querySelectorAll('.mosaic-cell[data-day]')].find((x) => x.dataset.day === d.day);
+    if (cell) { try { cell.focus({ preventScroll: true }); } catch { /* noop */ } }
+  },
   'edit-workout': (d) => {
     const w = state.workouts.find((x) => x.id === d.id);
     if (w) openWorkoutModal(w);
@@ -3018,11 +3083,10 @@ document.addEventListener('keydown', (e) => {
     if (ui.modal) { closeModal(); return; }
     if (ui.moreOpen) { ui.moreOpen = false; renderApp({ preserveScroll: true }); return; }
   }
-  if (!ui.modal && (e.key === 'Enter' || e.key === ' ') && e.target?.matches?.('[data-action="cal-select"]')) {
+  if (!ui.modal && (e.key === 'Enter' || e.key === ' ') && e.target?.matches?.('.cal-cell[data-action="cal-select"]')) {
     e.preventDefault();
     const date = e.target.dataset.date;
-    actions['cal-select']({ date });
-    requestAnimationFrame(() => document.querySelector(`.cal-cell[data-date="${date}"]`)?.focus());
+    actions['cal-select']({ date }, e.target);
     return;
   }
   if (!ui.modal) return;
