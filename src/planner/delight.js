@@ -1,7 +1,7 @@
 // Meadow Planner — living visual details: daypart, live clock, day dial,
-// garden scene, year ring, pointer-aware cards and the petal celebration.
+// garden scene, pointer-aware cards and the petal celebration.
 // Pure helpers work in Node; DOM helpers check for document.
-import { icon, esc, CATEGORY_META, TASK_CATEGORIES } from './core.js';
+import { icon, esc, greeting, CATEGORY_META, TASK_CATEGORIES } from './core.js';
 
 let confettiRaf = 0;
 
@@ -109,6 +109,7 @@ export function liveDetailState(now = new Date()) {
     daypart,
     clock: clockText(now),
     dateText,
+    greeting: greeting(now),
     angle: ((mins / 1440) * 360).toFixed(1),
     title: `${daypart.label} · ${dateText}`
   };
@@ -130,6 +131,8 @@ export function refreshLiveDetails(now = new Date()) {
   setText('[data-clock-label]', daypart.label);
   setText('[data-clock-date]', live.dateText);
   setText('[data-daypart-chip-label]', daypart.label);
+  setText('[data-hero-date]', live.dateText);
+  setText('[data-hero-greeting]', live.greeting);
   document.querySelectorAll('[data-daypart-orb]').forEach((el) => setIcon(el, daypart.icon, 'ic-sm'));
   document.querySelectorAll('[data-daypart-chip-icon]').forEach((el) => setIcon(el, daypart.icon, 'ic-xs'));
   document.querySelectorAll('[data-day-dial-glyph]').forEach((el) => {

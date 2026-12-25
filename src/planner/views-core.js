@@ -502,10 +502,10 @@ export function renderToday(state, ui) {
         <div class="hero-aura" aria-hidden="true"><span class="aura-blob b1"></span><span class="aura-blob b2"></span><span class="aura-blob b3"></span><span class="aura-star s1"></span><span class="aura-star s2"></span><span class="aura-star s3"></span><span class="aura-star s4"></span><span class="aura-star s5"></span></div>
         <div class="hero-copy">
           <div class="hero-eyebrow-row">
-            <div class="eyebrow">${esc(fmtLongDate(today))}</div>
+            <div class="eyebrow" data-hero-date>${esc(fmtLongDate(today))}</div>
             <span class="daypart-chip"><span class="daypart-chip-ico" data-daypart-chip-icon data-icon="${daypart.icon}" aria-hidden="true">${icon(daypart.icon, 'ic-xs')}</span> <span data-daypart-chip-label>${esc(daypart.label)}</span></span>
           </div>
-          <h1>${esc(greeting(now))}, <em>${nameHtml}</em>.</h1>
+          <h1><span data-hero-greeting>${esc(greeting(now))}</span>, <em>${nameHtml}</em>.</h1>
           <p class="hero-lead">A little progress is still progress. Here is the shape of your day — take what helps and leave the rest.</p>
           <div class="hero-actions">
             <button class="btn btn-primary" data-action="go-focus">${icon('play', 'ic-sm')} Start focusing</button>
