@@ -183,7 +183,7 @@ export function renderShell(state, ui, contentHtml = '') {
 
   const moreSheet = ui.moreOpen ? `
     <div class="sheet-backdrop" data-action="close-more"></div>
-    <div class="more-sheet" role="dialog" aria-label="More sections">
+    <div class="more-sheet" role="dialog" aria-modal="true" aria-label="More sections">
       <div class="sheet-handle"></div>
       <div class="sheet-head"><h3>More of your space</h3><button class="icon-btn" data-action="close-more" aria-label="Close">${icon('close')}</button></div>
       <div class="more-grid">
@@ -242,8 +242,8 @@ export function renderShell(state, ui, contentHtml = '') {
     </div>
 
     <nav class="mobile-nav" aria-label="Mobile navigation">
-      ${mobileTabs.map((t) => `<button class="mobile-tab ${view === t.view ? 'active' : ''}" data-action="nav" data-view="${t.view}">${icon(t.icon)}<span>${t.label}</span></button>`).join('')}
-      <button class="mobile-tab ${moreActive ? 'active' : ''}" data-action="open-more">${icon('more')}<span>More</span></button>
+      ${mobileTabs.map((t) => `<button class="mobile-tab ${view === t.view ? 'active' : ''}" data-action="nav" data-view="${t.view}" ${view === t.view ? 'aria-current="page"' : ''}>${icon(t.icon)}<span>${t.label}</span></button>`).join('')}
+      <button class="mobile-tab ${moreActive ? 'active' : ''}" data-action="open-more" aria-haspopup="dialog" aria-expanded="${ui.moreOpen ? 'true' : 'false'}" ${moreActive ? 'aria-current="page"' : ''}>${icon('more')}<span>More</span></button>
     </nav>
     ${moreSheet}
   `;

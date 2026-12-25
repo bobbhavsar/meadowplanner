@@ -219,7 +219,8 @@ export function launchPetals(opts = {}) {
   if (confettiRaf) cancelAnimationFrame(confettiRaf);
   confettiRaf = 0;
   const dpr = window.devicePixelRatio || 1;
-  const W = window.innerWidth, H = window.innerHeight;
+  // clientWidth leaves out the scroll bar, so the canvas never causes a sideways scroll.
+  const W = document.documentElement.clientWidth || window.innerWidth, H = window.innerHeight || document.documentElement.clientHeight;
   canvas.width = W * dpr; canvas.height = H * dpr;
   canvas.style.width = `${W}px`; canvas.style.height = `${H}px`;
   ctx.scale(dpr, dpr);

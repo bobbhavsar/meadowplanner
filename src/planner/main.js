@@ -212,7 +212,10 @@ function navigate(view, opts = {}) {
 function openModal(config) {
   if (config.type === 'book') { ui.bookPdfDraft = null; ui.bookPdfRemove = false; }
   if (config.type === 'deck') { ui.deckImportOpen = false; ui.deckImportText = ''; }
-  if (!ui.modal && document.activeElement && document.activeElement !== document.body) ui.modalTrigger = document.activeElement;
+  if (!ui.modal) {
+    if (config && config.trigger) ui.modalTrigger = config.trigger;
+    else if (document.activeElement && document.activeElement !== document.body) ui.modalTrigger = document.activeElement;
+  }
   ui.modal = config;
   renderModal();
   const focusTarget = modalRoot.querySelector('[data-autofocus], .modal-card input:not([type="hidden"]):not([type="file"]):not([type="radio"]):not([type="checkbox"]), .modal-card textarea, .modal-card select, .modal-card .review-card, .modal-card .import-dropzone');
@@ -1609,16 +1612,45 @@ function handleMusicChange(snapshot) {
   }
 }
 
+function focusWhenReady(el) {
+  if (!el) return;
+  setTimeout(() => {
+    if (!document.contains(el)) return;
+    try { el.focus({ preventScroll: true }); } catch { /* noop */ }
+  }, 30);
+}
+function moreSheetButton() {
+  return document.querySelector('.mobile-tab[data-action="open-more"]') || null;
+}
+/* One close path for the mobile More sheet. Returns the fresh More tab button after the re-render. */
+function closeMoreSheet(opts = {}) {
+  if (!ui.moreOpen) return moreSheetButton();
+  ui.moreOpen = false;
+  renderApp({ preserveScroll: true });
+  const moreBtn = moreSheetButton();
+  if (opts.restoreFocus) focusWhenReady(moreBtn);
+  return moreBtn;
+}
+/* Opens a dialog from the More sheet and closes the sheet first, so the dialog is not left over an open sheet. */
+function openFromMoreSheet(config) {
+  if (!ui.moreOpen) { openModal(config); return; }
+  const moreBtn = closeMoreSheet();
+  openModal({ ...config, trigger: moreBtn });
+}
+
 const actions = {
   nav: (d) => navigate(d.view),
   'close-modal': () => closeModal(),
-  'open-more': () => { ui.moreOpen = true; renderApp({ preserveScroll: true }); },
-  'close-more': () => { ui.moreOpen = false; renderApp({ preserveScroll: true }); },
+  'open-more': () => {
+    ui.moreOpen = true;
+    renderApp({ preserveScroll: true });
+    focusWhenReady(document.querySelector('.more-sheet .more-item'));
+  },
+  'close-more': () => { closeMoreSheet({ restoreFocus: true }); },
   'open-quick-add': () => openModal({ type: 'quickadd' }),
   'open-search': () => {
     ui.searchQuery = '';
-    if (ui.moreOpen) { ui.moreOpen = false; renderApp({ preserveScroll: true }); }
-    openModal({ type: 'search' });
+    openFromMoreSheet({ type: 'search' });
   },
   'search-open': (d) => openSearchResult(d.kind, d.id),
   'search-add-task': () => {
@@ -1655,8 +1687,8 @@ const actions = {
     commitLocal(); renderApp({ preserveScroll: true });
     toast(`Theme changed to ${next.name}.`, 'palette');
   },
-  'open-trophies': () => openModal({ type: 'trophies' }),
-  'open-reset': () => { ui.resetDraft = { step: 0, wentWell: '', canWait: '', next: '' }; openModal({ type: 'reset' }); },
+  'open-trophies': () => openFromMoreSheet({ type: 'trophies' }),
+  'open-reset': () => { ui.resetDraft = { step: 0, wentWell: '', canWait: '', next: '' }; openFromMoreSheet({ type: 'reset' }); },
   'go-focus': () => navigate('study'),
   'start-fresh-prompt': () => confirmStartFresh(),
   'confirm-ok': () => {
@@ -2482,7 +2514,8 @@ const actions = {
     } catch { toast('Could not copy automatically in this browser.', 'info'); }
   },
   'install-app': async () => {
-    if (pwaState.standalone || isStandaloneMode()) { ui.installStandalone = true; openModal({ type: 'install-help' }); return; }
+    const moreTrigger = ui.moreOpen ? closeMoreSheet() : null;
+    if (pwaState.standalone || isStandaloneMode()) { ui.installStandalone = true; openModal({ type: 'install-help', trigger: moreTrigger }); return; }
     if (pwaState.prompt) {
       const prompt = pwaState.prompt;
       pwaState.prompt = null; pwaState.ready = false; ui.installReady = false;
@@ -2492,10 +2525,10 @@ const actions = {
         renderApp({ preserveScroll: true });
         if (choice && choice.outcome === 'accepted') { toast('Installing Meadow. Look for it on your home screen or in your apps.', 'download'); return; }
         toast('No problem — you can install any time from Settings.', 'leaf');
-      } catch (err) { console.error('Install prompt error', err); openModal({ type: 'install-help' }); }
+      } catch (err) { console.error('Install prompt error', err); openModal({ type: 'install-help', trigger: moreTrigger }); }
       return;
     }
-    openModal({ type: 'install-help' });
+    openModal({ type: 'install-help', trigger: moreTrigger });
   },
   'import-data': () => document.getElementById('backup-file-input')?.click(),
   'restore-sample': () => openModal({
@@ -3388,7 +3421,20 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') {
     if (ui.modal) { closeModal(); return; }
-    if (ui.moreOpen) { ui.moreOpen = false; renderApp({ preserveScroll: true }); return; }
+    if (ui.moreOpen) { closeMoreSheet({ restoreFocus: true }); return; }
+  }
+  if (!ui.modal && ui.moreOpen && e.key === 'Tab') {
+    const sheet = document.querySelector('.more-sheet');
+    if (sheet) {
+      const focusables = [...sheet.querySelectorAll('button:not([disabled]), [href]')].filter((el) => el.offsetParent !== null);
+      if (focusables.length) {
+        const first = focusables[0], last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey && (active === first || !sheet.contains(active))) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && (active === last || !sheet.contains(active))) { e.preventDefault(); first.focus(); }
+      }
+    }
+    return;
   }
   if (!ui.modal && (e.key === 'Enter' || e.key === ' ') && e.target?.matches?.('.cal-cell[data-action="cal-select"]')) {
     e.preventDefault();
@@ -3454,7 +3500,7 @@ function handleLaunchAction() {
     } catch { /* noop */ }
   };
   if (action === 'quick-add') { cleanUrl(); openModal({ type: 'quickadd' }); }
-  else if (action === 'focus') { cleanUrl(); navigate('study'); }
+  else if (action === 'focus') { cleanUrl(); navigate('study'); openFocusRoom(); }
   else if (action === 'jarvis') { cleanUrl(); if (jarvis) jarvis.open(); }
   else if (action === 'insights') { cleanUrl(); navigate('insights'); }
 }
@@ -3592,6 +3638,11 @@ window.addEventListener('appinstalled', () => {
 // Pause ambient focus sound while the tab is hidden and resume when it returns.
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) pauseSoundscapeForPage(); else resumeSoundscapeForPage();
+});
+
+// The More sheet only exists in the mobile layout; close it if the window grows.
+window.addEventListener('resize', () => {
+  if (ui.moreOpen && window.innerWidth > 1024) closeMoreSheet();
 });
 
 // A small debugging/testing hook that does not expose mutation helpers.
