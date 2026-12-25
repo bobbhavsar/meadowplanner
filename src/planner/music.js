@@ -425,6 +425,10 @@ let searchSeq = 0;
 let ytPlayer = null;
 let ytPanel = null;
 let ytHost = null;
+let ytMiniBar = null;
+let ytMiniBarSig = '';
+let ytMiniDismissed = false;
+let ytInlineShown = false;
 let ytTickTimer = 0;
 let ytApiPromise = null;
 let ytOverlayBound = false;
@@ -1498,22 +1502,125 @@ function youtubeSlotBox() {
   return { left: Math.round(rect.left), top: Math.round(rect.top), width: Math.round(rect.width), height: Math.round(rect.height) };
 }
 
-function dockYouTubePanel(panel) {
+const MINI_ICONS = {
+  play: '<path d="M8 5.5v13l10.5-6.5L8 5.5Z" fill="currentColor" stroke="none"/>',
+  pause: '<rect x="7" y="5" width="3.5" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="13.5" y="5" width="3.5" height="14" rx="1" fill="currentColor" stroke="none"/>',
+  prev: '<path d="M19 5.5v13L8.5 12 19 5.5Z" fill="currentColor" stroke="none"/><path d="M5 5.5v13"/>',
+  next: '<path d="M5 5.5v13L15.5 12 5 5.5Z" fill="currentColor" stroke="none"/><path d="M19 5.5v13"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  music: '<path d="M9 18V5.5l10-2v12.5"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>'
+};
+
+function miniIcon(name) {
+  return `<svg class="icon music-mini-bar-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${MINI_ICONS[name] || MINI_ICONS.music}</svg>`;
+}
+
+function miniEsc(value) {
+  return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function ensureYouTubeMiniBar() {
+  if (typeof document === 'undefined' || !document.body) return null;
+  if (ytMiniBar && document.body.contains(ytMiniBar)) return ytMiniBar;
+  ytMiniBar = document.getElementById('music-mini-bar');
+  if (!ytMiniBar) {
+    ytMiniBar = document.createElement('div');
+    ytMiniBar.id = 'music-mini-bar';
+    ytMiniBar.className = 'music-mini-bar';
+    ytMiniBar.setAttribute('role', 'region');
+    ytMiniBar.setAttribute('aria-label', 'Music player');
+    ytMiniBar.setAttribute('aria-hidden', 'true');
+    ytMiniBar.addEventListener('click', onYouTubeMiniBarClick);
+    document.body.appendChild(ytMiniBar);
+  }
+  return ytMiniBar;
+}
+
+function onYouTubeMiniBarClick(event) {
+  const btn = event.target && event.target.closest ? event.target.closest('[data-mini-action]') : null;
+  if (!btn) return;
+  const action = btn.getAttribute('data-mini-action');
+  if (action === 'toggle') {
+    musicToggle();
+  } else if (action === 'next') {
+    musicSkip(1);
+  } else if (action === 'prev') {
+    musicSkip(-1);
+  } else if (action === 'close') {
+    ytMiniDismissed = true;
+    updateYouTubeMiniBar();
+  }
+}
+
+/* Slim bar on other tabs: pause/play, skip in a playlist, and an X that hides the bar while music keeps playing. */
+function updateYouTubeMiniBar() {
+  if (typeof document === 'undefined' || !document.body) return;
+  const yt = snapshot.youtube;
+  const ytPb = snapshot.playback && snapshot.playback.source === 'youtube' ? snapshot.playback : null;
+  const show = !!(yt.active && yt.ready && ytPlayer && !ytInlineShown && !ytMiniDismissed);
+  if (!show && !ytMiniBar) return;
+  const bar = ensureYouTubeMiniBar();
+  if (!bar) return;
+  if (!show) {
+    bar.classList.remove('is-visible');
+    bar.setAttribute('aria-hidden', 'true');
+    ytMiniBarSig = '';
+    return;
+  }
+  const track = ytPb?.track || null;
+  const title = track?.title || (yt.kind === 'playlist' ? 'YouTube playlist' : 'YouTube video');
+  const artist = track?.artist || 'YouTube';
+  const playing = !!ytPb?.isPlaying;
+  const songs = yt.kind === 'playlist' && Number(yt.count) > 1;
+  const sub = `YouTube${songs ? ` · ${Math.max(0, Number(yt.index) || 0) + 1} of ${yt.count}` : ''}${playing ? '' : ' · paused'}`;
+  const sig = [playing ? 1 : 0, songs ? 1 : 0, yt.index, title, artist, sub, track?.image || ''].join('|');
+  if (sig !== ytMiniBarSig) {
+    ytMiniBarSig = sig;
+    const art = track?.image
+      ? `<img class="music-mini-bar-art" src="${miniEsc(track.image)}" alt="" loading="lazy">`
+      : `<span class="music-mini-bar-art music-mini-bar-art-ico">${miniIcon('music')}</span>`;
+    bar.innerHTML = `${art}
+      <span class="music-mini-bar-meta">
+        <strong class="music-mini-bar-title">${miniEsc(title)}</strong>
+        <span class="music-mini-bar-sub">${miniEsc(sub)}</span>
+      </span>
+      <span class="music-mini-bar-controls">
+        ${songs ? `<button type="button" class="music-mini-btn" data-mini-action="prev" aria-label="Previous video" title="Previous video">${miniIcon('prev')}</button>` : ''}
+        <button type="button" class="music-mini-btn music-mini-btn-main" data-mini-action="toggle" aria-label="${playing ? 'Pause' : 'Play'}" title="${playing ? 'Pause' : 'Play'}">${miniIcon(playing ? 'pause' : 'play')}</button>
+        ${songs ? `<button type="button" class="music-mini-btn" data-mini-action="next" aria-label="Next video" title="Next video">${miniIcon('next')}</button>` : ''}
+        <button type="button" class="music-mini-btn music-mini-btn-close" data-mini-action="close" aria-label="Hide the music bar. Music keeps playing." title="Hide the bar (music keeps playing)">${miniIcon('close')}</button>
+      </span>`;
+  }
+  bar.classList.add('is-visible');
+  bar.setAttribute('aria-hidden', 'false');
+}
+
+/* Sends the video off screen. The iframe stays in the page, so the audio keeps playing. */
+function backgroundYouTubePanel(panel) {
   if (!panel) return;
-  panel.classList.add('is-visible', 'is-docked');
-  // The dock uses CSS position; clear the inline room geometry.
+  const leftInline = ytInlineShown;
+  ytInlineShown = false;
+  panel.classList.add('is-visible', 'is-mini');
   panel.style.left = '';
   panel.style.top = '';
   panel.style.width = '';
   panel.style.height = '';
+  panel.setAttribute('aria-hidden', 'true');
+  if (leftInline) {
+    try {
+      const active = document.activeElement;
+      if (active && panel.contains(active) && typeof active.blur === 'function') active.blur();
+    } catch { /* focus stays where it is */ }
+  }
   setYouTubeFabOverlap(false);
 }
 
 /**
  * Picks where the single persistent YouTube player shows:
  * - over the slot in the Music room when the whole slot is on screen;
- * - otherwise in a small dock (other tabs, lid closed, dialog open or scrolled away).
- * The player never hides and never pauses on its own. Only Pause or Stop YouTube stops it.
+ * - off screen on other tabs, with the lid closed, a dialog open or the room scrolled away,
+ *   while a slim bar offers pause, skip and hide.
+ * The music never stops on its own. Only Pause or Stop YouTube ends it.
  */
 export function syncYouTubeOverlay() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -1522,27 +1629,28 @@ export function syncYouTubeOverlay() {
     window.addEventListener('resize', () => { if (snapshot.youtube.active) syncYouTubeOverlay(); });
     window.addEventListener('scroll', () => { if (snapshot.youtube.active) syncYouTubeOverlay(); }, { passive: true });
   }
+  const clearPanel = (panel) => {
+    if (!panel) return;
+    panel.classList.remove('is-visible', 'is-mini');
+    panel.style.left = '';
+    panel.style.top = '';
+    panel.style.width = '';
+    panel.style.height = '';
+    panel.removeAttribute('aria-hidden');
+  };
   if (!snapshot.youtube.active) {
-    if (ytPanel) {
-      ytPanel.classList.remove('is-visible', 'is-docked');
-      ytPanel.style.left = '';
-      ytPanel.style.top = '';
-      ytPanel.style.width = '';
-      ytPanel.style.height = '';
-    }
+    clearPanel(ytPanel);
+    ytInlineShown = false;
     setYouTubeFabOverlap(false);
+    updateYouTubeMiniBar();
     return;
   }
   const panel = ensureYouTubePanel();
   if (!panel || !ytPlayer) {
-    if (panel) {
-      panel.classList.remove('is-visible', 'is-docked');
-      panel.style.left = '';
-      panel.style.top = '';
-      panel.style.width = '';
-      panel.style.height = '';
-    }
+    clearPanel(panel);
+    ytInlineShown = false;
     setYouTubeFabOverlap(false);
+    updateYouTubeMiniBar();
     return;
   }
   let covered = false;
@@ -1551,14 +1659,21 @@ export function syncYouTubeOverlay() {
       || !!document.querySelector('.modal-overlay, .sheet-backdrop, .jarvis-layer.is-open');
   } catch { covered = false; }
   const box = covered ? null : youtubeSlotBox();
-  if (!box) { dockYouTubePanel(panel); return; }
-  panel.classList.remove('is-docked');
+  if (!box) {
+    backgroundYouTubePanel(panel);
+    updateYouTubeMiniBar();
+    return;
+  }
+  panel.classList.remove('is-mini');
+  panel.classList.add('is-visible');
+  panel.removeAttribute('aria-hidden');
+  ytInlineShown = true;
+  ytMiniDismissed = false;
   const moved = panel.style.left !== `${box.left}px` || panel.style.top !== `${box.top}px` || panel.style.width !== `${box.width}px` || panel.style.height !== `${box.height}px`;
   panel.style.left = `${box.left}px`;
   panel.style.top = `${box.top}px`;
   panel.style.width = `${box.width}px`;
   panel.style.height = `${box.height}px`;
-  panel.classList.add('is-visible');
   // Keep the floating Jarvis button out from under the in-room player.
   let overlap = false;
   const fab = document.querySelector('.jarvis-fab');
@@ -1567,6 +1682,7 @@ export function syncYouTubeOverlay() {
     overlap = fr.width > 0 && fr.height > 0 && !(fr.right <= box.left || fr.left >= box.left + box.width || fr.bottom <= box.top || fr.top >= box.top + box.height);
   }
   setYouTubeFabOverlap(overlap);
+  updateYouTubeMiniBar();
   if (moved && !ytSyncQueued) {
     ytSyncQueued = true;
     window.requestAnimationFrame(() => {
@@ -1646,18 +1762,22 @@ function resetYouTubeInternal() {
   ytErrorSkips = 0;
   destroyYouTubePlayer();
   if (ytPanel) {
-    ytPanel.classList.remove('is-visible', 'is-docked');
+    ytPanel.classList.remove('is-visible', 'is-mini');
     ytPanel.style.left = '';
     ytPanel.style.top = '';
     ytPanel.style.width = '';
     ytPanel.style.height = '';
+    ytPanel.removeAttribute('aria-hidden');
     ytPanel.innerHTML = '';
   }
   ytHost = null;
+  ytInlineShown = false;
+  ytMiniDismissed = false;
   setYouTubeFabOverlap(false);
   const wasActive = snapshot.youtube.active;
   snapshot.youtube = emptyYouTube();
   if (wasActive && snapshot.playback?.source === 'youtube') snapshot.playback = null;
+  updateYouTubeMiniBar();
   return wasActive;
 }
 

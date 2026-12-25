@@ -349,7 +349,7 @@ function youtubeCrateHtml(snapshot, ui, pb) {
         <span class="eyebrow">Play a different link</span>
         ${youtubeFormHtml(snapshot, ui)}
       </div>
-      <p class="music-tiny">${icon('info', 'ic-xs')} YouTube is free and may show ads and video. It keeps playing on other tabs and with the lid closed. Press pause or Stop YouTube to end it, or tell Jarvis “pause music”.</p>
+      <p class="music-tiny">${icon('info', 'ic-xs')} YouTube is free and may show ads and video. It keeps playing on other tabs and with the lid closed, and other tabs show a slim bar with pause, skip and a close (X) button. The X hides the bar only; press pause or Stop YouTube to end the music, or tell Jarvis “pause music”.</p>
     </div>`;
 }
 
