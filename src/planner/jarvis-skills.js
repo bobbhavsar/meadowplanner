@@ -1500,7 +1500,7 @@ export function handleLooseFallback(cleaned, lower, state, api) {
       const reading = page >= (Number(book.totalPages) || Infinity);
       api.perform((s) => {
         const b = s.books.find((x) => x.id === book.id);
-        if (b) { b.currentPage = page; b.status = reading ? 'finished' : 'reading'; b.startedAt = b.startedAt || today; if (reading) b.finishedAt = today; b.updatedAt = Date.now(); }
+        if (b) { b.currentPage = page; b.readingPos = null; b.status = reading ? 'finished' : 'reading'; b.startedAt = b.startedAt || today; if (reading) b.finishedAt = today; b.updatedAt = Date.now(); }
       }, { active: true, xp: 10, key: `book:${book.id}` });
       return editResult(reading ? `“${book.title}” is finished — page ${fmtNum(page)} of ${fmtNum(book.totalPages)}.` : `“${book.title}” is now at page ${fmtNum(page)} of ${fmtNum(book.totalPages)}.`);
     }
@@ -1531,7 +1531,7 @@ export function handleLooseFallback(cleaned, lower, state, api) {
       const finished = total > 0 && next >= total;
       api.perform((s) => {
         const b = s.books.find((x) => x.id === book.id);
-        if (b) { b.currentPage = next; b.status = finished ? 'finished' : 'reading'; b.startedAt = b.startedAt || today; if (finished) b.finishedAt = today; b.updatedAt = Date.now(); }
+        if (b) { b.currentPage = next; b.readingPos = null; b.status = finished ? 'finished' : 'reading'; b.startedAt = b.startedAt || today; if (finished) b.finishedAt = today; b.updatedAt = Date.now(); }
         s.booksPagesLog = s.booksPagesLog || {};
         s.booksPagesLog[today] = (Number(s.booksPagesLog[today]) || 0) + count;
       }, { active: true, xp: 10, key: `book:${book.id}:${today}` });

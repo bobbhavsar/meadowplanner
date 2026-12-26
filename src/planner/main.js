@@ -1010,6 +1010,37 @@ async function handleBookPdfUpload(file) {
   }
 }
 
+function normalizeReadingPos(raw, total) {
+  if (!raw || typeof raw !== 'object') return null;
+  const pageNum = Number(raw.page);
+  if (!Number.isFinite(pageNum)) return null;
+  const maxPage = Math.max(1, Number(total) || 1);
+  return {
+    page: clamp(Math.round(pageNum), 1, maxPage),
+    // frac can pass 1 by a little for a stop in the gap between two pages.
+    frac: clamp(Number(raw.frac) || 0, 0, 1.25),
+    zoom: clamp(Number(raw.zoom) || 1, 0.5, 5),
+    xfrac: clamp(Number(raw.xfrac) || 0, 0, 1)
+  };
+}
+
+/** Save the exact spot where the reader stopped, so the book opens there again. */
+function saveBookReadingPos(bookId, pos) {
+  const x = state.books.find((y) => y.id === bookId);
+  if (!x || x.status === 'finished') return;
+  const next = normalizeReadingPos(pos, x.totalPages);
+  if (!next) return;
+  const cur = x.readingPos;
+  if (cur
+    && Number(cur.page) === next.page
+    && Math.abs((Number(cur.frac) || 0) - next.frac) < 0.0005
+    && Math.abs((Number(cur.zoom) || 1) - next.zoom) < 0.0005
+    && Math.abs((Number(cur.xfrac) || 0) - next.xfrac) < 0.0005) return;
+  x.readingPos = next;
+  x.updatedAt = Date.now();
+  commitLocal();
+}
+
 function openBookForReading(bookId, atPage = null) {
   const book = state.books.find((x) => x.id === bookId);
   if (!book) return;
@@ -1027,8 +1058,17 @@ function openBookForReading(bookId, atPage = null) {
   const startProgress = jump || Number(book.currentPage) || 0;
   // A finished book opens from page 1 for a re-read and keeps its finished progress.
   const finished = book.status === 'finished';
-  const openAt = jump || (finished ? 1 : book.currentPage);
-  const readerBook = { ...book, currentPage: openAt };
+  // Resume exactly where reading stopped: the saved page, the place inside it
+  // and the zoom. A note jump or a finished re-read opens at the top of a page.
+  const savedPos = !finished && !jump ? normalizeReadingPos(book.readingPos, totalKnown) : null;
+  const openAt = jump || (finished ? 1 : (savedPos ? savedPos.page : clamp(Math.round(Number(book.currentPage) || 1), 1, totalKnown)));
+  const startPos = {
+    page: openAt,
+    frac: savedPos && savedPos.page === openAt ? savedPos.frac : 0,
+    zoom: savedPos && savedPos.page === openAt ? savedPos.zoom : 1,
+    xfrac: savedPos && savedPos.page === openAt ? savedPos.xfrac : 0
+  };
+  const readerBook = { ...book, currentPage: openAt, readingPos: startPos };
   // Jumping from a note does not count every page before it as read.
   let skipFirstPage = !!jump && !finished;
   openBookReader(readerBook, {
@@ -1040,7 +1080,7 @@ function openBookForReading(bookId, atPage = null) {
       if (changed) x.totalPages = total;
       if ((Number(x.currentPage) || 0) > total) { x.currentPage = total; changed = true; }
       if (x.status === 'reading' && (Number(x.currentPage) || 0) >= total) {
-        x.status = 'finished'; x.finishedAt = x.finishedAt || todayKey(); changed = true;
+        x.status = 'finished'; x.finishedAt = x.finishedAt || todayKey(); x.readingPos = null; changed = true;
       }
       if (changed) { x.updatedAt = Date.now(); commitLocal(); }
     },
@@ -1054,9 +1094,13 @@ function openBookForReading(bookId, atPage = null) {
       const next = Math.min(Number(x.totalPages) || page, Math.max(current, page));
       if (next !== current) { x.currentPage = next; x.updatedAt = Date.now(); commitLocal(); }
     },
+    onPosition: finished ? undefined : (pos) => saveBookReadingPos(bookId, pos),
     onClose: (info) => {
       if (finished) renderApp({ preserveScroll: true });
-      else finishReadingSession(bookId, startProgress, info);
+      else {
+        if (info?.position) saveBookReadingPos(bookId, info.position);
+        finishReadingSession(bookId, startProgress, info);
+      }
       const pendingFocus = ui.pendingFocusDone;
       if (pendingFocus && !isReaderOpen()) {
         ui.pendingFocusDone = null;
@@ -1125,7 +1169,7 @@ function finishReadingSession(bookId, startProgress, info = {}) {
     if (!x) return;
     x.currentPage = Math.max(Number(x.currentPage) || 0, furthest);
     s.booksPagesLog[today] = (Number(s.booksPagesLog[today]) || 0) + delta;
-    if (newlyFinished) { x.status = 'finished'; x.finishedAt = today; }
+    if (newlyFinished) { x.status = 'finished'; x.finishedAt = today; x.readingPos = null; }
   }, { active: true, xp: 20, key: `book-log:${today}` });
   if (newlyFinished) {
     confetti();
@@ -3099,6 +3143,7 @@ const forms = {
     let status = ['reading', 'want', 'finished'].includes(String(fd.get('status'))) ? String(fd.get('status')) : 'reading';
     const id = form.dataset.id;
     const existing = id ? state.books.find((b) => b.id === id) : null;
+    const prevPage = Number(existing?.currentPage) || 0;
     const bookId = id || uid('b');
     const wasFinished = existing?.status === 'finished';
     const color = String(fd.get('color') || '#71875f');
@@ -3143,6 +3188,8 @@ const forms = {
         const b = s.books.find((x) => x.id === id);
         if (!b) return;
         Object.assign(b, data);
+        // A new PDF, a removed PDF, a page edit or a finish resets the resume spot.
+        if (status === 'finished' || draft || removing || currentPage !== prevPage) b.readingPos = null;
         if (status !== 'want' && !b.startedAt) b.startedAt = today;
         if (status === 'finished' && !b.finishedAt) b.finishedAt = today;
         if (status !== 'finished') b.finishedAt = null;
@@ -3171,6 +3218,7 @@ const forms = {
     const newlyFinished = next >= total && b.status !== 'finished';
     perform((s) => {
       b.currentPage = next;
+      b.readingPos = null;
       s.booksPagesLog[today] = (Number(s.booksPagesLog[today]) || 0) + delta;
       if (newlyFinished) { b.status = 'finished'; b.finishedAt = today; }
     }, { active: true, xp: 20, key: `book-log:${today}`, anchor: anchorRect(form.querySelector('button[type="submit"]')) });

@@ -11,6 +11,8 @@ const ZOOM_STEP = 1.25;
 const TIMER_PRESETS = [10, 15, 25, 45, 60];
 const DEFAULT_TIMER_MIN = 25;
 const MAX_CANVAS_PIXELS = 20_000_000;
+// A reading spot in the gap after a page can pass 1 by the gap/page-height ratio.
+const FRAC_MAX = 1.25;
 
 let active = null;
 let notePanelMemory = null;
@@ -114,6 +116,8 @@ export function openBookReader(book, hooks = {}) {
   const rootEl = document.getElementById('reader-root');
   if (!rootEl) return;
   const previousFocus = document.activeElement;
+  const savedPos = book && book.readingPos && typeof book.readingPos === 'object' ? book.readingPos : null;
+  const initialZoom = Math.round(clamp(Number(savedPos?.zoom) || 1, ZOOM_MIN, ZOOM_MAX) * 1000) / 1000;
 
   const overlay = document.createElement('div');
   overlay.className = 'reader-overlay';
@@ -237,8 +241,11 @@ export function openBookReader(book, hooks = {}) {
     total: 0,
     page: 1,
     startPage: 1,
+    startFrac: 0,
+    startXfrac: 0,
+    restorePending: true,
     furthest: 0,
-    zoom: 1,
+    zoom: initialZoom,
     baseW: 600,
     baseH: 800,
     pageStates: new Map(),
@@ -248,6 +255,8 @@ export function openBookReader(book, hooks = {}) {
     scrollRaf: 0,
     visibleTimer: null,
     relayoutTimer: null,
+    posTimer: null,
+    lastPos: null,
     programmaticScrollUntil: 0,
     lastZoomAt: 0,
     notesOpen: false,
@@ -504,6 +513,7 @@ export function openBookReader(book, hooks = {}) {
     const newZoom = Math.round(target * 1000) / 1000;
     if (Math.abs(newZoom - state.zoom) < 0.001) { updateZoomUi(); return; }
     if (!state.doc) { state.zoom = newZoom; updateZoomUi(); return; }
+    state.restorePending = false;
     const scrollRect = els.scroll.getBoundingClientRect();
     const ratio = newZoom / state.zoom;
     // Button zoom keeps the page you are on and your place inside it.
@@ -562,6 +572,7 @@ export function openBookReader(book, hooks = {}) {
     updateZoomUi();
     scheduleVisibleRender();
     onScroll();
+    schedulePositionEmit();
   }
   function zoomBy(direction) {
     const next = direction > 0 ? state.zoom * ZOOM_STEP : state.zoom / ZOOM_STEP;
@@ -601,7 +612,9 @@ export function openBookReader(book, hooks = {}) {
   }
 
   function pageAtScroll() {
-    const marker = els.scroll.scrollTop + 40;
+    // Use the padded top of the viewport, so the current page is the topmost
+    // visible page and its saved fraction is never negative.
+    const marker = els.scroll.scrollTop + scrollPadding().top;
     let chosen = 1;
     for (const [num, ps] of state.pageStates) {
       if (ps.contentTop <= marker) chosen = num;
@@ -620,26 +633,102 @@ export function openBookReader(book, hooks = {}) {
     els.scroll.scrollTop = top;
   }
 
+  /** The exact place in the book right now: the page, the fraction of that
+   *  page above the top of the screen, plus zoom and pan for a zoomed page. */
+  function readingPositionNow() {
+    const total = Math.max(1, state.total || 1);
+    const page = clamp(state.doc ? pageAtScroll() : state.page || 1, 1, total);
+    const ps = state.pageStates.get(page);
+    const padTop = scrollPadding().top;
+    let frac = 0;
+    if (ps && ps.cssH > 0) {
+      frac = (els.scroll.scrollTop - (ps.contentTop - padTop)) / ps.cssH;
+    }
+    const maxLeft = Math.max(0, els.scroll.scrollWidth - els.scroll.clientWidth);
+    const xfrac = maxLeft > 0 ? els.scroll.scrollLeft / maxLeft : 0;
+    const round = (v, max = 1) => Math.round(clamp(Number.isFinite(v) ? v : 0, 0, max) * 1000) / 1000;
+    return {
+      page,
+      // A stop in the gap between two pages sits just past the end of this one.
+      frac: round(frac, FRAC_MAX),
+      zoom: Math.round(state.zoom * 1000) / 1000,
+      xfrac: round(xfrac)
+    };
+  }
+
+  function samePosition(a, b) {
+    if (!a || !b) return false;
+    return a.page === b.page
+      && Math.abs((Number(a.frac) || 0) - (Number(b.frac) || 0)) < 0.0006
+      && Math.abs((Number(a.zoom) || 1) - (Number(b.zoom) || 1)) < 0.0006
+      && Math.abs((Number(a.xfrac) || 0) - (Number(b.xfrac) || 0)) < 0.0006;
+  }
+
+  function emitPosition(force = false) {
+    if (state.closed || !state.doc || typeof hooks.onPosition !== 'function') return;
+    const pos = readingPositionNow();
+    if (!force && samePosition(pos, state.lastPos)) return;
+    state.lastPos = pos;
+    hooks.onPosition(pos);
+  }
+
+  function schedulePositionEmit(delay = 300) {
+    if (state.closed || !state.doc) return;
+    clearTimeout(state.posTimer);
+    state.posTimer = setTimeout(() => {
+      state.posTimer = null;
+      emitPosition();
+    }, delay);
+  }
+
+  function scrollToPosition(pos) {
+    const page = clamp(Math.round(Number(pos?.page) || 1), 1, Math.max(1, state.total || 1));
+    const ps = state.pageStates.get(page);
+    if (!ps) return;
+    const padTop = scrollPadding().top;
+    const top = ps.contentTop - padTop;
+    const maxTop = Math.max(0, els.scroll.scrollHeight - els.scroll.clientHeight);
+    const desired = top + clamp(Number(pos?.frac) || 0, 0, FRAC_MAX) * ps.cssH;
+    const maxLeft = Math.max(0, els.scroll.scrollWidth - els.scroll.clientWidth);
+    state.programmaticScrollUntil = Date.now() + 200;
+    els.scroll.scrollLeft = maxLeft > 0 ? Math.round(clamp(Number(pos?.xfrac) || 0, 0, 1) * maxLeft) : 0;
+    els.scroll.scrollTop = clamp(desired, 0, maxTop);
+  }
+
+  /** Put the view back on the saved start spot after a nearby page changes the layout. */
+  function reapplyStartPosition() {
+    if (state.closed || !state.doc) return;
+    scrollToPosition({ page: state.startPage, frac: state.startFrac, xfrac: state.startXfrac });
+    state.page = pageAtScroll();
+    updatePageUi();
+    notesPageChanged(state.page);
+    schedulePositionEmit();
+  }
+
   function onScroll() {
     if (state.closed || !state.doc || state.scrollRaf) return;
     state.scrollRaf = requestAnimationFrame(() => {
       state.scrollRaf = 0;
       if (state.closed || !state.doc) return;
       if (Date.now() < state.programmaticScrollUntil) return;
+      state.restorePending = false;
       const page = pageAtScroll();
-      if (page === state.page) return;
-      state.page = page;
-      updatePageUi();
-      notesPageChanged(page);
-      if (page > state.furthest) {
-        state.furthest = page;
-        hooks.onPage?.(page, state.total);
+      if (page !== state.page) {
+        state.page = page;
+        updatePageUi();
+        notesPageChanged(page);
+        if (page > state.furthest) {
+          state.furthest = page;
+          hooks.onPage?.(page, state.total);
+        }
       }
+      schedulePositionEmit();
     });
   }
 
   function goTo(next) {
     if (!state.doc || state.error) return;
+    state.restorePending = false;
     const target = clamp(Math.round(Number(next) || 1), 1, state.total);
     state.page = target;
     if (target > state.furthest) {
@@ -650,6 +739,7 @@ export function openBookReader(book, hooks = {}) {
     notesPageChanged(target);
     scrollToPage(target);
     renderAround(target);
+    schedulePositionEmit();
   }
 
   function stepPage(delta) {
@@ -713,6 +803,9 @@ export function openBookReader(book, hooks = {}) {
         ps.baseH = baseVp.height;
         applyPageSize(ps);
         refreshTops();
+        // A page at or before the start page changed height, which moves the saved
+        // place. Put the view back until the reader scrolls or turns the page.
+        if (state.restorePending && ps.num <= state.startPage) reapplyStartPosition();
       }
       if (!ps.canvas) {
         const c = document.createElement('canvas');
@@ -853,6 +946,7 @@ export function openBookReader(book, hooks = {}) {
       updatePageUi();
       notesPageChanged(state.page);
       scheduleVisibleRender();
+      schedulePositionEmit();
       resetPanelPosition();
     }, 100);
   }
@@ -862,9 +956,12 @@ export function openBookReader(book, hooks = {}) {
     if (state.closed) return;
     const pendingText = String(state.noteDraft.text || '').trim();
     if (pendingText) noteDraftMemory = { bookId: book.id, page: clampPage(state.noteDraft.page), text: state.noteDraft.text };
+    const position = state.doc ? readingPositionNow() : null;
     state.closed = true;
     closeTimerMenu();
     clearTimeout(state.relayoutTimer);
+    clearTimeout(state.posTimer);
+    state.posTimer = null;
     if (state.scrollRaf) { cancelAnimationFrame(state.scrollRaf); state.scrollRaf = 0; }
     window.removeEventListener('keydown', onKey, true);
     cleanups.forEach((fn) => { try { fn(); } catch { /* ignore */ } });
@@ -879,7 +976,8 @@ export function openBookReader(book, hooks = {}) {
       page: state.page,
       furthest: state.furthest,
       total: state.total,
-      startPage: state.startPage
+      startPage: state.startPage,
+      position
     });
   }
 
@@ -1059,6 +1157,18 @@ export function openBookReader(book, hooks = {}) {
   const onResize = () => scheduleRelayout(true);
   window.addEventListener('resize', onResize);
   cleanups.push(() => window.removeEventListener('resize', onResize));
+  // Keep the exact place if the tab is hidden or closed without using Back.
+  const flushPosition = () => {
+    if (state.closed || !state.doc) return;
+    clearTimeout(state.posTimer);
+    state.posTimer = null;
+    emitPosition(true);
+  };
+  const onVisibility = () => { if (document.visibilityState === 'hidden') flushPosition(); };
+  window.addEventListener('pagehide', flushPosition);
+  document.addEventListener('visibilitychange', onVisibility);
+  cleanups.push(() => window.removeEventListener('pagehide', flushPosition));
+  cleanups.push(() => document.removeEventListener('visibilitychange', onVisibility));
   if (typeof ResizeObserver !== 'undefined') {
     const ro = new ResizeObserver(() => scheduleRelayout(false));
     ro.observe(els.scroll);
@@ -1134,6 +1244,9 @@ export function openBookReader(book, hooks = {}) {
       state.startPage = clamp(Math.round(Number(book.currentPage) || 1), 1, state.total);
       state.page = state.startPage;
       state.furthest = state.startPage;
+      const posOnPage = savedPos && Number(savedPos.page) === state.startPage;
+      state.startFrac = posOnPage ? clamp(Number(savedPos.frac) || 0, 0, FRAC_MAX) : 0;
+      state.startXfrac = posOnPage ? clamp(Number(savedPos.xfrac) || 0, 0, 1) : 0;
       notesPageChanged(state.page);
 
       let baseW = 600, baseH = 800;
@@ -1156,11 +1269,13 @@ export function openBookReader(book, hooks = {}) {
       els.pageInput.disabled = false;
       updatePageUi();
       hooks.onPage?.(state.page, state.total);
-      scrollToPage(state.page);
+      state.restorePending = true;
+      scrollToPosition({ page: state.page, frac: state.startFrac, xfrac: state.startXfrac });
       setupObserver();
       renderPage(state.page);
       renderAround(state.page);
       renderNearby();
+      schedulePositionEmit(350);
     } catch (err) {
       if (!state.closed) {
         console.error('Book reader error:', err);

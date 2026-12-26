@@ -412,6 +412,7 @@ export function handleExtrasEdit(cleaned, lower, state, api) {
         const b = s.books.find((x) => x.id === book.id);
         if (!b) return;
         b.currentPage = page;
+        b.readingPos = null;
         if (nowFinished) {
           b.status = 'finished';
           b.finishedAt = b.finishedAt || today;
@@ -440,6 +441,7 @@ export function handleExtrasEdit(cleaned, lower, state, api) {
         b.status = 'reading';
         b.startedAt = today;
         b.finishedAt = null;
+        b.readingPos = null;
         if ((Number(b.currentPage) || 0) >= total) b.currentPage = 0;
       });
       return edit(`“${book.title}” is back on your nightstand as reading.`);

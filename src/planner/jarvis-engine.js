@@ -374,7 +374,7 @@ function finishBookItem(book, state, api) {
   api.perform((s) => {
     const b = s.books.find((x) => x.id === book.id);
     if (!b) return;
-    b.status = 'finished'; b.currentPage = total; b.finishedAt = today;
+    b.status = 'finished'; b.currentPage = total; b.finishedAt = today; b.readingPos = null;
     if (!b.startedAt) b.startedAt = today;
   });
   return result(`Finished “${book.title}”. What a lovely thing to have read.`, { changed: true });
@@ -403,6 +403,7 @@ function logPages(pages, titleQuery, state, api) {
     const b = s.books.find((x) => x.id === book.id);
     if (!b) return;
     b.currentPage = next;
+    b.readingPos = null;
     s.booksPagesLog[today] = (Number(s.booksPagesLog[today]) || 0) + delta;
     if (newlyFinished) { b.status = 'finished'; b.finishedAt = today; }
   }, { active: true, xp: 20, key: `book-log:${today}` });
