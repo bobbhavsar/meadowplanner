@@ -102,7 +102,7 @@ export function modalTask(task, defaults = {}) {
       <label class="field"><span>Priority</span><select name="priority">${[['low', 'Low — no rush'], ['medium', 'Medium — this week'], ['high', 'High — needs attention']].map(([v, l]) => `<option value="${v}" ${t.priority === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="field span-2"><span>Repeats <small>when you finish it, the next one is added</small></span><select name="recurrence">${recOpts}</select></label>
       <label class="field span-2"><span>Notes <small>optional</small></span><textarea name="notes" rows="3" maxlength="600" placeholder="Anything to remember…">${esc(t.notes || '')}</textarea></label>
-      <div class="span-2">${modalFoot('Cancel', editing ? 'Save changes' : 'Add to-do', editing ? `<button type="button" class="btn btn-ghost danger-text push-left" data-action="delete-task" data-id="${esc(t.id)}">${icon('trash', 'ic-xs')} Delete</button>` : '')}</div>
+      <div class="span-2">${modalFoot('Cancel', editing ? 'Save changes' : 'Add to-do', editing ? `${t.done ? '' : `<button type="button" class="btn btn-ghost push-left" data-action="miss-task" data-id="${esc(t.id)}">${icon('missed', 'ic-xs')} Mark as missed</button>`}<button type="button" class="btn btn-ghost danger-text${t.done ? ' push-left' : ''}" data-action="delete-task" data-id="${esc(t.id)}">${icon('trash', 'ic-xs')} Delete</button>` : '')}</div>
     </form>`, { size: 'md' });
 }
 

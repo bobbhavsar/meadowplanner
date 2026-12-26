@@ -1,7 +1,7 @@
 // Meadow Planner — daily productivity score ("Daily momentum").
 // Pure functions: give a state and a day key, get a 0–100 score with a
 // breakdown per area (focus, movement, habits, to-dos, reading, reflection).
-import { clamp, dateKey, studyMinutesOn } from './core.js';
+import { clamp, dateKey, studyMinutesOn, missedOnDay } from './core.js';
 
 /* ============================================================
    TIERS
@@ -103,6 +103,11 @@ export function dailyScore(state, key) {
     const id = t.id || `row:${t.title || ''}:${due ? 'due' : 'done'}`;
     const prev = taskRows.get(id);
     if (prev) { prev.done = prev.done || t.done; } else taskRows.set(id, { due, done: t.done });
+  }
+  // A to-do marked as missed still counts as due that day, but never as done.
+  for (const t of missedOnDay(s, day)) {
+    const id = `missed:${t.id || t.title || ''}`;
+    if (!taskRows.has(id)) taskRows.set(id, { due: true, done: false });
   }
   const tasksTotal = taskRows.size;
   const tasksDone = [...taskRows.values()].filter((r) => r.done).length;

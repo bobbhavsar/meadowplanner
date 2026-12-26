@@ -1,7 +1,7 @@
 // Meadow Planner — shared UI helpers, app shell and Today view.
 import {
   icon, esc, fmtLongDate, fmtDate, relativeDay, timeLabel, timeRange, todayKey, greeting, dateKey, parseDateKey, addDays, startOfWeek,
-  getLevelInfo, computeStreak, pct, fmtNum, fmtMoney, weekKeys, weekWorkouts,
+  getLevelInfo, computeStreak, pct, fmtNum, fmtMoney, weekKeys, weekWorkouts, missedOnDay,
   weekStudyMinutes, buildWeekBarData, habitDone, habitStreak, habitWeekCount, workoutVolume,
   kgToDisplay, weightText, fmtMonthYear, THEMES, CATEGORY_META, TASK_CATEGORIES, TASK_RECURRENCE,
   HERO_ART_OPTIONS, HERO_ART_IDS, TODAY_WIDGETS, TODAY_WIDGET_IDS, VIEW_WIDGETS, VIEW_WIDGET_IDS
@@ -402,7 +402,8 @@ export function renderToday(state, ui) {
   const workoutToday = (state.workouts || []).some((w) => w.date === today);
   const journalToday = (state.journal || []).some((j) => j.date === today);
   const doneToday = tasksToday.filter((t) => t.done).length + habitsDone + (workoutToday ? 1 : 0) + (journalToday ? 1 : 0);
-  const totalToday = tasksToday.length + habits.length + 2;
+  const missedToday = missedOnDay(state, today).length;
+  const totalToday = tasksToday.length + missedToday + habits.length + 2;
   const rhythmPct = pct(doneToday, totalToday);
   const week = weekKeys(now);
 
@@ -472,6 +473,7 @@ export function renderToday(state, ui) {
       <button class="todo-check" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="Complete ${esc(t.title)}">${icon('check', 'ic-xs')}</button>
       <div class="todo-main"><span class="todo-title">${esc(t.title)}</span><span class="todo-meta"><i class="dot"></i>${meta[0]}${t.due ? ` · <span class="${overdue ? 'text-danger' : ''}">${overdue ? 'Overdue' : relativeDay(t.due)}</span>` : ''}${TASK_RECURRENCE[t.recurrence] ? ` · ${esc(TASK_RECURRENCE[t.recurrence])}` : ''}</span></div>
       ${t.priority === 'high' ? '<span class="prio-pill high">High</span>' : ''}
+      <button class="icon-btn xs task-miss-btn" data-action="miss-task" data-id="${esc(t.id)}" aria-label="Mark as missed: ${esc(t.title)}" title="Mark as missed">${icon('missed', 'ic-xs')}</button>
       <button class="icon-btn xs" data-action="edit-task" data-id="${esc(t.id)}" aria-label="Edit task">${icon('edit', 'ic-xs')}</button>
     </div>`;
   }).join('') : emptyState('todo', 'All clear', 'Nothing waiting on you right now. Enjoy the open space.');

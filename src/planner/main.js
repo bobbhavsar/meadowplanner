@@ -489,6 +489,93 @@ function removeWithUndo(collection, id, message, iconName) {
   });
 }
 
+/** Take a next repeat back out when its missed copy is put back. */
+function removeUntouchedNext(s, nextId) {
+  if (!nextId) return;
+  const n = (s.tasks || []).find((x) => x.id === nextId);
+  if (n && !n.done && !n.top3Date && !n.updatedAt) s.tasks = s.tasks.filter((x) => x.id !== nextId);
+}
+
+/** Set a to-do aside as missed: it leaves the open list without counting as
+ *  done. Repeating to-dos still get their next date. Undo puts it back. */
+function markTaskMissed(id, anchorEl) {
+  const t = (state.tasks || []).find((x) => x.id === id);
+  if (!t || t.done) return;
+  const anchor = anchorRect(anchorEl);
+  const original = JSON.parse(JSON.stringify(t));
+  const rec = TASK_RECURRENCE[t.recurrence] ? t.recurrence : '';
+  let nextTask = null;
+  if (rec) {
+    const already = t.nextId ? state.tasks.some((x) => x.id === t.nextId) : false;
+    const due = already ? null : nextRecurringDue(t.due, rec);
+    if (due) {
+      nextTask = {
+        id: uid('t'), title: t.title, due, time: t.time || '', category: t.category || 'personal',
+        priority: t.priority || 'medium', notes: t.notes || '', done: false, createdAt: Date.now(), recurrence: rec
+      };
+    }
+  }
+  const now = Date.now();
+  const missed = JSON.parse(JSON.stringify(t));
+  missed.missedAt = now;
+  missed.updatedAt = now;
+  delete missed.completedAt;
+  if (nextTask) missed.nextId = nextTask.id;
+  let undone = false;
+  perform((s) => {
+    s.tasks = (s.tasks || []).filter((x) => x.id !== id);
+    s.missedTasks = s.missedTasks || [];
+    s.missedTasks.unshift(missed);
+    if (s.focusTimer && s.focusTimer.taskId === id) s.focusTimer.taskId = null;
+    if (nextTask) s.tasks.push(nextTask);
+  }, { anchor });
+  toast('To-do marked as missed. It will not count as done.', 'missed', '', {
+    label: 'Undo',
+    onClick: () => {
+      undone = true;
+      perform((s) => {
+        s.missedTasks = (s.missedTasks || []).filter((x) => x.id !== id);
+        const key = `tasks:${id}`;
+        const mark = Number(s.tombstones?.[key]) || 0;
+        if (!s.tasks.some((x) => x.id === id)) {
+          s.tasks.unshift({ ...original, updatedAt: Math.max(Date.now(), mark + 1) });
+        }
+        if (s.tombstones) delete s.tombstones[key];
+        if (nextTask) removeUntouchedNext(s, nextTask.id);
+      }, { silent: true, noTrophies: true });
+      toast('Put back on your list.', 'undo');
+    }
+  });
+  if (nextTask) {
+    setTimeout(() => {
+      if (!undone) toast(`Repeats ${TASK_RECURRENCE[rec].toLowerCase()} · next on ${fmtDate(nextTask.due, { month: 'short', day: 'numeric' })}.`, 'todo');
+    }, 560);
+  }
+}
+
+/** Move one to-do from the missed list back to the open list. */
+function restoreMissedTask(id) {
+  const list = state.missedTasks || [];
+  const index = list.findIndex((x) => x.id === id);
+  if (index < 0) return false;
+  const item = JSON.parse(JSON.stringify(list[index]));
+  const nextId = item.nextId || '';
+  delete item.missedAt;
+  delete item.updatedAt;
+  if (ui.taskFilter === 'missed' && list.length <= 1) ui.taskFilter = 'all';
+  perform((s) => {
+    s.missedTasks = (s.missedTasks || []).filter((x) => x.id !== id);
+    const key = `tasks:${id}`;
+    const mark = Number(s.tombstones?.[key]) || 0;
+    if (!s.tasks.some((x) => x.id === id)) {
+      s.tasks.splice(Math.min(index, s.tasks.length), 0, { ...item, done: false, completedAt: null, updatedAt: Math.max(Date.now(), mark + 1) });
+    }
+    if (s.tombstones) delete s.tombstones[key];
+    removeUntouchedNext(s, nextId);
+  }, { silent: true, noTrophies: true });
+  return true;
+}
+
 /* ============================================================
    QUICK PREVIEW + JOURNAL
    ============================================================ */
@@ -1732,6 +1819,17 @@ const actions = {
   'delete-task': (d) => {
     dismissModal();
     removeWithUndo('tasks', d.id, 'To-do removed.', 'trash');
+  },
+  'miss-task': (d, el) => {
+    if (ui.modal) dismissModal();
+    markTaskMissed(d.id, el);
+  },
+  'restore-task': (d) => {
+    if (restoreMissedTask(d.id)) toast('To-do put back on your list.', 'undo');
+  },
+  'delete-missed-task': (d) => {
+    if (ui.taskFilter === 'missed' && (state.missedTasks || []).length <= 1) ui.taskFilter = 'all';
+    removeWithUndo('missedTasks', d.id, 'Missed to-do removed.', 'trash');
   },
   'task-filter': (d) => {
     const filter = d.filter || 'all';

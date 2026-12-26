@@ -128,6 +128,7 @@ async function getClient() {
    ============================================================ */
 const SAMPLE_IDS = {
   tasks: ['t-review', 't-legs', 't-email', 't-read', 't-ochem', 't-call', 't-meal', 't-library'],
+  missedTasks: ['t-review', 't-legs', 't-email', 't-read', 't-ochem', 't-call', 't-meal', 't-library'],
   events: ['e-lec', 'e-lunch', 'e-legs', 'e-wind', 'e-lib1', 'e-run', 'e-coffee1', 'e-ochem', 'e-upper', 'e-review', 'e-dinner', 'e-pilates', 'e-coffee2', 'e-deep', 'e-full', 'e-yoga', 'e-dentist'],
   habits: ['h-stretch', 'h-phone', 'h-read', 'h-lights', 'h-walk'],
   workouts: ['w-lower', 'w-upper', 'w-pull', 'w-yoga', 'w-push', 'w-run'],
@@ -369,6 +370,25 @@ export function mergeStates(local, remote) {
   }
   for (const key of SYNC_ARRAYS) {
     out[key] = mergeArrays(L[key], R[key]);
+  }
+  // A to-do marked missed on one device and kept, completed or edited on another
+  // can land in both lists. Keep the newer copy and mark the other as gone.
+  {
+    const missedById = new Map((out.missedTasks || []).filter((t) => t && t.id).map((t) => [t.id, t]));
+    for (const task of out.tasks || []) {
+      if (!task || !task.id) continue;
+      const missed = missedById.get(task.id);
+      if (!missed) continue;
+      const taskTime = Math.max(stampOf(task), Number(task.missedAt) || 0);
+      const missTime = Math.max(stampOf(missed), Number(missed.missedAt) || 0);
+      if (missTime >= taskTime) {
+        const key = `tasks:${task.id}`;
+        out.tombstones[key] = Math.max(Number(out.tombstones[key]) || 0, missTime);
+      } else {
+        const key = `missedTasks:${task.id}`;
+        out.tombstones[key] = Math.max(Number(out.tombstones[key]) || 0, taskTime);
+      }
+    }
   }
   out.habits = mergeHabitTicks(L.habits, R.habits, out.habits, out.tombstones);
   for (const key of SYNC_ARRAYS) {

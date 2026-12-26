@@ -240,7 +240,29 @@ function taskRow(t, today) {
       ${(!t.done || picked) ? `<button class="icon-btn sm big3-star ${picked ? 'on' : ''}" data-action="big3-toggle" data-id="${esc(t.id)}" aria-label="${picked ? "Remove from today's Big 3" : "Add to today's Big 3"}" aria-pressed="${picked}" title="${picked ? "In today's Big 3" : "Add to today's Big 3"}">${icon('star', 'ic-sm')}</button>` : ''}
       ${t.priority === 'high' ? '<span class="prio-pill high">High</span>' : t.priority === 'medium' ? '<span class="prio-pill med">Medium</span>' : ''}
       <button class="icon-btn sm" data-action="edit-task" data-id="${esc(t.id)}" aria-label="Edit ${esc(t.title)}">${icon('edit', 'ic-sm')}</button>
+      ${!t.done ? `<button class="icon-btn sm task-miss-btn" data-action="miss-task" data-id="${esc(t.id)}" aria-label="Mark as missed: ${esc(t.title)}" title="Mark as missed — sets it aside without counting it as done">${icon('missed', 'ic-sm')}</button>` : ''}
       <button class="icon-btn sm" data-action="delete-task" data-id="${esc(t.id)}" aria-label="Delete ${esc(t.title)}">${icon('trash', 'ic-sm')}</button>
+    </div>
+  </div>`;
+}
+
+function missedRow(t) {
+  const meta = TASK_CATEGORIES[t.category] || { label: 'Personal', color: '#b96f52' };
+  const stamp = Number(t.missedAt) || 0;
+  const when = stamp ? fmtDate(dateKey(new Date(stamp)), { month: 'short', day: 'numeric' }) : '';
+  return `<div class="task-item missed" style="--cat:${meta.color}">
+    <span class="missed-mark" aria-hidden="true">${icon('missed', 'ic-sm')}</span>
+    <div class="task-item-main">
+      <span class="task-item-title">${esc(t.title)}</span>
+      <span class="task-item-meta">
+        <span class="meta-cat"><i></i>${esc(meta.label)}</span>
+        <span class="meta-dot">·</span><span>Missed${when ? ` ${esc(when)}` : ''}</span>
+        ${t.due ? `<span class="meta-dot">·</span><span>Was due ${esc(fmtDate(t.due, { month: 'short', day: 'numeric' }))}</span>` : ''}
+      </span>
+    </div>
+    <div class="task-item-right">
+      <button class="btn btn-ghost btn-sm missed-put-back" data-action="restore-task" data-id="${esc(t.id)}" aria-label="Put back on the list: ${esc(t.title)}">${icon('undo', 'ic-xs')} Put back</button>
+      <button class="icon-btn sm" data-action="delete-missed-task" data-id="${esc(t.id)}" aria-label="Delete missed to-do: ${esc(t.title)}">${icon('trash', 'ic-sm')}</button>
     </div>
   </div>`;
 }
@@ -249,7 +271,8 @@ export function renderTodos(state, ui) {
   const wg = widgetGate(state.profile, 'todos');
   const showAside = wg.show('momentum') || wg.show('focus') || wg.show('quote');
   const today = todayKey();
-  const filter = ui.taskFilter || 'all';
+  const missedAll = state.missedTasks || [];
+  const filter = ui.taskFilter === 'missed' && !missedAll.length ? 'all' : (ui.taskFilter || 'all');
   const rawDay = String(ui.taskDay || '');
   const taskDay = rawDay === 'overdue' || /^\d{4}-\d{2}-\d{2}$/.test(rawDay) ? rawDay : '';
   const all = state.tasks || [];
@@ -261,7 +284,8 @@ export function renderTodos(state, ui) {
     { id: 'today', label: 'Today', count: open.filter((t) => t.due === today || (t.due && t.due < today)).length },
     { id: 'upcoming', label: 'Upcoming', count: open.filter((t) => t.due && t.due > today).length },
     { id: 'someday', label: 'Someday', count: open.filter((t) => !t.due).length },
-    { id: 'done', label: 'Done', count: done.length }
+    { id: 'done', label: 'Done', count: done.length },
+    ...(missedAll.length ? [{ id: 'missed', label: 'Missed', count: missedAll.length }] : [])
   ];
 
   const sortOpen = (list) => [...list].sort((a, b) => {
@@ -270,6 +294,7 @@ export function renderTodos(state, ui) {
     return ((PRIORITY_META[a.priority]?.rank ?? 1) - (PRIORITY_META[b.priority]?.rank ?? 1)) || (a.time || '99').localeCompare(b.time || '99');
   });
   const sortDone = (list) => [...list].sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0));
+  const sortMissed = (list) => [...list].sort((a, b) => (b.missedAt || 0) - (a.missedAt || 0));
 
   let groups = [];
   if (taskDay === 'overdue') {
@@ -293,6 +318,8 @@ export function renderTodos(state, ui) {
     groups.push({ title: 'Coming up', sub: 'A gentle look ahead', items: sortOpen(open.filter((t) => t.due && t.due > today)) });
   } else if (filter === 'someday') {
     groups.push({ title: 'Someday', sub: 'For when the time is right', items: sortOpen(open.filter((t) => !t.due)) });
+  } else if (filter === 'missed') {
+    groups.push({ title: 'Missed', sub: `${missedAll.length} set aside`, items: sortMissed(missedAll), missed: true });
   }
   if (!taskDay && (filter === 'done' || (filter === 'all' && done.length))) {
     groups.push({ title: 'Completed', sub: `${done.length} little wins`, items: sortDone(done), done: true });
@@ -302,7 +329,7 @@ export function renderTodos(state, ui) {
     if (!g.items.length) return `<div class="task-group"><div class="task-group-head"><h3>${esc(g.title)}</h3><span>${esc(g.sub)}</span></div>${emptyState('todo', 'Nothing here yet', taskDay ? (taskDay === 'overdue' ? 'No overdue tasks. Everything is gently on track.' : 'Nothing is due on this day. A little breathing room.') : filter === 'done' ? 'Finished tasks will rest here.' : 'Add a small next step above — it can wait for someday.', '', '')}</div>`;
     return `<div class="task-group ${g.done ? 'done-group' : ''}">
       <div class="task-group-head"><h3>${esc(g.title)}</h3><span>${esc(g.sub)}</span></div>
-      <div class="task-items">${g.items.map((t) => taskRow(t, today)).join('')}</div>
+      <div class="task-items">${g.items.map((t) => (g.missed ? missedRow(t) : taskRow(t, today))).join('')}</div>
     </div>`;
   }).join('');
 
@@ -370,7 +397,8 @@ export function renderTodos(state, ui) {
         ${wg.show('momentum') ? `<section class="card momentum-card">
           <div class="eyebrow">Today's momentum</div>
           <div class="momentum-ring">${(function () {
-            const total = todayOpen + doneToday;
+            const missedToday = missedAll.filter((t) => (t.due && t.due <= today) || t.top3Date === today).length;
+            const total = todayOpen + doneToday + missedToday;
             const p = pct(doneToday, total);
             return `<div class="ring" style="width:104px;height:104px"><svg viewBox="0 0 104 104"><circle class="ring-track" cx="52" cy="52" r="46" stroke-width="8" fill="none"/><circle class="ring-fill" cx="52" cy="52" r="46" stroke-width="8" fill="none" stroke-dasharray="${(2 * Math.PI * 46).toFixed(1)}" stroke-dashoffset="${(2 * Math.PI * 46 * (1 - p / 100)).toFixed(1)}" transform="rotate(-90 52 52)"/></svg><div class="ring-inner"><strong>${doneToday}</strong><span>done today</span></div></div>`;
           })()}</div>

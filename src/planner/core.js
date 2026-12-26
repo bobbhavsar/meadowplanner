@@ -36,6 +36,7 @@ const ICON_PATHS = {
   arrowRight: '<path d="M5 12h14M13.5 6.5 19 12l-5.5 5.5"/>',
   arrowUpRight: '<path d="M7 17 17 7M8.5 7H17v8.5"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  missed: '<circle cx="12" cy="12" r="8.5"/><path d="m6.2 17.8 11.6-11.6"/>',
   trash: '<path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5"/>',
   edit: '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3Z"/><path d="m14 8 3 3"/>',
   pin: '<path d="M9.5 3.5h5l-.8 5.2 3.3 3.3H7l3.3-3.3-.8-5.2Z"/><path d="M12 12v8.5"/>',
@@ -468,6 +469,11 @@ export function nextRecurringDue(dueKey, recurrence) {
     if (!next) return null;
   }
   return dateKey(next);
+}
+
+/** To-dos set aside as missed that were due (or picked for the Big 3) on one day. */
+export function missedOnDay(state, day) {
+  return (state?.missedTasks || []).filter((t) => t && (t.due === day || t.top3Date === day));
 }
 
 export function startOfWeek(date = new Date()) {
@@ -953,7 +959,7 @@ export function createBlankState(profileOverrides = {}) {
     activeDayCount: 0,
     freeDays: 0,
     coveredDates: [],
-    tasks: [], events: [], habits: [], workouts: [], studySessions: [], decks: [], goals: [],
+    tasks: [], missedTasks: [], events: [], habits: [], workouts: [], studySessions: [], decks: [], goals: [],
     journal: [], books: [], booksPagesLog: {}, expenses: [], bills: [], notes: [], resets: [], webLinks: [],
     tombstones: {},
     wellness: { water: {}, sleep: {}, breathing: {} },
@@ -1196,7 +1202,7 @@ function ensureShape(state) {
   const merged = { ...blank, ...state };
   merged.profile = { ...defaultProfile(), ...(state.profile || {}) };
   for (const key of ['xpLog']) if (!merged[key] || typeof merged[key] !== 'object' || Array.isArray(merged[key])) merged[key] = {};
-  for (const key of ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets', 'webLinks', 'activeDays', 'coveredDates']) {
+  for (const key of ['tasks', 'missedTasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets', 'webLinks', 'activeDays', 'coveredDates']) {
     if (!Array.isArray(merged[key])) merged[key] = [];
   }
   merged.webLinks = sanitizeWebLinks(merged.webLinks);
@@ -1248,7 +1254,7 @@ function ensureShape(state) {
    Deleting an item adds a mark in state.tombstones. Sync uses the
    marks to remove the item on other devices instead of bringing it back.
    ============================================================ */
-export const SYNC_ARRAYS = ['tasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets', 'webLinks'];
+export const SYNC_ARRAYS = ['tasks', 'missedTasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets', 'webLinks'];
 
 export function snapshotIds(state) {
   const ids = {};

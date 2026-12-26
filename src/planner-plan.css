@@ -125,6 +125,10 @@ html[data-theme="midnight"] .cal-cell.today .cal-daynum { color: var(--accent-in
 .meta-note { display: inline-flex; align-items: center; gap: 3px; }
 .meta-repeat { color: var(--ink-2); font-weight: 600; }
 .task-item-right { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.task-miss-btn:hover { color: color-mix(in srgb, var(--rose) 78%, var(--ink)); background: color-mix(in srgb, var(--rose) 13%, transparent); }
+.task-item.missed .task-item-title { color: var(--ink-2); }
+.missed-mark { width: 31px; height: 31px; border-radius: 10px; display: grid; place-items: center; flex-shrink: 0; background: color-mix(in srgb, var(--rose) 11%, var(--surface-2)); color: color-mix(in srgb, var(--rose) 72%, var(--ink)); }
+.missed-put-back { padding-inline: 10px; }
 .todos-aside { display: flex; flex-direction: column; gap: 14px; }
 .momentum-card { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 21px 18px; text-align: center; }
 .momentum-ring .ring-inner strong { font-family: var(--font-serif); font-weight: 400; font-size: 30px; line-height: 1; }
@@ -193,6 +197,8 @@ html[data-theme="midnight"] .cal-cell.today .cal-daynum { color: var(--accent-in
   .quick-capture .btn { width: 100%; }
   .qc-field { flex-basis: calc(100% - 54px); }
   .task-item-right .prio-pill { display: none; }
+  .task-item-right { gap: 2px; }
+  .missed-put-back { padding-inline: 8px; }
   .cal-card { padding: 10px 8px 8px; }
   .cal-legend { display: none; }
   .cal-title { font-size: 23px; min-width: 140px; }
