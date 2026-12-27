@@ -17,6 +17,8 @@ import { handleSkillQuery, handleSkillEdit, handleLooseFallback } from './jarvis
 import { handleTodayDisplayCommand } from './jarvis-today.js';
 import { handleWebCommand } from './jarvis-web.js';
 import { handleExtrasEdit, handleExtrasQuery, extractExpenseDay } from './jarvis-extras.js';
+import { handleBioCommand } from './jarvis-bio.js';
+import { handleMoreCommand } from './jarvis-more.js';
 import { parseYouTubeInput } from './music.js';
 
 /* ============================================================
@@ -1260,6 +1262,13 @@ const HELP_TEXT = [
   '• “add website Schoology at schoology.com”, “add site notion.so as Notion in study”, “list my websites”, “what study sites do I have?”',
   '• “pin website Google Drive”, “unpin website Google Drive”, “remove website Schoology”',
   '• “rename website Notion to Notes”, “set website Notion address to notion.so/notes”, “set category of website Notion to fun”, “add note to website Schoology: grades live here”, “clear the note on website Schoology”',
+  'USABO Biology course (the course inside Study):',
+  '• “open my biology course”, “continue my biology course”, “start my next biology lesson”, “start my biology review”',
+  '• “start the lesson Cell Theory”, “start the unit 2 biology checkpoint”, “open the biology guidebook”, “open unit 3 guidebook”',
+  '• “read the biology guidebook for Cell Cycle, Mitosis & Meiosis”, “open biology notes on DNA Structure & Replication”, “jump ahead to unit 5 in biology”',
+  '• “how is my biology course going?”, “what’s my next biology lesson?”, “what unit am I on in biology?”, “what lessons are in biology unit 3?”',
+  '• “what’s my biology streak?”, “how much biology XP do I have?”, “how many biology questions are due for review?”, “how many days until the USABO exam?”',
+  '• “set my biology daily goal to 50 XP”, “turn biology sounds off”, “help with course” lists them all',
   'Pages and views:',
   '• “open insights”, “open focus room”, “start full-screen timer”, “switch to break mode”, “open the book The Overstory”',
   'Music room and YouTube (music keeps playing while you use other tabs):',
@@ -1269,11 +1278,13 @@ const HELP_TEXT = [
   'AI answers and actions (on by default with free, no-key AI; change it in Settings → Jarvis AI):',
   '• Just ask me anything — “why is the sky blue?”, “explain photosynthesis simply”, “make me a 3-step study plan” — or start with “ask ai …”',
   '• With AI on, I act on requests in your own words: I send each request to AI first, the AI picks a Jarvis command, and I run it safely here. It can manage every planner area and return up to five commands at once. Try “could you pull up the book Plant Bio for me?” or “ask ai to add bill Rent $900 due day 1 and mark it paid”. Say “undo” to reverse a change',
-  '• The AI can edit to-dos, Big 3, repeat rules, events, habits, wellness, journal, study, timer, flashcards, gym, expenses, budgets, bills, notes, goals, books, websites, widgets, theme and settings, and control the Music room (play a YouTube link, pause, skip, stop, volume, mute and the demo mix). It cannot wipe all planner data, restore or import a backup, change AI settings, sign in or sync — do those in Settings',
+  '• The AI can edit to-dos, Big 3, repeat rules, events, habits, wellness, journal, study, timer, flashcards, gym, expenses, budgets, bills, notes, goals, books, websites, widgets, theme and settings, control the Music room (play a YouTube link, pause, skip, stop, volume, mute and the demo mix), and run the USABO Biology course (open it, continue, start a lesson, review, checkpoint, guidebook, notes, daily goal and sounds). It cannot wipe all planner data, restore or import a backup, change AI settings, sign in or sync — do those in Settings',
   '• Free AI needs no key and tries several free services in turn, so it answers much more often than once a minute. You can also add your own free Google Gemini, Groq or OpenRouter key in Settings → Jarvis AI, or turn AI off',
   '• With AI on, every request (including planner commands) goes to the AI service; undo, repeat, voice/volume controls, help and basic fallback commands stay local. If AI is off or busy, basic planner commands still run locally. “help with ai” shows examples',
   'More commands:',
   '• “brief me”, “what should I do next?”, “wrap up my day”, “how busy is my week?”, “how many days until Friday?”',
+  '• “postpone all tasks due today to tomorrow”, “what have I finished this week?”, “what have I finished today?”, “how many tasks are due tomorrow?”',
+  '• “what’s my most important task?”, “how many days until the weekend?”, “what’s the date on Friday?”, “what’s the date tomorrow?”',
   '• “raise priority of Call Grandma”, “duplicate task …”, “complete all tasks due today”, “focus on task …”',
   '• “set duration of Lunch with Sam to 90 minutes”, “duplicate event …”, “what do I have on Friday?”',
   '• “complete all my habits”, “what’s my streak for Morning stretch?”, “I slept from 11pm to 7am”, “log a breathing session”',
@@ -2297,6 +2308,12 @@ export function processAssistantText(rawInput, options = {}) {
     if (bookTarget !== null) return openBookByTitle(bookTarget, state, api);
   }
 
+  // USABO Biology course: open the course, lessons, review, checkpoints, guidebook, notes, goal and progress.
+  {
+    const bioRes = handleBioCommand(cleaned, lower, state, api);
+    if (bioRes) return bioRes;
+  }
+
   // Navigation
   if ((m = cleaned.match(/^(?:open|go to|goto|take me to|switch to|view|navigate to)\s+(.+)$/i))
     || (m = cleaned.match(/^show\s+(?:me\s+)?(?:the\s+|my\s+)?(insights|calendar|study|gym|money|journal|books|notes|goals|habits(?:\s*(?:&|and)\s*wellness)?|web|settings|today|home|dashboard|garden|trophies)(?:\s+(?:page|view|section))?$/i))) {
@@ -2333,6 +2350,12 @@ export function processAssistantText(rawInput, options = {}) {
   {
     const webRes = handleWebCommand(cleaned, lower, state, api);
     if (webRes) return webRes;
+  }
+
+  // Extra planner commands: batch postpone, weekly wins, due counts, top task, weekend and dates.
+  {
+    const moreRes = handleMoreCommand(cleaned, lower, state, api);
+    if (moreRes) return moreRes;
   }
 
   // Read-only questions

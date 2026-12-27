@@ -469,27 +469,53 @@ function onKeyDown(e) {
 }
 
 /* ============================ LIFECYCLE ============================ */
-export function openBioCourse(hooks) {
-  if (B.open) return;
-  const root = document.getElementById('bio-course-root');
-  if (!root) { console.warn('bio-course-root is missing from index.html'); return; }
-  B.hooks = hooks;
-  B.root = root;
-  const state = hooks.getState();
-  B.s = ensureBio(state);
-  B.open = true;
-  B.focusBefore = document.activeElement;
-  document.body.classList.add('bio-open');
-  if (!B.listening) {
-    root.addEventListener('click', onRootClick);
-    document.addEventListener('keydown', onKeyDown, true);
-    B.listening = true;
+export function openBioCourse(hooks, target = null) {
+  if (!B.open) {
+    const root = document.getElementById('bio-course-root');
+    if (!root) { console.warn('bio-course-root is missing from index.html'); return; }
+    B.hooks = hooks;
+    B.root = root;
+    const state = hooks.getState();
+    B.s = ensureBio(state);
+    B.open = true;
+    B.focusBefore = document.activeElement;
+    document.body.classList.add('bio-open');
+    if (!B.listening) {
+      root.addEventListener('click', onRootClick);
+      document.addEventListener('keydown', onKeyDown, true);
+      B.listening = true;
+    }
+    B.go = {
+      path: renderPath,
+      intro: (unitId, lessonId) => openIntro(unitId, lessonId),
+      notes: (unitId, lessonId, back) => openNotes(unitId, lessonId, back || (() => { B.notes = null; if (B.guide) renderGuidebook(B.guide.unitId); else renderPath(); })),
+    };
+    renderPath();
+  } else if (hooks && B.hooks !== hooks) {
+    B.hooks = hooks;
   }
-  B.go = {
-    path: renderPath,
-    intro: (unitId, lessonId) => openIntro(unitId, lessonId),
-    notes: (unitId, lessonId, back) => openNotes(unitId, lessonId, back || (() => { B.notes = null; if (B.guide) renderGuidebook(B.guide.unitId); else renderPath(); })),
-  };
+  return routeBio(target);
+}
+
+/** Open a screen inside the course for Jarvis: path, continue, intro, lesson, review,
+ *  checkpoint, guidebook or notes. Unknown targets fall back to the path. */
+export async function routeBio(target) {
+  if (!B.open || !target) return;
+  const t = typeof target === 'string' ? { screen: target } : target;
+  const screen = t.screen || 'path';
+  if (screen === 'path') { renderPath(); return; }
+  if (screen === 'continue') {
+    const next = nextTarget();
+    if (!next) { renderPath(); return; }
+    if (next.type === 'checkpoint') return startCheckpoint(next.unit.id);
+    return openIntro(next.unit.id, next.lesson.id);
+  }
+  if (screen === 'checkpoint' && t.unitId) return startCheckpoint(t.unitId);
+  if (screen === 'review') return startReview();
+  if (screen === 'guidebook' && t.unitId) return renderGuidebook(t.unitId);
+  if (screen === 'intro' && t.unitId && t.lessonId) return openIntro(t.unitId, t.lessonId);
+  if (screen === 'lesson' && t.unitId && t.lessonId) return startLesson(t.unitId, t.lessonId);
+  if (screen === 'notes' && t.unitId && t.lessonId) return openNotes(t.unitId, t.lessonId, () => openIntro(t.unitId, t.lessonId));
   renderPath();
 }
 

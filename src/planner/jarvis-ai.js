@@ -260,6 +260,17 @@ export function buildPlannerSnapshot(state) {
     lines.push(`Saved websites (${sites.length}): ${items.join(', ')}.`);
   }
 
+  const bioRaw = state.bioCourse && typeof state.bioCourse === 'object' ? state.bioCourse : null;
+  if (bioRaw && Object.keys(bioRaw).length) {
+    const lessonsBio = bioRaw.lessons && typeof bioRaw.lessons === 'object' ? bioRaw.lessons : {};
+    const doneBio = Object.values(lessonsBio).filter((l) => l && l.done).length;
+    const masteryBio = bioRaw.mastery && typeof bioRaw.mastery === 'object' ? bioRaw.mastery : {};
+    const dueBio = Object.values(masteryBio).filter((x) => x && x.due && x.due <= today).length;
+    lines.push(`USABO Biology course (in Study): ${doneBio} of 126 lessons done, ${Math.max(0, Number(bioRaw.xp) || 0)} XP, ${Math.max(0, Number(bioRaw.streak) || 0)}-day streak, ${Object.keys(masteryBio).length} questions answered, ${dueBio} due for review, daily goal ${Number(bioRaw.goal) || 30} XP, sounds ${bioRaw.sound === false ? 'off' : 'on'}, exam 2027-03-03.`);
+  } else {
+    lines.push('USABO Biology course (in Study): not started yet — 38 units, 126 lessons, exam 2027-03-03.');
+  }
+
   let journalToday = null;
   if (Array.isArray(state.journal)) journalToday = state.journal.find((j) => j && j.date === today) || null;
   else if (state.journal && typeof state.journal === 'object') journalToday = state.journal[today] ?? state.journal.entries?.[today] ?? null;
@@ -288,7 +299,7 @@ export function buildSystemPrompt(state, { includePlanner = true } = {}) {
     'To answer a question, explain something, give advice or chat, use: {"type":"answer","text":"<your answer>"}',
     'To do something in Meadow, use: {"type":"action","command":"<one Jarvis command>"}',
     'If the user asks for more than one thing, you may return up to five commands in order: {"type":"action","commands":["<command>","<command>"]}',
-    'You can manage every area of the planner: pages, Today widgets and art, theme, to-dos, Today\'s Big 3, repeat rules, events, habits, wellness, journal, study, the focus timer, flashcards, gym workouts, expenses, budgets, bills and subscriptions, notes, goals, books, websites, settings, exports, and the music room (play a YouTube link, play or pause music, skip songs, stop, set the music volume, mute and the demo mix).',
+    'You can manage every area of the planner: pages, Today widgets and art, theme, to-dos, Today\'s Big 3, repeat rules, events, habits, wellness, journal, study, the focus timer, flashcards, gym workouts, expenses, budgets, bills and subscriptions, notes, goals, books, websites, settings, exports, the music room (play a YouTube link, play or pause music, skip songs, stop, set the music volume, mute and the demo mix), and the USABO Biology course inside Study (open it, continue the next lesson, start a named lesson, start review, start a checkpoint, read the guidebook or lesson notes, set the daily goal and turn sounds on or off).',
     'Use ONLY these command shapes, with the user\'s real details from their message or the planner summary. Copy exact names from the summary when the user refers to something already in the planner:',
     ...AI_COMMAND_SHAPES,
     'Command rules: use natural date words (today, tomorrow, Friday) and times like 5pm; never use ISO dates. Include only what the user asked for, keep every name, title, amount, date, time and note exactly as the user gave it, and do not add extra items or change extra fields. If the user asks you to add, change, delete, open or log something in the planner, do it yourself with an action — never tell the user to type a command instead. If the user asks a question, wants advice or ideas, or you are unsure what to do, use "answer" instead of an action. Do not say you did something unless you return an action. You cannot reset or delete all planner data, restore or import a backup, change AI settings, sign in or sync. If the user asks for those, use "answer" and tell them to do it in Settings.',
@@ -371,7 +382,7 @@ function cleanCommand(value) {
 // installs, code injection). Planner titles cannot inject these because the
 // blocklist runs on the final command text.
 const AI_COMMAND_RULES = [
-  /^(?:open|go\s+to|goto|take\s+me\s+to|switch\s+to|view|navigate\s+to|show|list|read|play|start|begin|continue|hide|unhide|restore|mute|unmute|next|previous|skip)\b/i,
+  /^(?:open|go\s+to|goto|take\s+me\s+to|switch\s+to|view|navigate\s+to|show|list|read|play|start|begin|continue|hide|unhide|restore|mute|unmute|next|previous|skip|turn|unlock|jump\s+ahead)\b/i,
   /^(?:add|create|new|make|put|jot\s+down|note\s+down|remind\s+me|schedule|reschedule|log|record|enter|spent|paid|bought|purchased|drank|slept|finished|grateful\s+for|write\s+in\s+my\s+journal|replace|set|change|update|edit|rename|retitle|move|postpone|extend|shift|delete|remove|cancel|drop|complete|mark|uncheck|check\s+off|reopen|clear|reset|reduce|increase|lower|raise|focus\s+on|duplicate|copy|stop|pin|unpin|customize|call\s+me|export\s+my\s+(?:data|calendar)|pause|resume|finish|switch|search|review|quiz\s+me|give\s+me|tell\s+me|brief|what|when|where|how|which|who|is|are|do|does|did|can|could)\b/i,
   /^(?:my|today'?s|next|upcoming|overdue|all|completed|done|active|open)\b/i,
   /^i\s+(?:spent|paid|bought|purchased|drank|slept|finished|did)\b/i

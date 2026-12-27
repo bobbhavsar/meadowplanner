@@ -3703,6 +3703,7 @@ function init() {
     revealWebLink: () => { ui.webCategory = 'all'; ui.webQuery = ''; },
     startBreathing,
     openFocusRoom,
+    openBioCourse: (target) => openBioCourse(bioHooks(), target),
     openModal,
     openBook: (id) => {
       const book = state.books.find((x) => x.id === id);

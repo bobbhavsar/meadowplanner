@@ -9,7 +9,7 @@ import {
 
 const PREFS_KEY = 'meadow_jarvis_prefs_v1';
 const DEFAULT_PLACEHOLDER = 'Ask Jarvis or tell it what to do…';
-const DEFAULT_HINT = 'Try “brief me”, “open Schoology”, “set volume to 70” or “help” — or tap the mic.';
+const DEFAULT_HINT = 'Try “brief me”, “open my biology course”, “what’s my next biology lesson?” or “help” — or tap the mic.';
 
 function loadPrefs() {
   try { return JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') || {}; } catch { return {}; }
@@ -25,7 +25,7 @@ function fingerprint(value) {
   return `${str.length}:${(h >>> 0).toString(16)}`;
 }
 
-const WELCOME = 'At your service. I speak with a calm British AI-butler voice; set my voice and volume in the bar above, or say “volume 70” or “change your voice”.\nTell me what to do in Meadow — add, change, log or open things — or ask me anything. Tap the glowing logo to talk straight away, or tap “Jarvis” to open this chat.\nTry “brief me”, “open the book The Overstory”, “open Schoology” or “spent $12 on lunch”. Ask “help” for everything or “help with ai” for AI examples.\nWith AI on, I use AI first for every request — to understand your words, carry it out in your planner, or answer it. Turn AI off in Settings → Jarvis AI and basic planner commands still run locally.';
+const WELCOME = 'At your service. I speak with a calm British AI-butler voice; set my voice and volume in the bar above, or say “volume 70” or “change your voice”.\nTell me what to do in Meadow — add, change, log or open things — or ask me anything. Tap the glowing logo to talk straight away, or tap “Jarvis” to open this chat.\nTry “brief me”, “open my biology course”, “open the book The Overstory”, “open Schoology” or “spent $12 on lunch”. Ask “help” for everything, “help with course” for the biology course commands or “help with ai” for AI examples.\nWith AI on, I use AI first for every request — to understand your words, carry it out in your planner, or answer it. Turn AI off in Settings → Jarvis AI and basic planner commands still run locally.';
 
 export function createJarvis(ctx) {
   const doc = document;
@@ -38,7 +38,10 @@ export function createJarvis(ctx) {
 
   const chips = [
     'Brief me',
+    'Open my biology course',
     'Open Schoology',
+    "What's my next biology lesson?",
+    'Start my biology review',
     'What should I do next?',
     'Add task study biology tomorrow at 5pm',
     'How much did I spend today?',
@@ -307,6 +310,7 @@ export function createJarvis(ctx) {
       exportCalendar: () => { if (ctx.exportCalendar) ctx.exportCalendar(); },
       openBook: (id) => (ctx.openBook ? ctx.openBook(id) : null),
       openFocusRoom: () => { if (ctx.openFocusRoom) ctx.openFocusRoom(); },
+      openBioCourse: (target) => (ctx.openBioCourse ? ctx.openBioCourse(target) : null),
       openTodayWidgets: () => {
         if (ctx.getUi && ctx.getUi().view !== 'today' && ctx.navigate) ctx.navigate('today');
         if (ctx.openModal) ctx.openModal({ type: 'today-widgets' });

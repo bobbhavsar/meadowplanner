@@ -45,6 +45,9 @@ export const AI_COMMAND_GROUPS = [
       ['delete task <task>', 'delete task Call Grandma'],
       ['complete all tasks due today', 'complete all tasks due today'],
       ['move all overdue tasks to today', 'move all overdue tasks to today'],
+      ['postpone all tasks due today to tomorrow', 'postpone all tasks due today to tomorrow'],
+      ['how many tasks are due <today|tomorrow|this week|this weekend>?', 'how many tasks are due today?'],
+      ['what\'s my most important task?', 'what\'s my most important task?'],
       ['clear all completed tasks', 'clear all completed tasks'],
       ['add task <task> to my big 3', 'add task Call Grandma to my big 3'],
       ['remove <task> from my big 3', 'remove Review cell signaling notes from my big 3'],
@@ -226,6 +229,30 @@ export const AI_COMMAND_GROUPS = [
     ]
   },
   {
+    title: 'USABO Biology course (inside Study)',
+    items: [
+      ['open my biology course or open usabo', 'open my biology course'],
+      ['continue my biology course', 'continue my biology course'],
+      ['start my next biology lesson', 'start my next biology lesson'],
+      ['start the lesson <lesson title>', 'start the lesson Cell Theory'],
+      ['start my biology review', 'start my biology review'],
+      ['start the biology checkpoint or start the unit <number> biology checkpoint', 'start the unit 2 biology checkpoint'],
+      ['open the biology guidebook or open the unit <number> guidebook', 'open the biology guidebook'],
+      ['read the biology guidebook for <lesson title>', 'read the biology guidebook for DNA Structure & Replication'],
+      ['set my biology daily goal to <10-200> XP', 'set my biology daily goal to 50 XP'],
+      ['turn biology sounds on or turn biology sounds off', 'turn biology sounds off'],
+      ['how is my biology course going?', 'how is my biology course going?'],
+      ['what\'s my next biology lesson?', 'what\'s my next biology lesson?'],
+      ['what unit am I on in biology?', 'what unit am I on in biology?'],
+      ['what lessons are in biology unit <number>?', 'what lessons are in biology unit 2?'],
+      ['what\'s my biology streak? or how much biology XP do I have?', 'what\'s my biology streak?'],
+      ['how many biology questions are due for review?', 'how many biology questions are due for review?'],
+      ['how many biology questions have I answered?', 'how many biology questions have I answered?'],
+      ['how many days until the USABO exam? or when is the USABO exam?', 'how many days until the USABO exam?'],
+      ['jump ahead to unit <number> in biology or unlock unit <number> in biology', 'unlock unit 2 in biology']
+    ]
+  },
+  {
     title: 'Rename, remove recent items and ask questions',
     items: [
       ['rename task <task> to <new name>', 'rename task Call Grandma to Call Grandma about Sunday'],
@@ -250,7 +277,10 @@ export const AI_COMMAND_GROUPS = [
       ['how many workouts did I do this week?', 'how many workouts did I do this week?'],
       ['how many flashcards are due today? or what cards are in <deck>?', 'what cards are in Cell biology?'],
       ['what are my goals? or what\'s my level?', 'what are my goals?'],
-      ['what websites do I have?', 'what websites do I have?']
+      ['what websites do I have?', 'what websites do I have?'],
+      ['what have I finished today? or what have I finished this week?', 'what have I finished this week?'],
+      ['how many days until the weekend?', 'how many days until the weekend?'],
+      ['what\'s the date tomorrow? or what date is <weekday>?', 'what\'s the date tomorrow?']
     ]
   },
   {

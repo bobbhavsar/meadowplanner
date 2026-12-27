@@ -1643,6 +1643,7 @@ const TOPIC_GROUPS = {
   bills: ['bills'], bill: ['bills'], subscriptions: ['bills'], subscription: ['bills'], recurring: ['bills'],
   'big 3': ['tasks'], big3: ['tasks'], 'top 3': ['tasks'], repeat: ['tasks'], repeating: ['tasks'],
   web: ['web'], website: ['web'], websites: ['web'], site: ['web'], sites: ['web'], links: ['web'], link: ['web'], bookmarks: ['web'], bookmark: ['web'], browser: ['web'],
+  course: ['course'], courses: ['course'], biology: ['course'], bio: ['course'], usabo: ['course'], 'biology course': ['course'], 'usabo course': ['course'], 'bio course': ['course'], 'biology olympiad': ['course'], olympiad: ['course'],
   ai: ['ai'], ais: ['ai'], 'artificial intelligence': ['ai'], chatgpt: ['ai'], gemini: ['ai'], groq: ['ai'], openrouter: ['ai'], llm: ['ai'], 'ai answers': ['ai'], 'ai actions': ['ai'], 'ai setup': ['ai'], smart: ['ai']
 };
 export function skillHelpTopic(name) {
@@ -1886,5 +1887,26 @@ export const SKILL_COMMANDS = [
   { id: 'card-rename', topic: 'flashcards', kind: 'edit', example: 'rename card What is apoptosis? to What is programmed cell death?' },
   { id: 'read-note', topic: 'notes', kind: 'query', example: 'read note Gift ideas' },
   { id: 'delete-last-session', topic: 'study', kind: 'edit', example: 'delete last study session' },
-  { id: 'web-clear-note', topic: 'web', kind: 'edit', example: 'clear the note on website Schoology' }
+  { id: 'web-clear-note', topic: 'web', kind: 'edit', example: 'clear the note on website Schoology' },
+  // USABO Biology course
+  { id: 'course-open', topic: 'course', kind: 'action', example: 'open my biology course' },
+  { id: 'course-continue', topic: 'course', kind: 'action', example: 'continue my biology course' },
+  { id: 'course-next-lesson', topic: 'course', kind: 'query', example: "what's my next biology lesson?" },
+  { id: 'course-start-next', topic: 'course', kind: 'action', example: 'start my next biology lesson' },
+  { id: 'course-start-lesson', topic: 'course', kind: 'action', example: 'start the lesson Cell Theory' },
+  { id: 'course-review', topic: 'course', kind: 'action', example: 'start my biology review' },
+  { id: 'course-checkpoint', topic: 'course', kind: 'action', example: 'start the unit 2 biology checkpoint' },
+  { id: 'course-guidebook', topic: 'course', kind: 'action', example: 'open the biology guidebook' },
+  { id: 'course-notes', topic: 'course', kind: 'action', example: 'read the biology guidebook for DNA Structure & Replication' },
+  { id: 'course-goal', topic: 'course', kind: 'edit', example: 'set my biology daily goal to 50 XP' },
+  { id: 'course-sound', topic: 'course', kind: 'edit', example: 'turn biology sounds off' },
+  { id: 'course-progress', topic: 'course', kind: 'query', example: 'how is my biology course going?' },
+  { id: 'course-unit', topic: 'course', kind: 'query', example: 'what unit am I on in biology?' },
+  { id: 'course-unit-lessons', topic: 'course', kind: 'query', example: 'what lessons are in biology unit 3?' },
+  { id: 'course-streak', topic: 'course', kind: 'query', example: "what's my biology streak?" },
+  { id: 'course-xp', topic: 'course', kind: 'query', example: 'how much biology XP do I have?' },
+  { id: 'course-due-review', topic: 'course', kind: 'query', example: 'how many biology questions are due for review?' },
+  { id: 'course-answered', topic: 'course', kind: 'query', example: 'how many biology questions have I answered?' },
+  { id: 'course-exam', topic: 'course', kind: 'query', example: 'how many days until the USABO exam?' },
+  { id: 'course-jump-ahead', topic: 'course', kind: 'edit', example: 'jump ahead to unit 5 in biology' }
 ];
