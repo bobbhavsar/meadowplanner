@@ -1650,7 +1650,8 @@ export function skillHelpTopic(name) {
   const key = String(name || '').toLowerCase().trim().replace(/[^a-z\s-]/g, '').replace(/\s+/g, ' ');
   const groups = TOPIC_GROUPS[key] || TOPIC_GROUPS[key.replace(/\s+/g, '')] || (TOPIC_GROUPS[key.split(/\s+/)[0]] || null);
   if (!groups) return null;
-  const list = SKILL_COMMANDS.filter((c) => groups.includes(c.topic)).slice(0, groups.length > 1 ? 12 : 8);
+  const all = SKILL_COMMANDS.filter((c) => groups.includes(c.topic));
+  const list = all.slice(0, groups.includes('course') ? all.length : groups.length > 1 ? 12 : 8);
   if (!list.length) return null;
   return `${cap(key)} — you can say:\n${list.map((c) => `• “${c.example}”`).join('\n')}\nMix the words however feels natural. I will do my best to understand.`;
 }

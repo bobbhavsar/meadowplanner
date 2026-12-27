@@ -15,6 +15,7 @@ const LESSON_INDEX = UNITS.flatMap((unit) => unit.lessons.map((lesson, index) =>
 const EXAM_WORD = '(?:usabo(?:\\s+(?:biology\\s+)?(?:semifinal|exam))?|(?:biology|bio)\\s+olympiad(?:\\s+semifinal)?)';
 const RE_EXAM_WHEN = new RegExp('^(?:' + [
   `when(?:'s| is| do i (?:take|sit|write))\\s+(?:the\\s+)?${EXAM_WORD}(?:\\s+(?:exam|exam day|date|semifinal))?(?:\\s+(?:this year|next year))?`,
+  `when(?:'s| is) (?:the\\s+)?date of (?:the\\s+)?${EXAM_WORD}(?:\\s+(?:exam|exam day|semifinal))?`,
   `what(?:'s| is) (?:the\\s+)?(?:date of\\s+(?:the\\s+)?)?${EXAM_WORD}(?:\\s+(?:exam|exam day|date|semifinal))?`,
   `what(?:'s| is) (?:the\\s+)?${EXAM_WORD}\\s+(?:exam\\s+)?date`,
   `what date is (?:the\\s+)?${EXAM_WORD}(?:\\s+(?:exam|semifinal))?`,
@@ -56,7 +57,7 @@ function bioState(state) {
     goal: Math.max(10, Math.min(200, goalNum)),
     dailyXp: raw.daily && raw.daily.day === today ? Math.max(0, Number(raw.daily.xp) || 0) : 0,
     sound: raw.sound !== false,
-    started: !!raw.startedAt || Object.keys(lessons).length > 0 || Math.max(0, Number(raw.xp) || 0) > 0,
+    started: Math.max(0, Number(raw.xp) || 0) > 0 || Object.keys(mastery).length > 0 || Object.values(lessons).some((l) => l && l.done),
     today,
   };
 }
@@ -310,7 +311,7 @@ export function handleBioCommand(cleaned, lower, state, api) {
   ) {
     const todayTxt = b.dailyXp ? `Today you have earned ${b.dailyXp} XP` : 'You have not earned course XP today yet';
     const left = Math.max(0, b.goal - b.dailyXp);
-    return result(`You have ${fmtNum(b.xp)} biology XP. ${todayTxt} (daily goal ${b.goal} XP)${left ? ` — ${left} XP to go.` : ' — goal reached!'}${dailyBit(b)}`);
+    return result(`You have ${fmtNum(b.xp)} biology XP. ${todayTxt} (daily goal ${b.goal} XP)${left ? ` — ${left} XP to go.` : ' — goal reached!'}`);
   }
 
   /* ----- review due count and question stats ----- */
@@ -362,8 +363,10 @@ export function handleBioCommand(cleaned, lower, state, api) {
 
   /* ----- continue / resume / start the course: next lesson intro or checkpoint ----- */
   if (
-    /^(?:continue|resume|carry on(?: with)?|pick up(?: where i left off)?(?: on)?|start|begin)\s+(?:my\s+|the\s+)?(?:usabo(?:\s+(?:biology|bio))?|biology|bio)(?:\s+(?:course|class|prep|practice|practise|app|game|studying))?\s*\??$/.test(lower)
+    /^(?:continue|resume|carry on(?: with)?|pick up(?: where i left off)?(?: on)?)\s+(?:my\s+|the\s+)?(?:usabo(?:\s+(?:biology|bio))?|biology|bio)(?:\s+(?:course|class|prep|practice|practise|app|game|studying|lessons?))?\s*\??$/.test(lower)
+    || /^(?:start|begin)\s+(?:my\s+|the\s+)?(?:usabo(?:\s+(?:biology|bio))?|biology|bio)(?:\s+(?:course|class|prep|practice|practise|app|game|studying))?\s*\??$/.test(lower)
     || /^(?:continue|resume|carry on with|pick up)\s+(?:my\s+|the\s+)?(?:usabo\s+|biology\s+|bio\s+)?course\??$/.test(lower)
+    || /^(?:open|show|view)\s+(?:my\s+|the\s+)?(?:usabo(?:\s+(?:biology|bio))?|biology|bio)(?:\s+course)?\s+lessons?\??$/.test(lower)
   ) {
     const next = nextTargetFor(b);
     if (!next) {
@@ -429,12 +432,12 @@ export function handleBioCommand(cleaned, lower, state, api) {
   }
 
   /* ----- review session ----- */
-  if (
-    /^(?:start|begin|do|open|run|launch|take)\s+(?:my\s+|the\s+)?(?:daily\s+|spaced\s+)?(?:usabo\s+|biology\s+|bio\s+)?(?:course\s+)?review(?:\s+(?:session|time))?\??$/.test(lower)
-    || /^(?:start|begin|do|open|run|launch|take)\s+(?:my\s+|the\s+)?review\s+(?:for|of)\s+(?:the\s+)?(?:usabo|biology|bio)(?: course)?\??$/.test(lower)
+  const reviewMain = /^(?:start|begin|do|open|run|launch|take)\s+(?:my\s+|the\s+)?(?:daily\s+|spaced\s+)?(?:usabo\s+|biology\s+|bio\s+)?(?:course\s+)?review(?:\s+(?:session|time))?\??$/.test(lower);
+  const reviewNamed = /^(?:start|begin|do|open|run|launch|take)\s+(?:my\s+|the\s+)?review\s+(?:for|of)\s+(?:the\s+)?(?:usabo|biology|bio)(?:\s+course)?\??$/.test(lower)
     || /^review\s+(?:my\s+)?(?:usabo|biology|bio)(?:\s+course)?\s+(?:questions|mistakes|due|cards|review)\??$/.test(lower)
-    || /^(?:usabo|biology|bio)(?: course)?\s+review\s+(?:session|time)\??$/.test(lower)
-  ) {
+    || /^(?:usabo|biology|bio)\s+course\s+review\s+(?:session|time)\??$/.test(lower);
+  const hasBioDeck = (state.decks || []).some((d) => d && typeof d.name === 'string' && /^(?:ap\s+|ib\s+)?(?:usabo|biology|bio)(?:\s+course)?$/i.test(d.name.trim()));
+  if (reviewMain || (reviewNamed && (!hasBioDeck || /\bcourse\b/.test(lower)))) {
     const ms = masteryStats(b);
     if (!ms.due) {
       return result(`Nothing is due for biology review right now.${ms.mistakes ? ` You have ${plural(ms.mistakes, 'question')} in your mistake bank — they come back when a lesson or review is due.` : ' Finish a lesson to add questions to your review queue.'}`);
@@ -471,9 +474,10 @@ export function handleBioCommand(cleaned, lower, state, api) {
   }
 
   /* ----- jump ahead (unlock a unit) ----- */
-  const jumpMatch = cleaned.match(/^(?:jump(?:\s+ahead)?|skip(?:\s+ahead)?|leap|go)\s+to\s+(?:(?:usabo|biology|bio)\s+)?unit\s+(\d+|[a-z]+(?:-[a-z]+)?)(?:\s+(?:in|of|for)\s+(?:the\s+)?(?:usabo|biology|bio)(?: course)?)?\??$/i)
-    || cleaned.match(/^(?:unlock|open early|skip to)\s+(?:(?:usabo|biology|bio)\s+)?(?:course\s+)?unit\s+(\d+|[a-z]+(?:-[a-z]+)?)(?:\s+(?:in|of|for)\s+(?:the\s+)?(?:usabo|biology|bio)(?: course)?)?\??$/i);
-  if (jumpMatch) {
+  const jumpMatch = cleaned.match(/^(?:jump(?:\s+ahead)?|skip(?:\s+ahead)?|leap(?:\s+ahead)?)\s+to\s+(?:(?:usabo|biology|bio)\s+)?unit\s+(\d+|[a-z]+(?:-[a-z]+)?)(?:\s+(?:in|of|for)\s+(?:the\s+)?(?:usabo|biology|bio)(?: course)?)?\??$/i)
+    || cleaned.match(/^(?:unlock|open early)\s+(?:(?:usabo|biology|bio)\s+)?(?:course\s+)?unit\s+(\d+|[a-z]+(?:-[a-z]+)?)(?:\s+(?:in|of|for)\s+(?:the\s+)?(?:usabo|biology|bio)(?: course)?)?\??$/i);
+  const jumpExplicit = /\b(?:usabo|biology|bio)\b/i.test(cleaned) || /\b(?:ahead|unlock|open early)\b/i.test(cleaned);
+  if (jumpMatch && jumpExplicit) {
     const n = unitNumOf(jumpMatch[1]);
     const u = unitByNum(n);
     if (!u) return fail(`There are ${UNIT_COUNT} units in the USABO Biology course. Try “jump ahead to unit 5 in biology”.`);
@@ -495,7 +499,9 @@ export function handleBioCommand(cleaned, lower, state, api) {
 
   /* ----- guidebook (hub for a unit, or notes for a lesson) ----- */
   let hubUnit = null, hubCurrent = false, topic = null;
-  if ((m = cleaned.match(/^(?:open|read|show(?: me)?|view|go to|goto|browse|launch)\s+(?:the\s+|my\s+)?unit\s+(\d+|[a-z]+(?:-[a-z]+)?)\s+(?:(?:usabo|biology|bio)\s+)?(?:course\s+)?guidebook\??$/i))) {
+  if (/^(?:(?:open|read|show(?: me)?|view|go to|goto|browse|launch)\s+)?(?:my\s+|the\s+)?(?:usabo|biology|bio)(?:\s+course)?\s+(?:lesson\s+)?notes\??$/i.test(lower)) {
+    hubCurrent = true;
+  } else if ((m = cleaned.match(/^(?:open|read|show(?: me)?|view|go to|goto|browse|launch)\s+(?:the\s+|my\s+)?unit\s+(\d+|[a-z]+(?:-[a-z]+)?)\s+(?:(?:usabo|biology|bio)\s+)?(?:course\s+)?guidebook\??$/i))) {
     hubUnit = unitNumOf(m[1]);
   } else if ((m = cleaned.match(/^(?:open|read|show(?: me)?|view|go to|goto|browse|launch)?\s*(?:the\s+|my\s+)?(?:(?:usabo|biology|bio)\s+)?(?:course\s+)?guidebook(?:\s+(.+?))?\??$/i)) && /\bguidebook\b/i.test(cleaned)) {
     const tail = (m[1] || '').trim();
