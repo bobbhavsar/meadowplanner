@@ -39,7 +39,7 @@ import { startDelight, launchPetals as confetti } from './delight.js';
 import { updateJournalSky } from './views-life.js';
 import { dailyScore } from './score.js';
 import { openBookReader, isReaderOpen, inspectPdf, isPdfFile, pdfErrorMessage, titleFromPdfFile } from './book-reader.js';
-import { openBioCourse } from './bio-course/index.js';
+import { openBioCourse, syncBioState } from './bio-course/index.js';
 import { saveBookPdf, deleteBookPdf, clearBookPdfs, pruneBookPdfs, ensurePdfRoom } from './book-storage.js';
 import {
   startSync, syncStatus, syncNow, sendSignInEmail, verifyCode, signInWithGoogle, signOutSync, turnOffSync,
@@ -3767,6 +3767,7 @@ function init() {
       state = next;
       reconcileStreak(state);
       saveState(state);
+      try { syncBioState(); } catch (e) { /* bio course not open */ }
       syncRedrawPending = true;
       redrawAfterSync();
       // Show the other device's change once the page is quiet, if no field has focus.

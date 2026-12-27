@@ -1,5 +1,5 @@
 // Guidebook reader: full lesson notes with section navigation.
-import { B, COURSE, esc, loadUnit, unitMeta, lessonInfo, isLessonUnlocked, toast } from './runtime.js';
+import { B, COURSE, esc, loadUnit, unitMeta, lessonInfo, isLessonUnlocked, toast, enterScreen } from './runtime.js';
 import { sfx } from './sound.js';
 import { ico } from './icons.js';
 
@@ -31,10 +31,11 @@ export function renderNotes() {
   const secs = lesson.notes || [];
   const canPractice = n.canPractice;
   const meta = unitMeta(unitId);
+  const enter = enterScreen('notes:' + lesson.id);
   const words = lesson.words ? lesson.words.toLocaleString('en-US') : '';
   const chips = secs.map((s, i) => `<button class="bio-note-chip ${i === active ? 'on' : ''}" data-bio-action="notes-scroll" data-sec="${i}">${esc(s.title)}</button>`).join('');
   const sections = secs.map((s, i) => `<section class="bio-note-sec" id="bio-sec-${i}">${i === 0 ? '' : `<h2>${esc(s.title)}</h2>`}${s.html}</section>`).join('');
-  const html = `<div class="bio-overlay bio-notes-overlay" data-bio-screen="notes" data-color="${esc(unit.color || 'green')}">
+  const html = `<div class="bio-overlay bio-notes-overlay ${enter ? 'bio-enter' : ''}" data-bio-screen="notes" data-color="${esc(unit.color || 'green')}">
     <header class="bio-notes-top">
       <button class="bio-icon-btn" data-bio-action="notes-back" aria-label="Go back" title="Back">${ico('back', 17)}</button>
       <div class="bio-notes-toptext"><span class="bio-eyebrow">Guidebook · ${esc(meta ? meta.title : '')}</span><strong>${esc(lesson.title)}</strong></div>

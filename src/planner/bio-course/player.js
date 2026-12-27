@@ -2,13 +2,15 @@
 import {
   B, esc, todayKey, loadUnit, unitMeta, nextUnitMeta, lessonInfo, ls, isDone,
   isLessonUnlocked, checkpointState, recordAnswer, dueReviewIds, save, grantXp,
-  touchStreak, shuffleWith, fmtClock, COURSE, toast,
+  touchStreak, shuffleWith, fmtClock, COURSE, toast, learnCards, fixNoteDom, setActive, enterScreen,
 } from './runtime.js';
 import { sfx } from './sound.js';
 import { ico } from './icons.js';
 
 const PASS_MARK = 8;
 const PRAISE = ['Nice!', 'Correct!', 'Yes!', 'You got it!', 'Sharp!', 'Exactly!'];
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI'];
+const CHAL_KINDS = { problem: 'Problem solving', exam: 'Exam style', true: 'Which statement is correct?', false: 'Find the false statement', combo: 'Statement combo' };
 
 function baseSession(kind, extra) {
   return {
@@ -16,7 +18,7 @@ function baseSession(kind, extra) {
     firstTry: 0, totalOrig: 0, wrong: new Set(), requeued: new Set(), checked: false, pick: null,
     pickRight: false, matchSel: null, matched: [], matchOrder: [], matchMistake: false,
     matchMistakeLogged: false, matchFlash: null,
-    startedAt: Date.now(), finished: false, result: null, ...extra,
+    startedAt: Date.now(), finished: false, result: null, learnSkipped: false, ...extra,
   };
 }
 
@@ -28,7 +30,89 @@ function resetQuestion(s) {
 }
 
 /* ---------- session start ---------- */
-export async function startLesson(unitId, lessonId) {
+function lessonSteps(lesson) {
+  const cards = learnCards(lesson);
+  const learn = cards.map((card, i) => ({ t: 'learn', id: `${lesson.id}#l${i + 1}`, card, no: i + 1, total: cards.length, part: 'learn' }));
+  const quiz = (lesson.questions || []).map((q) => ({ ...q, part: 'quiz' }));
+  const chal = (lesson.challenge || []).map((q) => ({ ...q, part: 'challenge' }));
+  return [...learn, ...quiz, ...chal];
+}
+
+function snapshotActive(s) {
+  return {
+    unitId: s.unitId, lessonId: s.lessonId, idx: s.idx, hearts: s.hearts, combo: s.combo, maxCombo: s.maxCombo,
+    firstTry: s.firstTry, totalOrig: s.totalOrig, wrong: [...s.wrong], requeued: [...s.requeued],
+    order: s.queue.map((st) => st.id),
+    startedAt: s.startedAt, learnSkipped: !!s.learnSkipped, checked: !!s.checked, pick: s.pick, pickRight: !!s.pickRight,
+    matched: s.matched.slice(), matchOrder: s.matchOrder.slice(), matchSel: s.matchSel, matchMistake: !!s.matchMistake,
+    matchMistakeLogged: !!s.matchMistakeLogged, savedAt: Date.now(),
+  };
+}
+
+function applySnapshot(s, act, baseSteps) {
+  const requeued = Array.isArray(act.requeued) ? act.requeued : [];
+  let queue = null;
+  if (Array.isArray(act.order) && act.order.length) {
+    // Rebuild the exact saved order (including requeued quiz questions) by step id.
+    const pool = baseSteps.map((st) => ({ st, used: false }));
+    queue = [];
+    for (const id of act.order) {
+      const slot = pool.find((p) => !p.used && p.st.id === id) || pool.find((p) => p.st.id === id);
+      if (!slot) continue;
+      slot.used = true;
+      queue.push(slot.st);
+    }
+    const rest = pool.filter((p) => !p.used).map((p) => p.st);
+    if (rest.length) {
+      const ci = queue.findIndex((st) => st.part === 'challenge');
+      const at = ci < 0 ? queue.length : ci;
+      queue = [...queue.slice(0, at), ...rest.filter((st) => st.part !== 'challenge'), ...queue.slice(at), ...rest.filter((st) => st.part === 'challenge')];
+    }
+  }
+  if (!queue || !queue.length) {
+    queue = baseSteps.slice();
+    if (requeued.length) {
+      const moves = [];
+      for (const rid of requeued) {
+        const i = queue.findIndex((st) => st.t !== 'learn' && st.part !== 'challenge' && st.id === rid);
+        if (i < 0) continue;
+        const [st] = queue.splice(i, 1);
+        moves.push(st);
+      }
+      if (moves.length) {
+        const ci = queue.findIndex((st) => st.part === 'challenge');
+        queue = ci < 0 ? [...queue, ...moves] : [...queue.slice(0, ci), ...moves, ...queue.slice(ci)];
+      }
+    }
+  }
+  s.queue = queue;
+  s.idx = Math.max(0, Math.min(queue.length - 1, Number(act.idx) || 0));
+  const hearts = Number(act.hearts);
+  s.hearts = Number.isFinite(hearts) && hearts > 0 ? Math.min(5, Math.round(hearts)) : s.hearts;
+  s.combo = Math.max(0, Number(act.combo) || 0);
+  s.maxCombo = Math.max(s.combo, Number(act.maxCombo) || 0);
+  s.firstTry = Math.max(0, Number(act.firstTry) || 0);
+  s.wrong = new Set(Array.isArray(act.wrong) ? act.wrong : []);
+  s.requeued = new Set(requeued);
+  s.startedAt = Number(act.startedAt) || Date.now();
+  s.learnSkipped = !!act.learnSkipped;
+  const q = s.queue[s.idx];
+  resetQuestion(s);
+  if (!q || q.t === 'learn') return;
+  if (q.t === 'match') {
+    const n = (q.pairs || []).length;
+    s.matched = Array.isArray(act.matched) ? act.matched.filter((i) => Number.isInteger(i) && i >= 0 && i < n) : [];
+    if (Array.isArray(act.matchOrder) && act.matchOrder.length === n) s.matchOrder = act.matchOrder.slice();
+    s.matchSel = act.matchSel == null ? null : Number(act.matchSel);
+    s.matchMistake = !!act.matchMistake;
+    s.matchMistakeLogged = !!act.matchMistakeLogged;
+  } else if (act.pick != null && Array.isArray(q.options) && Number(act.pick) >= 0 && Number(act.pick) < q.options.length) {
+    s.pick = Number(act.pick);
+  }
+  if (act.checked) { s.checked = true; s.pickRight = !!act.pickRight; }
+}
+
+export async function startLesson(unitId, lessonId, opts = {}) {
   const info = lessonInfo(lessonId);
   if (!info) return;
   if (!isLessonUnlocked(unitId, info.index)) {
@@ -37,16 +121,20 @@ export async function startLesson(unitId, lessonId) {
   }
   const unit = await loadUnit(unitId);
   const lesson = unit.lessons.find((l) => l.id === lessonId);
-  if (!lesson || !lesson.questions.length) { toast('This lesson has no questions yet.'); return; }
+  const steps = lesson ? lessonSteps(lesson) : [];
+  if (!lesson || !steps.some((st) => st.t !== 'learn')) { toast('This lesson has no questions yet.'); return; }
+  const act = !opts.fresh && B.s.active && B.s.active.lessonId === lessonId && (!B.s.active.unitId || B.s.active.unitId === unitId) ? B.s.active : null;
   const s = baseSession('lesson', {
-    unitId, lessonId, unitTitle: unit.title, unitIcon: unit.icon, title: lesson.title,
-    queue: lesson.questions.slice(), totalOrig: lesson.questions.length,
+    unitId, lessonId, unitTitle: unit.title, unitIcon: unit.icon, title: lesson.title, lessonUrl: lesson.url,
+    queue: steps, totalOrig: steps.filter((st) => st.t !== 'learn').length,
     doneBefore: !!(ls(lessonId) && ls(lessonId).done),
   });
-  resetQuestion(s);
+  if (act) applySnapshot(s, act, steps);
+  else resetQuestion(s);
   B.session = s;
   B.screen = 'player';
   B.confirm = null;
+  if (opts.fresh) setActive(null);
   renderPlayer({ keepScroll: false });
 }
 
@@ -108,7 +196,7 @@ export async function startReview() {
 export function restartSession() {
   const s = B.session;
   if (!s) return;
-  if (s.kind === 'lesson') return startLesson(s.unitId, s.lessonId);
+  if (s.kind === 'lesson') return startLesson(s.unitId, s.lessonId, { fresh: true });
   if (s.kind === 'checkpoint') return startCheckpoint(s.unitId);
   return startReview();
 }
@@ -207,6 +295,31 @@ function matchHtml(q, s) {
   </section>`;
 }
 
+function learnHtml(step) {
+  return `<section class="bio-qcard bio-learn-card" data-bio-part="learn">
+    <div class="bio-learn-head"><span class="bio-learn-tag">${ico('book', 13)} Learn</span><span class="bio-learn-count">Card ${step.no} of ${step.total}</span></div>
+    <h1 class="bio-learn-title">${esc(step.card.title || 'Key Concepts')}</h1>
+    <div class="bio-learn-body bio-note-sec">${step.card.html}</div>
+  </section>`;
+}
+
+function mcqHtml(q, s) {
+  const isChal = !!q.challenge;
+  const long = (q.options || []).some((o) => String(o).length > 60);
+  const stmts = Array.isArray(q.statements) && q.statements.length
+    ? `<ol class="bio-statements">${q.statements.map((t, i) => `<li><span class="bio-stmt-num" aria-hidden="true">${ROMAN[i] || i + 1}</span><span>${esc(t)}</span></li>`).join('')}</ol>`
+    : '';
+  const head = isChal
+    ? `<div class="bio-challenge-bar"><span class="bio-challenge-tag">${ico('star', 12)} Challenge</span><span class="bio-challenge-kind">${esc(CHAL_KINDS[q.kind] || 'Exam style')}</span></div>`
+    : `<div class="bio-qtype"><span class="bio-qico">${ico('target', 15)}</span> Statement choice${qsecHtml(q)}</div>`;
+  return `<section class="bio-qcard ${isChal ? 'bio-challenge-card' : ''}">
+    ${head}
+    <p class="bio-mcq-prompt">${esc(q.prompt || 'Which statement is correct?')}</p>
+    ${stmts}
+    <div class="bio-opts ${long ? 'bio-opts-long' : ''}">${(q.options || []).map((o, i) => optBtn(o, i, s, q)).join('')}</div>
+  </section>`;
+}
+
 function correctAnswerText(q) {
   if (q.t === 'match') return q.pairs.map((p) => `${p[0]} → ${p[1]}`).join(' · ');
   return q.options[q.a];
@@ -219,12 +332,16 @@ function canCheck(s, q) {
 }
 
 function footerHtml(s, q) {
+  if (q.t === 'learn') {
+    return `<footer class="bio-footer"><button type="button" class="bio-btn bio-btn-primary bio-btn-wide" data-bio-action="learn-next">Continue</button><button type="button" class="bio-learn-skip" data-bio-action="skip-learn">Skip to questions</button></footer>`;
+  }
   if (s.checked) {
     const ok = s.pickRight;
     const title = ok ? PRAISE[(s.idx + s.combo) % PRAISE.length] : 'Not quite';
     const correct = ok ? '' : `<div class="bio-correct-line">Correct answer: <strong>${esc(correctAnswerText(q))}</strong></div>`;
     let showEx = !!q.ex && !ok;
-    if (ok && q.ex && q.t === 'cloze' && String(q.text).length > 200) showEx = true;
+    if (q.challenge) showEx = !!q.ex;
+    else if (ok && q.ex && q.t === 'cloze' && String(q.text).length > 200) showEx = true;
     const ex = showEx ? `<p class="bio-explain">${esc(q.ex)}</p>` : '';
     return `<footer class="bio-footer ${ok ? 'ok' : 'bad'}" role="status" aria-live="polite">
       <div class="bio-feedback">
@@ -243,11 +360,15 @@ function footerHtml(s, q) {
 
 function dialogHtml() {
   if (B.confirm !== 'leave') return '';
+  const saved = B.session && B.session.kind === 'lesson';
+  const body = saved
+    ? 'Your progress is saved. Pick up where you left off anytime. Your hearts and streak are safe.'
+    : 'Your answers so far will not count. Your hearts and streak are safe.';
   return `<div class="bio-dialog-wrap" role="dialog" aria-modal="true" aria-label="Leave lesson">
     <div class="bio-dialog">
       <div class="bio-dialog-ico">🤔</div>
       <h2>Leave the lesson?</h2>
-      <p>Your answers so far will not count. Your hearts and streak are safe.</p>
+      <p>${body}</p>
       <div class="bio-dialog-btns">
         <button type="button" class="bio-btn bio-btn-primary" data-bio-action="confirm-stay">Keep going</button>
         <button type="button" class="bio-btn bio-btn-soft" data-bio-action="confirm-leave">Leave</button>
@@ -259,6 +380,8 @@ function dialogHtml() {
 export function renderPlayer(opts = {}) {
   const s = B.session;
   if (!s) return;
+  if (s.kind === 'lesson' && !s.result) { setActive(snapshotActive(s)); save(); }
+  const enter = enterScreen('player:' + s.kind + ':' + (s.lessonId || s.unitId || 'review'));
   const old = B.root.querySelector('.bio-overlay');
   const keep = opts.keepScroll !== false && old ? old.scrollTop : 0;
   let html;
@@ -269,13 +392,16 @@ export function renderPlayer(opts = {}) {
     if (!q) { html = `<div class="bio-overlay"><div class="bio-result"><h1>Loading…</h1></div></div>`; }
     else {
       let body;
-      if (q.t === 'cloze') body = clozeHtml(q, s);
+      if (q.t === 'learn') body = learnHtml(q);
+      else if (q.t === 'cloze') body = clozeHtml(q, s);
       else if (q.t === 'def') body = defHtml(q, s);
       else if (q.t === 'table') body = tableHtml(q, s);
       else if (q.t === 'match') body = matchHtml(q, s);
+      else if (q.t === 'mcq') body = mcqHtml(q, s);
       else body = defHtml(q, s);
-      const combo = s.combo >= 2 && !s.checked ? `<div class="bio-combo" key="${s.combo}">${ico('flame', 15)} ${s.combo} in a row</div>` : '';
-      html = `<div class="bio-overlay bio-overlay-player" data-bio-screen="player" data-qid="${esc(q.id)}" data-qtype="${esc(q.t)}" data-kind="${esc(s.kind)}">
+      const combo = s.combo >= 2 && !s.checked && q.t !== 'learn' ? `<div class="bio-combo" key="${s.combo}">${ico('flame', 15)} ${s.combo} in a row</div>` : '';
+      const mainCls = q.t === 'learn' ? 'bio-player-main bio-player-learn' : 'bio-player-main';
+      html = `<div class="bio-overlay bio-overlay-player ${enter ? 'bio-enter' : ''}" data-bio-screen="player" data-qid="${esc(q.id)}" data-qtype="${esc(q.t)}" data-kind="${esc(s.kind)}"${q.part ? ` data-part="${esc(q.part)}"` : ''}>
         <div class="bio-player">
           <header class="bio-player-top">
             <button type="button" class="bio-icon-btn" data-bio-action="leave" aria-label="Close lesson" title="Close lesson (Esc)">${ico('x', 17)}</button>
@@ -283,7 +409,7 @@ export function renderPlayer(opts = {}) {
             <div class="bio-hearts" aria-label="${s.kind === 'review' ? 'Practice mode' : s.hearts + ' hearts left'}">${heartsHtml(s)}</div>
           </header>
           ${combo}
-          <main class="bio-player-main">${body}</main>
+          <main class="${mainCls}">${body}</main>
           ${footerHtml(s, q)}
         </div>
         ${dialogHtml()}
@@ -291,6 +417,8 @@ export function renderPlayer(opts = {}) {
     }
   }
   B.root.innerHTML = html;
+  const lb = B.root.querySelector('.bio-learn-body');
+  if (lb && s.lessonUrl) fixNoteDom(lb, s.lessonUrl);
   const ov = B.root.querySelector('.bio-overlay');
   if (ov) ov.scrollTop = keep;
   const tw = B.root.querySelector('.bio-mini-table-wrap');
@@ -329,6 +457,7 @@ function resultHtml(r) {
         <div class="bio-rstat blue"><span>Accuracy</span><strong>${r.accuracy}%</strong></div>
         <div class="bio-rstat purple"><span>Best combo</span><strong>${r.combo} ${ico('flame', 15)}</strong></div>
       </div>
+      ${r.chalTotal ? `<div class="bio-result-chal">${ico('star', 13)} Challenge: ${r.chalFirst || 0} of ${r.chalTotal} correct</div>` : ''}
       ${r.perfect ? `<div class="bio-bonus">${ico('star', 14)} Perfect lesson — bonus +5 XP</div>` : ''}
       ${r.combo >= 5 ? `<div class="bio-bonus">${ico('flame', 14)} Combo bonus +5 XP</div>` : ''}
       <div class="bio-result-meta">${esc(r.score)} correct on the first try · ${fmtClock(r.timeMs)}</div>
@@ -376,6 +505,7 @@ function resultHtml(r) {
 
 /* ---------- game logic ---------- */
 function outOfHearts(s) {
+  setActive(null);
   s.result = { type: 'out', kind: s.kind, unitId: s.unitId, lessonId: s.lessonId, title: s.title };
   save();
   renderPlayer({ keepScroll: false });
@@ -384,6 +514,7 @@ function outOfHearts(s) {
 function applyChoiceResult(s, q, correct) {
   s.checked = true;
   s.pickRight = correct;
+  const isChal = !!q.challenge;
   if (correct) {
     s.combo++;
     s.maxCombo = Math.max(s.maxCombo, s.combo);
@@ -395,10 +526,15 @@ function applyChoiceResult(s, q, correct) {
     s.combo = 0;
     s.wrong.add(q.id);
     recordAnswer(q, false);
-    if (s.kind !== 'review') s.hearts = Math.max(0, s.hearts - 1);
+    if (s.kind !== 'review' && !isChal) s.hearts = Math.max(0, s.hearts - 1);
     sfx('wrong');
-    if (s.kind === 'lesson' && !s.requeued.has(q.id)) { s.requeued.add(q.id); s.queue.push(q); }
-    if (s.kind !== 'review' && s.hearts <= 0) { outOfHearts(s); return; }
+    if (s.kind === 'lesson' && !isChal && !s.requeued.has(q.id)) {
+      s.requeued.add(q.id);
+      const ci = s.queue.findIndex((st, i) => i > s.idx && st.part === 'challenge');
+      if (ci >= 0) s.queue.splice(ci, 0, q);
+      else s.queue.push(q);
+    }
+    if (s.kind !== 'review' && !isChal && s.hearts <= 0) { outOfHearts(s); return; }
     save();
   }
 }
@@ -424,6 +560,7 @@ function finishSession() {
   const today = todayKey();
   touchStreak(today);
   if (s.kind === 'lesson') {
+    setActive(null);
     const info = lessonInfo(s.lessonId);
     const prev = ls(s.lessonId) || {};
     const first = !prev.done;
@@ -454,9 +591,12 @@ function finishSession() {
         if (cp.ready && !cp.passed) next = { checkpoint: u.id, title: 'Unit checkpoint · ' + u.title };
       }
     }
+    const chalSteps = s.queue.filter((st) => st.part === 'challenge');
+    const chalTotal = chalSteps.length;
+    const chalFirst = chalSteps.filter((st) => !s.wrong.has(st.id)).length;
     s.result = {
       type: 'lesson', ok: true, xp, bonus, first, perfect, unitId: s.unitId, lessonId: s.lessonId,
-      title: s.title, unitTitle: s.unitTitle, combo: s.maxCombo, next,
+      title: s.title, unitTitle: s.unitTitle, combo: s.maxCombo, next, chalFirst, chalTotal,
       accuracy: total ? Math.round((s.firstTry / total) * 100) : 100, score: `${s.firstTry}/${total}`,
       timeMs: Date.now() - s.startedAt,
     };
@@ -523,9 +663,29 @@ const actions = {
     sfx('select');
     renderPlayer();
   },
+  'learn-next': () => {
+    const s = B.session; if (!s || s.result) return;
+    const q = s.queue[s.idx]; if (!q || q.t !== 'learn') return;
+    s.idx++;
+    if (s.idx >= s.queue.length) { finishSession(); return; }
+    resetQuestion(s);
+    sfx('tap');
+    renderPlayer({ keepScroll: false });
+  },
+  'skip-learn': () => {
+    const s = B.session; if (!s || s.result) return;
+    const q = s.queue[s.idx]; if (!q || q.t !== 'learn') return;
+    let i = s.idx;
+    while (i < s.queue.length && s.queue[i].t === 'learn') i++;
+    s.idx = Math.min(i, s.queue.length - 1);
+    s.learnSkipped = true;
+    resetQuestion(s);
+    sfx('tap');
+    renderPlayer({ keepScroll: false });
+  },
   check: () => {
     const s = B.session; if (!s || s.checked || s.result) return;
-    const q = s.queue[s.idx]; if (!q || q.t === 'match') return;
+    const q = s.queue[s.idx]; if (!q || q.t === 'match' || q.t === 'learn') return;
     if (s.pick == null) return;
     applyChoiceResult(s, q, s.pick === q.a);
     if (s.result) return;
@@ -639,7 +799,7 @@ const actions = {
 
 async function restartByKind(old) {
   for (let tries = 0; tries < 2; tries++) {
-    if (old.kind === 'lesson') { await startLesson(old.unitId, old.lessonId); return; }
+    if (old.kind === 'lesson') { await startLesson(old.unitId, old.lessonId, { fresh: true }); return; }
     if (old.kind === 'checkpoint') { await startCheckpoint(old.unitId); return; }
     await startReview(); return;
   }

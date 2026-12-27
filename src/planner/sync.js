@@ -508,6 +508,14 @@ function mergeBioCourse(local, remote) {
     }
   }
   out.mistakes = mistakes;
+  const la = isObj(local.active) ? local.active : null;
+  const ra = isObj(remote.active) ? remote.active : null;
+  const lT = Number(local.activeAt) || 0;
+  const rT = Number(remote.activeAt) || 0;
+  if (lT > rT) out.active = la;
+  else if (rT > lT) out.active = ra;
+  else out.active = la || ra || null;
+  out.activeAt = Math.max(lT, rT);
   return out;
 }
 
