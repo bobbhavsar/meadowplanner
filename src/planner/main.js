@@ -39,6 +39,7 @@ import { startDelight, launchPetals as confetti } from './delight.js';
 import { updateJournalSky } from './views-life.js';
 import { dailyScore } from './score.js';
 import { openBookReader, isReaderOpen, inspectPdf, isPdfFile, pdfErrorMessage, titleFromPdfFile } from './book-reader.js';
+import { openBioCourse } from './bio-course/index.js';
 import { saveBookPdf, deleteBookPdf, clearBookPdfs, pruneBookPdfs, ensurePdfRoom } from './book-storage.js';
 import {
   startSync, syncStatus, syncNow, sendSignInEmail, verifyCode, signInWithGoogle, signOutSync, turnOffSync,
@@ -1769,8 +1770,29 @@ function openFromMoreSheet(config) {
   openModal({ ...config, trigger: moreBtn });
 }
 
+/* XP for the USABO biology course: first-time awards use an xpLog key so they never double up. */
+function bioAward(xp, key, active) {
+  perform(() => {}, {
+    xp: xp > 0 && key ? xp : 0,
+    key: key || undefined,
+    active: !!active,
+    render: false,
+    silent: true,
+  });
+}
+function bioHooks() {
+  return {
+    getState: () => state,
+    save: () => { commitLocal(); if (syncRedrawHook) syncRedrawHook(); },
+    award: bioAward,
+    confetti: () => { try { confetti(); } catch (e) { /* ok */ } },
+    onClose: () => { renderApp({ preserveScroll: true }); },
+  };
+}
+
 const actions = {
   nav: (d) => navigate(d.view),
+  'open-bio-course': () => openBioCourse(bioHooks()),
   'close-modal': () => closeModal(),
   'open-more': () => {
     ui.moreOpen = true;

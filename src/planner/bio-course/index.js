@@ -1,0 +1,500 @@
+// USABO Biology course — path home, unit guidebook, intro screens and event wiring.
+// Notes are adapted from BiOGuide (bioguide.world), CC BY-NC-SA 4.0.
+import {
+  B, COURSE, UNITS, SECTION_COLORS, esc, fmtNum, fmtClock, todayKey, unitMeta, lessonInfo,
+  loadUnit, ls, isDone, isLessonUnlocked, checkpointState, nextTarget, allDoneCount,
+  totalLessonCount, streakDisplay, daysToExam, examLabel, dueCount, mistakeCount,
+  blankBio, ensureBio, save, toast, pct,
+} from './runtime.js';
+import { sfx, unlockAudio } from './sound.js';
+import { playerActions, startLesson, startCheckpoint, startReview, renderPlayer, escapePlayer } from './player.js';
+import { notesActions, openNotes } from './notes.js';
+import { ico } from './icons.js';
+
+const NODE_X = [0, 46, 64, 46, 0, -46, -64, -46];
+const TYPE_NAMES = { cloze: 'Fill in the blank', def: 'Term match', table: 'Table row', match: 'Match pairs' };
+
+function targetInfo() {
+  const t = nextTarget();
+  if (!t) return null;
+  if (t.type === 'checkpoint') return { type: 'checkpoint', unitId: t.unit.id, label: 'Unit ' + t.unit.num + ' checkpoint', title: t.unit.title };
+  return { type: 'lesson', unitId: t.unit.id, lessonId: t.lesson.id, label: 'Continue', title: t.lesson.title, doneCount: allDoneCount() };
+}
+
+/* ============================ PATH ============================ */
+export function renderPath() {
+  B.session = null;
+  B.confirm = null;
+  B.intro = null;
+  B.guide = null;
+  B.notes = null;
+  B.resetArm = false;
+  B.screen = 'path';
+  const s = B.s;
+  if (s.daily.day !== todayKey()) s.daily = { day: todayKey(), xp: 0 };
+  const target = targetInfo();
+  const done = allDoneCount();
+  const total = totalLessonCount();
+  const days = daysToExam();
+  const streak = streakDisplay();
+  const daily = s.daily.xp;
+  const goal = s.goal;
+  const goalPct = Math.min(1, daily / goal);
+  const R = 25, C = 2 * Math.PI * R;
+  const due = dueCount();
+  const mistakes = mistakeCount();
+  const ring = `<svg class="bio-ring" viewBox="0 0 60 60" aria-hidden="true">
+      <circle cx="30" cy="30" r="${R}" class="bio-ring-track"/>
+      <circle cx="30" cy="30" r="${R}" class="bio-ring-fill" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - goalPct)).toFixed(1)}" transform="rotate(-90 30 30)"/>
+    </svg><span class="bio-ring-ico">${daily >= goal ? ico('check', 22) : ico('target', 22)}</span>`;
+
+  const examCopy = days > 0
+    ? `<strong>${days}</strong><span>day${days === 1 ? '' : 's'} to go</span>`
+    : days === 0 ? `<strong>Today</strong><span>is the day — you've got this</span>` : `<strong>${Math.abs(days)}</strong><span>days since exam day — keep growing</span>`;
+
+  const hero = `<section class="bio-hero" data-color="green">
+    <div class="bio-hero-top">
+      <div class="bio-hero-exam">
+        <span class="bio-eyebrow">${esc(COURSE.examName)} · ${esc(examLabel())}</span>
+        <div class="bio-countdown">${examCopy}</div>
+        <p class="bio-hero-progress">${done} of ${total} lessons complete</p>
+        <div class="bio-bar bio-bar-dark"><span style="width:${pct(done, total)}%"></span></div>
+      </div>
+      <div class="bio-goal" title="Daily goal: ${goal} XP">
+        <div class="bio-ring-wrap">${ring}</div>
+        <div class="bio-goal-text"><strong>${daily}/${goal} XP</strong><span>daily goal</span></div>
+      </div>
+    </div>
+    <div class="bio-hero-cta">
+      ${target
+    ? `<button type="button" class="bio-btn bio-btn-hero bio-continue" data-bio-action="continue-next"><span class="bio-continue-kicker">${target.type === 'checkpoint' ? 'Checkpoint ready' : 'Continue'}</span><span class="bio-continue-title">${esc(target.title)}</span></button>`
+    : `<button type="button" class="bio-btn bio-btn-hero" data-bio-action="start-review"><span class="bio-continue-kicker">Course complete</span><span class="bio-continue-title">🎉 All lessons done — keep it fresh with review</span></button>`}
+      <button type="button" class="bio-btn bio-btn-review ${due ? '' : 'is-quiet'}" data-bio-action="start-review" title="${due ? due + ' questions due for review' : 'Nothing due right now'}">
+        <span class="bio-review-ico">${ico('refresh', 18)}</span>
+        <span class="bio-review-text"><strong>Review</strong><span>${due ? due + ' due' : mistakes ? 'nothing due' : 'all clear'}</span></span>
+      </button>
+    </div>
+  </section>`;
+
+  // sections + units + path
+  let html = '';
+  let sectionNo = 0;
+  for (const sec of COURSE.sections) {
+    const secUnits = UNITS.filter((u) => u.section === sec.id);
+    if (!secUnits.length) continue;
+    sectionNo++;
+    const secColor = SECTION_COLORS[sec.id] || 'green';
+    html += `<div class="bio-section-head" data-color="${secColor}">
+      <span class="bio-section-kicker">Section ${sectionNo}</span>
+      <h2>${esc(sec.title)}</h2>
+      <p>${esc(sec.sub || '')}</p>
+    </div>`;
+    for (const u of secUnits) {
+      const unlocked = !!B.s.unlocked[u.id];
+      const free = B.s.unlocked[u.id] === 'jump';
+      const prog = { done: 0, total: u.lessons.length };
+      for (const l of u.lessons) if (isDone(l.id)) prog.done++;
+      const allDone = prog.done >= prog.total;
+      const cp = checkpointState(u.id);
+      const entries = [];
+      u.lessons.forEach((l, i) => {
+        const lDone = isDone(l.id);
+        const lUnlocked = unlocked && (free || i === 0 || lDone || isDone(u.lessons[i - 1].id));
+        const isCurrent = !!(target && target.type === 'lesson' && target.lessonId === l.id);
+        entries.push({ kind: 'lesson', meta: l, index: i, done: lDone, unlocked: lUnlocked, current: isCurrent });
+      });
+      entries.push({ kind: 'checkpoint', done: cp.passed, unlocked: cp.unlocked, ready: cp.unlocked && !cp.passed, current: !!(target && target.type === 'checkpoint' && target.unitId === u.id), cp });
+      let nodes = '';
+      entries.forEach((e, i) => {
+        const x = NODE_X[i % NODE_X.length];
+        const xn = NODE_X[(i + 1) % NODE_X.length];
+        let btn = '', label = '', cls = '', bubble = '';
+        if (e.kind === 'lesson') {
+          cls = e.done ? 'is-done' : !e.unlocked ? 'is-locked' : e.current ? 'is-current' : 'is-open';
+          const nodeIco = e.done ? ico('star', 32) : !e.unlocked ? ico('lock', 26) : ico('play', 28);
+          if (e.current && e.unlocked) bubble = '<span class="bio-start-bubble">START</span>';
+          btn = `<button type="button" class="bio-node-btn" data-bio-action="open-lesson" data-unit="${u.id}" data-lesson="${esc(e.meta.id)}" aria-label="${esc(e.meta.title)}${e.done ? ' (completed)' : !e.unlocked ? ' (locked)' : ''}" ${!e.unlocked ? 'aria-disabled="true"' : ''}>${nodeIco}</button>`;
+          label = `<span class="bio-node-label">${esc(e.meta.title)}</span>`;
+        } else {
+          cls = e.done ? 'is-cp is-done' : e.ready ? 'is-cp is-current' : 'is-cp is-locked';
+          if (e.ready) bubble = '<span class="bio-start-bubble bio-checkpoint-bubble">CHECKPOINT</span>';
+          const nodeIco = e.done ? ico('trophy', 30) : e.ready ? ico('flag', 28) : ico('lock', 26);
+          btn = `<button type="button" class="bio-node-btn" data-bio-action="open-checkpoint" data-unit="${u.id}" aria-label="Unit ${u.num} checkpoint${e.done ? ' (passed)' : e.ready ? ' (ready)' : ' (locked)'}" ${!e.ready ? 'aria-disabled="true"' : ''}>${nodeIco}</button>`;
+          label = `<span class="bio-node-label bio-node-cplabel">${e.done ? 'Checkpoint ✓' : 'Unit checkpoint'}</span>`;
+        }
+        const hasNext = i < entries.length - 1;
+        const link = hasNext ? `<svg class="bio-link ${e.done ? 'is-done' : ''}" viewBox="0 0 160 126" width="160" height="126" aria-hidden="true"><path d="M ${80 + x} 0 C ${80 + x} 58, ${80 + xn} 68, ${80 + xn} 126" fill="none" stroke-width="6" stroke-linecap="round" stroke-dasharray="0.1 13"/></svg>` : '';
+        nodes += `<li class="bio-node ${cls}" style="--x:${x}px">${link}<div class="bio-node-holder">${bubble}${btn}</div>${label}</li>`;
+      });
+      const lockedStrip = !unlocked
+        ? `<div class="bio-unit-lockstrip"><span>🔒 Finish the previous checkpoint to unlock${allDone ? '' : ' this unit'}</span><button type="button" class="bio-linkbtn" data-bio-action="jump-unit" data-unit="${u.id}">Jump ahead</button></div>`
+        : '';
+      html += `<section class="bio-unit ${unlocked ? '' : 'is-locked'}" data-unit="${u.id}" data-color="${u.color}">
+        <header class="bio-unit-head">
+          <div class="bio-unit-badge">${u.icon}</div>
+          <div class="bio-unit-text">
+            <span class="bio-eyebrow">Unit ${u.num}${free ? ' · jumped ahead' : ''}</span>
+            <h3>${esc(u.title)}</h3>
+            <p>${esc(u.blurb)}</p>
+            <div class="bio-unit-prog"><div class="bio-bar"><span style="width:${pct(prog.done, prog.total)}%"></span></div><span class="bio-unit-count">${prog.done}/${prog.total}</span></div>
+          </div>
+          <button type="button" class="bio-btn bio-btn-guide" data-bio-action="open-guidebook" data-unit="${u.id}" title="Read all notes in this unit">${ico('book', 15)} Guidebook</button>
+        </header>
+        ${lockedStrip}
+        <ol class="bio-path" aria-label="${esc(u.title)} lessons">${nodes}</ol>
+      </section>`;
+    }
+  }
+
+  const topbar = `<header class="bio-topbar">
+    <button type="button" class="bio-icon-btn bio-close" data-bio-action="close-course" aria-label="Close course" title="Close course">${ico('x', 17)}</button>
+    <div class="bio-brand"><span class="bio-brand-ico">🧬</span><div class="bio-brand-text"><strong>USABO Biology</strong><span>${COURSE.stats.lessons} lessons · exam ${esc(examLabel())}</span></div></div>
+    <div class="bio-chips">
+      <span class="bio-chip-stat bio-chip-streak" title="Day streak">${ico('flame', 15)} ${streak}</span>
+      <span class="bio-chip-stat bio-chip-xp" title="Course XP">${ico('bolt', 15)} ${fmtNum(s.xp)}</span>
+      <button type="button" class="bio-icon-btn bio-sound" data-bio-action="toggle-sound" aria-label="${s.sound ? 'Turn sound off' : 'Turn sound on'}" title="${s.sound ? 'Sound on' : 'Sound off'}">${s.sound ? ico('speaker', 18) : ico('mute', 18)}</button>
+    </div>
+  </header>`;
+
+  const foot = `<footer class="bio-foot">
+    <div class="bio-foot-card">
+      <p><strong>Notes from BiOGuide.</strong> Lesson notes are adapted from <a href="https://bioguide.world/" target="_blank" rel="noopener">BiOGuide</a> (bioguide.world) under the <a href="${esc(COURSE.attribution.licenseUrl)}" target="_blank" rel="noopener">${esc(COURSE.attribution.license)}</a> licence. Practice questions, course structure and interface are original to Meadow. Free and non-commercial.</p>
+      <p class="bio-foot-stats">${COURSE.stats.lessons} lessons · ${COURSE.stats.units} units · ${fmtNum(COURSE.stats.questions)} questions · ${fmtNum(COURSE.stats.words)} words of notes</p>
+      <div class="bio-foot-row">
+        <button type="button" class="bio-linkbtn ${B.resetArm ? 'is-danger' : ''}" data-bio-action="reset-progress">${B.resetArm ? 'Tap again to erase all course progress' : 'Reset course progress'}</button>
+        <span class="bio-foot-note">Progress saves on this device and syncs with your planner.</span>
+      </div>
+    </div>
+  </footer>`;
+
+  B.root.innerHTML = `<div class="bio-overlay bio-path-overlay" data-bio-screen="path">${topbar}<div class="bio-shell">${hero}${html}${foot}</div></div>`;
+  const ov = B.root.querySelector('.bio-overlay');
+  if (ov) {
+    ov.scrollTop = 0;
+    if (done > 0) {
+      requestAnimationFrame(() => {
+        const cur = B.root.querySelector('.bio-node.is-current, .bio-node.is-cp.is-current');
+        if (cur && typeof cur.scrollIntoView === 'function') cur.scrollIntoView({ block: 'center' });
+      });
+    }
+  }
+}
+
+/* ============================ INTRO ============================ */
+export async function openIntro(unitId, lessonId) {
+  const meta = unitMeta(unitId);
+  if (!meta) return;
+  const idx = meta.lessons.findIndex((l) => l.id === lessonId);
+  if (idx < 0) return;
+  const unit = await loadUnit(unitId);
+  const lesson = unit.lessons.find((l) => l.id === lessonId);
+  const lmeta = meta.lessons[idx];
+  const st = ls(lessonId);
+  const done = !!(st && st.done);
+  const unlocked = isLessonUnlocked(unitId, idx);
+  const typeCounts = {};
+  for (const q of lesson.questions) typeCounts[q.t] = (typeCounts[q.t] || 0) + 1;
+  const mixChips = Object.entries(typeCounts).map(([t, n]) => `<span class="bio-mix-chip">${esc(TYPE_NAMES[t] || t)} <b>×${n}</b></span>`).join('');
+  const secChips = (lesson.notes || []).map((s) => `<span class="bio-sec-chip">${esc(s.title)}</span>`).join('');
+  B.intro = { unitId, lessonId };
+  B.session = null;
+  B.guide = null;
+  B.notes = null;
+  B.screen = 'intro';
+  B.confirm = null;
+  const html = `<div class="bio-overlay bio-intro-overlay" data-bio-screen="intro" data-color="${meta.color}">
+    <div class="bio-intro">
+      <header class="bio-intro-top">
+        <button type="button" class="bio-icon-btn" data-bio-action="intro-back" aria-label="Back to path" title="Back to path">${ico('back', 17)}</button>
+        <span class="bio-eyebrow">Unit ${meta.num} · ${esc(meta.title)}</span>
+      </header>
+      <div class="bio-intro-card">
+        <div class="bio-intro-ico">${meta.icon}</div>
+        <h1>${esc(lesson.title)}</h1>
+        <p class="bio-intro-desc">${esc(lesson.desc || '')}</p>
+        <div class="bio-intro-meta">
+          <span>${ico('pencil', 14)} ${lesson.questions.length} questions</span><span>${ico('clock', 14)} ${lmeta.minutes} min</span><span>${ico('book', 14)} ${fmtNum(lmeta.words)} words</span><span class="bio-pill">${esc(lesson.level || 'Intermediate')}</span>
+        </div>
+        <div class="bio-intro-plan">
+          <div class="bio-intro-planrow"><span class="bio-intro-plank">You will practise</span><div class="bio-mixchips">${mixChips}</div></div>
+          <div class="bio-intro-planrow"><span class="bio-intro-plank">In the guidebook</span><div class="bio-mixchips">${secChips}</div></div>
+        </div>
+        ${done ? `<div class="bio-intro-done">✓ Completed${st.times > 1 ? ` · ${st.times} times` : ''} · best ${st.best || 0}/${lesson.questions.length} on the first try</div>` : ''}
+        ${!unlocked ? `<div class="bio-intro-locked">🔒 This lesson is locked. Finish the earlier lessons first, or tap <strong>Jump ahead</strong> on the unit banner.</div>` : ''}
+        <div class="bio-intro-btns">
+          <button type="button" class="bio-btn bio-btn-primary bio-btn-wide bio-btn-lg" data-bio-action="intro-start" ${unlocked ? '' : 'disabled'}>${done ? 'Practice again' : 'Start lesson'}</button>
+          <button type="button" class="bio-btn bio-btn-soft bio-btn-wide" data-bio-action="intro-notes">${ico('book', 16)} Read the guidebook first</button>
+        </div>
+        <p class="bio-intro-foot">${done ? 'Replays earn 5 XP plus combo and perfect-lesson bonuses.' : 'Earn 10 XP plus bonuses. First time through also earns +15 planner XP.'}</p>
+        <p class="bio-intro-keys">Keys: 1–4 or A–D pick an answer · Enter check or continue · Esc leave</p>
+      </div>
+    </div>
+  </div>`;
+  B.root.innerHTML = html;
+  const ov = B.root.querySelector('.bio-overlay');
+  if (ov) ov.scrollTop = 0;
+}
+
+/* ============================ GUIDEBOOK HUB ============================ */
+export async function renderGuidebook(unitId) {
+  const meta = unitMeta(unitId);
+  if (!meta) { renderPath(); return; }
+  const unit = await loadUnit(unitId);
+  B.guide = { unitId };
+  B.session = null;
+  B.intro = null;
+  B.notes = null;
+  B.screen = 'guidebook';
+  B.confirm = null;
+  const rows = unit.lessons.map((l, i) => {
+    const lmeta = meta.lessons[i];
+    const unlocked = isLessonUnlocked(unitId, i);
+    const done = isDone(l.id);
+    return `<article class="bio-gb-row ${done ? 'is-done' : ''}">
+      <div class="bio-gb-num">${done ? ico('check', 16) : i + 1}</div>
+      <div class="bio-gb-text"><strong>${esc(l.title)}</strong><span>${fmtNum(lmeta.words)} words · ${lmeta.minutes} min read · ${lmeta.q} questions</span></div>
+      <div class="bio-gb-btns">
+        <button type="button" class="bio-btn bio-btn-soft bio-btn-sm" data-bio-action="gb-notes" data-lesson="${esc(l.id)}">${ico('book', 14)} Notes</button>
+        <button type="button" class="bio-btn bio-btn-primary bio-btn-sm" data-bio-action="gb-practice" data-lesson="${esc(l.id)}" ${unlocked ? '' : 'disabled'}>${done ? 'Practice' : 'Start'}</button>
+      </div>
+    </article>`;
+  }).join('');
+  const html = `<div class="bio-overlay bio-gb-overlay" data-bio-screen="guidebook" data-color="${meta.color}">
+    <header class="bio-gb-top">
+      <button type="button" class="bio-icon-btn" data-bio-action="guide-back" aria-label="Back to path" title="Back to path">${ico('back', 17)}</button>
+      <span class="bio-eyebrow">Unit ${meta.num} guidebook</span>
+    </header>
+    <div class="bio-gb-shell">
+      <div class="bio-gb-head">
+        <div class="bio-unit-badge">${meta.icon}</div>
+        <div><span class="bio-eyebrow">Unit ${meta.num}</span><h1>${esc(meta.title)}</h1><p>${esc(meta.blurb)}</p></div>
+      </div>
+      <p class="bio-gb-note">Every lesson's full notes, straight from BiOGuide. Read first, then practice.</p>
+      <div class="bio-gb-list">${rows}</div>
+      <footer class="bio-gb-foot">
+        <div class="bio-attr"><strong>Source &amp; licence.</strong> Notes adapted from <a href="https://bioguide.world/" target="_blank" rel="noopener">BiOGuide</a> under <a href="${esc(COURSE.attribution.licenseUrl)}" target="_blank" rel="noopener">${esc(COURSE.attribution.license)}</a>.</div>
+        <button type="button" class="bio-btn bio-btn-soft" data-bio-action="guide-back">Back to path</button>
+      </footer>
+    </div>
+  </div>`;
+  B.root.innerHTML = html;
+  const ov = B.root.querySelector('.bio-overlay');
+  if (ov) ov.scrollTop = 0;
+}
+
+/* ============================ ACTIONS ============================ */
+function continueNext() {
+  const t = nextTarget();
+  if (!t) { startReview(); return; }
+  if (t.type === 'checkpoint') return startCheckpoint(t.unit.id);
+  return openIntro(t.unit.id, t.lesson.id);
+}
+
+function openLessonAction(d) {
+  const info = lessonInfo(d.lesson);
+  if (!info) return;
+  if (!isLessonUnlocked(info.unit.id, info.index)) {
+    toast('Locked for now — finish the previous lesson, or jump ahead on the unit banner.');
+    return;
+  }
+  return openIntro(info.unit.id, d.lesson);
+}
+
+function openCheckpointAction(unitId) {
+  const cp = checkpointState(unitId);
+  if (!B.s.unlocked[unitId]) { toast('This unit is locked. Pass the previous checkpoint or tap Jump ahead.'); return; }
+  if (!cp.ready) { toast('Finish every lesson in this unit to unlock the checkpoint.'); return; }
+  return startCheckpoint(unitId);
+}
+
+function jumpUnit(unitId) {
+  const meta = unitMeta(unitId);
+  if (!meta || B.s.unlocked[unitId]) return;
+  B.s.unlocked[unitId] = 'jump';
+  save();
+  sfx('select');
+  toast(`Unit ${meta.num} unlocked — you can jump straight in.`);
+  renderPath();
+}
+
+function resetProgress() {
+  if (!B.resetArm) {
+    B.resetArm = true;
+    const btn = B.root.querySelector('[data-bio-action="reset-progress"]');
+    if (btn) { btn.textContent = 'Tap again to erase all course progress'; btn.classList.add('is-danger'); }
+    toast('Tap again to erase all course progress: XP, streak and review history.');
+    return;
+  }
+  const state = B.hooks.getState();
+  state.bioCourse = blankBio();
+  B.s = ensureBio(state);
+  B.resetArm = false;
+  save();
+  toast('Course progress reset. A fresh start!');
+  renderPath();
+}
+
+function closeCourse() {
+  if (B.session && !B.session.result) { B.confirm = 'leave'; renderPlayer(); return; }
+  hardClose();
+}
+
+function hardClose() {
+  B.open = false;
+  B.session = null;
+  B.notes = null;
+  B.intro = null;
+  B.guide = null;
+  B.confirm = null;
+  B.resetArm = false;
+  B.screen = 'path';
+  document.body.classList.remove('bio-open');
+  if (B.root) B.root.innerHTML = '';
+  try { if (B.focusBefore && typeof B.focusBefore.focus === 'function') B.focusBefore.focus({ preventScroll: true }); } catch (e) { /* ok */ }
+  try { if (B.hooks && B.hooks.onClose) B.hooks.onClose(); } catch (e) { /* ok */ }
+}
+
+const actions = {
+  'close-course': closeCourse,
+  escape: () => {
+    if (B.screen === 'player' && B.session) { escapePlayer(); return; }
+    if (B.screen === 'notes') { notesActions['notes-back'](); return; }
+    if (B.screen === 'intro' || B.screen === 'guidebook') { renderPath(); return; }
+    hardClose();
+  },
+  'toggle-sound': () => {
+    B.s.sound = !B.s.sound;
+    save();
+    if (B.s.sound) { unlockAudio(); sfx('select'); }
+    if (B.screen === 'path') renderPath();
+    else toast(B.s.sound ? 'Sound on' : 'Sound off');
+    if (B.screen !== 'path') {
+      const btn = B.root.querySelector('[data-bio-action="toggle-sound"]');
+      if (btn) btn.innerHTML = B.s.sound ? ico('speaker', 18) : ico('mute', 18);
+    }
+  },
+  'continue-next': continueNext,
+  'start-review': () => startReview(),
+  'jump-unit': (d) => jumpUnit(d.unit),
+  'open-lesson': openLessonAction,
+  'open-checkpoint': (d) => openCheckpointAction(d.unit),
+  'open-guidebook': (d) => renderGuidebook(d.unit),
+  'intro-back': () => renderPath(),
+  'intro-start': () => {
+    const i = B.intro;
+    if (!i) return;
+    unlockAudio();
+    return startLesson(i.unitId, i.lessonId);
+  },
+  'intro-notes': () => {
+    const i = B.intro;
+    if (!i) return;
+    return B.go.notes(i.unitId, i.lessonId, () => openIntro(i.unitId, i.lessonId));
+  },
+  'guide-back': () => renderPath(),
+  'gb-notes': (d) => {
+    const g = B.guide;
+    if (!g) return;
+    return B.go.notes(g.unitId, d.lesson, () => renderGuidebook(g.unitId));
+  },
+  'gb-practice': (d) => {
+    const g = B.guide;
+    if (!g) return;
+    return openLessonAction({ lesson: d.lesson });
+  },
+  'reset-progress': resetProgress,
+};
+Object.assign(actions, playerActions, notesActions);
+
+function onRootClick(e) {
+  if (!B.open) return;
+  const el = e.target.closest && e.target.closest('[data-bio-action]');
+  if (!el || !B.root.contains(el)) return;
+  const act = el.dataset.bioAction;
+  const fn = actions[act];
+  if (!fn) return;
+  e.preventDefault();
+  try {
+    const res = fn(el.dataset, el, e);
+    if (res && typeof res.catch === 'function') {
+      res.catch((err) => { console.error('Bio course error:', act, err); toast('Something went wrong there. Please try again.'); });
+    }
+  } catch (err) {
+    console.error('Bio course error:', act, err);
+    toast('Something went wrong there. Please try again.');
+  }
+}
+
+function onKeyDown(e) {
+  if (!B.open) return;
+  const t = e.target;
+  const inField = t && t.closest && t.closest('input, textarea, select, [contenteditable="true"]');
+  if (e.key === 'Escape') {
+    if (inField) return;
+    e.preventDefault();
+    e.stopPropagation();
+    actions.escape();
+    return;
+  }
+  if (inField) return;
+  e.stopPropagation();
+  if (B.screen !== 'player' || !B.session) return;
+  const s = B.session;
+  if (s.result) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const btn = B.root.querySelector('.bio-result-btns .bio-btn-primary');
+      if (btn) btn.click();
+    }
+    return;
+  }
+  if (B.confirm === 'leave') {
+    if (e.key === 'Enter') { e.preventDefault(); actions['confirm-stay'](); }
+    return;
+  }
+  const q = s.queue[s.idx];
+  if (!q) return;
+  const key = String(e.key || '').toLowerCase();
+  const optIdx = /^[1-4]$/.test(key) ? Number(key) - 1 : key.length === 1 && key >= 'a' && key <= 'd' ? key.charCodeAt(0) - 97 : -1;
+  if (optIdx >= 0 && !s.checked && q.options && (q.t === 'cloze' || q.t === 'def' || q.t === 'table') && optIdx < q.options.length) {
+    e.preventDefault();
+    actions.pick({ i: optIdx });
+    return;
+  }
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (s.checked) actions.continue();
+    else if (q.t !== 'match') actions.check();
+  }
+}
+
+/* ============================ LIFECYCLE ============================ */
+export function openBioCourse(hooks) {
+  if (B.open) return;
+  const root = document.getElementById('bio-course-root');
+  if (!root) { console.warn('bio-course-root is missing from index.html'); return; }
+  B.hooks = hooks;
+  B.root = root;
+  const state = hooks.getState();
+  B.s = ensureBio(state);
+  B.open = true;
+  B.focusBefore = document.activeElement;
+  document.body.classList.add('bio-open');
+  if (!B.listening) {
+    root.addEventListener('click', onRootClick);
+    document.addEventListener('keydown', onKeyDown, true);
+    B.listening = true;
+  }
+  B.go = {
+    path: renderPath,
+    intro: (unitId, lessonId) => openIntro(unitId, lessonId),
+    notes: (unitId, lessonId, back) => openNotes(unitId, lessonId, back || (() => { B.notes = null; if (B.guide) renderGuidebook(B.guide.unitId); else renderPath(); })),
+  };
+  renderPath();
+}
+
+export function closeBioCourse() {
+  if (B.open) hardClose();
+}
+
+export { renderPlayer };

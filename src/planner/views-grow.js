@@ -474,5 +474,15 @@ export function renderStudy(state, ui) {
     ${wg.show('decks') ? `<div class="section-head flash-section-head"><div><h2>Flashcards</h2><span>Active recall, a few cards at a time. Spaced repetition is built in.</span></div><button class="btn btn-primary btn-sm" data-action="add-deck">${icon('plus', 'ic-sm')} New deck</button></div>
     ${(state.decks || []).length ? `<div class="deck-grid">${deckCards}</div>` : `<div class="card">${emptyState('cards', 'Make a little deck', 'Turn facts you want to remember into question-and-answer cards. Review them here as they come due.', 'Create a deck', 'add-deck')}</div>`}` : ''}
     ${wg.allHidden ? widgetEmptyHtml('study') : ''}
+    <section class="card study-bio-card">
+      <div class="study-bio-art" aria-hidden="true">🧬</div>
+      <div class="study-bio-text">
+        <div class="eyebrow">USABO prep · New course</div>
+        <h2 class="serif">Biology, the Duolingo way.</h2>
+        <p class="muted">Every BiOGuide theory note turned into a game: 126 bite-size lessons with fill-in-the-blanks, term match-ups, table completions, unit checkpoints, a full guidebook and spaced review. Keep a streak, have fun, and walk into March 3 ready.</p>
+        <div class="study-bio-meta"><span>126 lessons</span><span>38 units</span><span>1,254 questions</span><span>Free</span></div>
+      </div>
+      <button class="btn btn-primary study-bio-btn" type="button" data-action="open-bio-course">Open the biology course →</button>
+    </section>
   </div>`;
 }

@@ -964,6 +964,7 @@ export function createBlankState(profileOverrides = {}) {
     tombstones: {},
     wellness: { water: {}, sleep: {}, breathing: {} },
     focusTimer: { mode: 'focus', durations: { focus: 25, deep: 50, break: 5, custom: 30 }, running: false, endsAt: null, remainingSec: 25 * 60, subject: 'Biology', sessionStart: null, timerId: null, countUp: false, elapsedSec: 0, taskId: null },
+    bioCourse: null,
     lastBackupAt: null
   };
 }
@@ -1215,6 +1216,7 @@ function ensureShape(state) {
   if (merged.wellness.updated !== undefined && (!merged.wellness.updated || typeof merged.wellness.updated !== 'object' || Array.isArray(merged.wellness.updated))) delete merged.wellness.updated;
   merged.focusTimer = { ...blank.focusTimer, ...(state.focusTimer || {}) };
   merged.focusTimer.durations = { ...blank.focusTimer.durations, ...(state.focusTimer?.durations || {}) };
+  if (merged.bioCourse !== null && (typeof merged.bioCourse !== 'object' || Array.isArray(merged.bioCourse))) merged.bioCourse = null;
   merged.xp = Math.max(0, Math.floor(Number(merged.xp) || 0));
   merged.freeDays = Math.max(0, Math.min(5, Math.floor(Number(merged.freeDays) || 0)));
   merged.activeDayCount = Math.max(merged.activeDays.length, Math.floor(Number(merged.activeDayCount) || 0));

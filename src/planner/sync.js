@@ -345,6 +345,7 @@ export function mergeStates(local, remote) {
   }
   out.xpLog = mergeMaps(L.xpLog, R.xpLog);
   out.booksPagesLog = mergeMaps(L.booksPagesLog, R.booksPagesLog);
+  out.bioCourse = mergeBioCourse(L.bioCourse, R.bioCourse);
   {
     const lw = L.wellness && typeof L.wellness === 'object' ? L.wellness : {};
     const rw = R.wellness && typeof R.wellness === 'object' ? R.wellness : {};
@@ -419,6 +420,94 @@ export function mergeStates(local, remote) {
   out.createdAt = Math.min(Number(L.createdAt) || 0, Number(R.createdAt) || 0) || L.createdAt;
   out.lastBackupAt = newerStamp(L.lastBackupAt, R.lastBackupAt);
   out.version = L.version;
+  return out;
+}
+
+/** Merge the biology course: keep both devices' progress without losing any work. */
+function mergeBioCourse(local, remote) {
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  if (!isObj(local)) return isObj(remote) ? remote : (remote ?? local ?? null);
+  if (!isObj(remote)) return local;
+  const out = { ...remote, ...local };
+  out.xp = Math.max(Number(local.xp) || 0, Number(remote.xp) || 0);
+  out.best = Math.max(Number(local.best) || 0, Number(remote.best) || 0);
+  const lDay = String(local.lastDay || '');
+  const rDay = String(remote.lastDay || '');
+  if (rDay > lDay) { out.lastDay = rDay; out.streak = Number(remote.streak) || 0; }
+  else { out.lastDay = lDay; out.streak = Number(local.streak) || 0; }
+  out.best = Math.max(out.best, out.streak);
+  const ld = isObj(local.daily) ? local.daily : {};
+  const rd = isObj(remote.daily) ? remote.daily : {};
+  out.daily = String(ld.day || '') >= String(rd.day || '') ? { ...rd, ...ld } : { ...ld, ...rd };
+  const unlocked = {};
+  for (const src of [remote.unlocked, local.unlocked]) {
+    if (!isObj(src)) continue;
+    for (const [k, v] of Object.entries(src)) {
+      if (!v) continue;
+      unlocked[k] = unlocked[k] === 'jump' || v === 'jump' ? 'jump' : (unlocked[k] || v);
+    }
+  }
+  out.unlocked = unlocked;
+  const units = isObj(remote.units) ? { ...remote.units } : {};
+  if (isObj(local.units)) {
+    for (const [k, lu] of Object.entries(local.units)) {
+      const ru = units[k];
+      if (!isObj(ru) || !isObj(lu)) { units[k] = lu || ru; continue; }
+      const lc = isObj(lu.checkpoint) ? lu.checkpoint : {};
+      const rc = isObj(ru.checkpoint) ? ru.checkpoint : {};
+      units[k] = {
+        ...ru, ...lu, done: !!(ru.done || lu.done),
+        checkpoint: {
+          passed: !!(lc.passed || rc.passed),
+          best: Math.max(Number(lc.best) || 0, Number(rc.best) || 0),
+          attempts: Math.max(Number(lc.attempts) || 0, Number(rc.attempts) || 0),
+          xp: Math.max(Number(lc.xp) || 0, Number(rc.xp) || 0),
+        },
+      };
+    }
+  }
+  out.units = units;
+  const lessons = isObj(remote.lessons) ? { ...remote.lessons } : {};
+  if (isObj(local.lessons)) {
+    for (const [k, ll] of Object.entries(local.lessons)) {
+      const rl = lessons[k];
+      if (!isObj(rl) || !isObj(ll)) { lessons[k] = ll || rl; continue; }
+      lessons[k] = {
+        ...rl, ...ll, done: !!(rl.done || ll.done),
+        times: Math.max(Number(rl.times) || 0, Number(ll.times) || 0),
+        best: Math.max(Number(rl.best) || 0, Number(ll.best) || 0),
+        xp: Math.max(Number(rl.xp) || 0, Number(ll.xp) || 0),
+        last: String(ll.last || '') >= String(rl.last || '') ? ll.last : rl.last,
+      };
+    }
+  }
+  out.lessons = lessons;
+  const mastery = isObj(remote.mastery) ? { ...remote.mastery } : {};
+  if (isObj(local.mastery)) {
+    for (const [k, lm] of Object.entries(local.mastery)) {
+      const rm = mastery[k];
+      if (!isObj(lm)) continue;
+      if (!isObj(rm)) { mastery[k] = lm; continue; }
+      const lb = Number(lm.box) || 0, rb = Number(rm.box) || 0;
+      if (lb > rb) mastery[k] = lm;
+      else if (rb > lb) mastery[k] = rm;
+      else mastery[k] = String(lm.due || '') >= String(rm.due || '') ? lm : rm;
+    }
+  }
+  out.mastery = mastery;
+  const mistakes = isObj(remote.mistakes) ? { ...remote.mistakes } : {};
+  if (isObj(local.mistakes)) {
+    for (const [k, lx] of Object.entries(local.mistakes)) {
+      const rx = mistakes[k];
+      if (!isObj(lx)) continue;
+      if (!isObj(rx)) { mistakes[k] = lx; continue; }
+      mistakes[k] = {
+        n: Math.max(Number(lx.n) || 0, Number(rx.n) || 0),
+        last: String(lx.last || '') >= String(rx.last || '') ? lx.last : rx.last,
+      };
+    }
+  }
+  out.mistakes = mistakes;
   return out;
 }
 
