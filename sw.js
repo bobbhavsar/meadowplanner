@@ -1,5 +1,5 @@
 // Meadow Planner Service Worker — network first, with an offline fallback.
-const CACHE_NAME = 'meadow-planner-v56';
+const CACHE_NAME = 'meadow-planner-v57';
 const ASSETS_TO_CACHE = [
   './',
   './manifest.json',
@@ -93,6 +93,8 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (!url.protocol.startsWith('http')) return;
+  // Local course diagrams use the browser HTTP cache directly.
+  if (url.origin === self.location.origin && url.pathname.startsWith('/assets/bio/')) return;
   if (url.origin !== self.location.origin && !url.hostname.includes('fonts.g')) return;
 
   event.respondWith(

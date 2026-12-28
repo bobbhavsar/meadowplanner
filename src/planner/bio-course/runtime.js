@@ -413,6 +413,7 @@ function absUrl(href, base) {
   try {
     if (/^https?:\/\//i.test(href)) return href;
     if (href.startsWith('//')) return 'https:' + href;
+    if (href.startsWith('/')) return href;
     return new URL(href, base || 'https://bioguide.world/').href;
   } catch (e) { return href; }
 }
@@ -431,8 +432,7 @@ export function fixNoteDom(container, baseUrl) {
   container.querySelectorAll('img[src]').forEach((img) => {
     const src = img.getAttribute('src') || '';
     if (!/^https?:\/\//i.test(src)) img.setAttribute('src', absUrl(src, baseUrl));
-    img.setAttribute('loading', 'lazy');
-    img.setAttribute('referrerpolicy', 'no-referrer');
+    img.setAttribute('loading', 'eager');
     img.setAttribute('decoding', 'async');
   });
 }

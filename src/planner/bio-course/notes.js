@@ -1,5 +1,5 @@
 // Guidebook reader: full lesson notes with section navigation.
-import { B, COURSE, esc, loadUnit, unitMeta, lessonInfo, toast, enterScreen } from './runtime.js';
+import { B, COURSE, esc, loadUnit, unitMeta, lessonInfo, toast, enterScreen, fixNoteDom } from './runtime.js';
 import { sfx } from './sound.js';
 import { ico } from './icons.js';
 
@@ -14,14 +14,6 @@ export async function openNotes(unitId, lessonId, back) {
   active = 0;
   B.screen = 'notes';
   renderNotes();
-}
-
-function extLink(href, base) {
-  try {
-    if (/^https?:\/\//i.test(href)) return href;
-    if (href.startsWith('//')) return 'https:' + href;
-    return new URL(href, base || 'https://bioguide.world/').href;
-  } catch (e) { return href; }
 }
 
 export function renderNotes() {
@@ -68,24 +60,7 @@ export function renderNotes() {
     </div>
   </div>`;
   B.root.innerHTML = html;
-  const body = B.root.querySelector('.bio-notes-body');
-  if (body) {
-    body.querySelectorAll('a[href]').forEach((a) => {
-      const href = a.getAttribute('href') || '';
-      if (href.startsWith('#')) return;
-      a.setAttribute('href', extLink(href, lesson.url));
-      a.setAttribute('target', '_blank');
-      a.setAttribute('rel', 'noopener');
-      a.classList.add('bio-ext-link');
-    });
-    body.querySelectorAll('img[src]').forEach((img) => {
-      const src = img.getAttribute('src') || '';
-      if (!/^https?:\/\//i.test(src)) img.setAttribute('src', extLink(src, lesson.url));
-      img.setAttribute('loading', 'lazy');
-      img.setAttribute('referrerpolicy', 'no-referrer');
-      img.setAttribute('decoding', 'async');
-    });
-  }
+  fixNoteDom(B.root.querySelector('.bio-notes-body'), lesson.url);
   const ov = B.root.querySelector('.bio-overlay');
   if (ov) {
     ov.scrollTop = 0;
