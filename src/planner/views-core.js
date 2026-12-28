@@ -1,13 +1,14 @@
 // Meadow Planner — shared UI helpers, app shell and Today view.
 import {
-  icon, esc, fmtLongDate, fmtDate, relativeDay, timeLabel, timeRange, todayKey, greeting, dateKey, parseDateKey, addDays, startOfWeek,
+  icon, esc, fmtLongDate, fmtDate, relativeDay, timeLabel, todayKey, greeting, dateKey, parseDateKey, addDays, startOfWeek,
   getLevelInfo, computeStreak, pct, fmtNum, fmtMoney, weekKeys, weekWorkouts, missedOnDay,
   weekStudyMinutes, buildWeekBarData, habitDone, habitStreak, habitWeekCount, workoutVolume,
   kgToDisplay, weightText, fmtMonthYear, THEMES, CATEGORY_META, TASK_CATEGORIES, TASK_RECURRENCE,
   HERO_ART_OPTIONS, HERO_ART_IDS, TODAY_WIDGETS, TODAY_WIDGET_IDS, VIEW_WIDGETS, VIEW_WIDGET_IDS
 } from './core.js';
 import { SCORE_TIERS, dailyScore, scoreBoost } from './score.js';
-import { daypartOf, clockText, longDateText, dayDialHtml, gardenBloomHtml } from './delight.js';
+import { daypartOf, clockText, longDateText, gardenBloomHtml } from './delight.js';
+import { dayPlanWidgetHtml } from './dayplan.js';
 
 export const NAV_GROUPS = [
   { label: '', items: [{ view: 'today', label: 'Today', icon: 'today' }, { view: 'insights', label: 'Insights', icon: 'chart' }] },
@@ -396,7 +397,6 @@ export function renderToday(state, ui) {
   const daypart = daypartOf(now);
   const nameHtml = profile.name ? esc(profile.name) : 'friend';
   const tasksToday = (state.tasks || []).filter((t) => t.due === today);
-  const eventsToday = (state.events || []).filter((e) => e.date === today).sort((a, b) => (a.start || '99').localeCompare(b.start || '99'));
   const habits = state.habits || [];
   const habitsDone = habits.filter((h) => habitDone(h, today)).length;
   const workoutToday = (state.workouts || []).some((w) => w.date === today);
@@ -406,32 +406,6 @@ export function renderToday(state, ui) {
   const totalToday = tasksToday.length + missedToday + habits.length + 2;
   const rhythmPct = pct(doneToday, totalToday);
   const week = weekKeys(now);
-
-  // Unified schedule: events and timed tasks together.
-  const schedule = [
-    ...eventsToday.map((e) => ({ kind: 'event', time: e.start || '99:99', item: e })),
-    ...tasksToday.map((t) => ({ kind: 'task', time: t.time || '99:98', item: t }))
-  ].sort((a, b) => a.time.localeCompare(b.time));
-
-  const scheduleHtml = schedule.length ? schedule.map((row) => {
-    const it = row.item;
-    if (row.kind === 'event') {
-      const meta = CATEGORY_META[it.category] || CATEGORY_META.personal;
-      return `<button class="timeline-row event-row" data-action="edit-event" data-id="${esc(it.id)}" style="--cat:${meta.color}">
-        <span class="tl-time">${esc(timeLabel(it.start) || 'Anytime')}</span>
-        <span class="tl-rail"><span class="tl-dot"></span></span>
-        <span class="tl-body"><span class="tl-title">${esc(it.title)}</span><span class="tl-sub">${esc([meta.label, it.location].filter(Boolean).join(' · '))}</span></span>
-        ${icon('chevronRight', 'ic-xs tl-arrow')}
-      </button>`;
-    }
-    const meta = TASK_CATEGORIES[it.category] || { label: it.category, color: '#b96f52' };
-    return `<div class="timeline-row task-row-mini ${it.done ? 'done' : ''}" style="--cat:${meta.color}">
-      <span class="tl-time">${it.time ? esc(timeLabel(it.time)) : 'Anytime'}</span>
-      <span class="tl-rail"><span class="tl-dot square"></span></span>
-      <span class="tl-body"><span class="tl-title">${esc(it.title)}</span><span class="tl-sub">To-do · ${esc(meta.label)}</span></span>
-      <button class="todo-check sm ${it.done ? 'done' : ''}" data-action="toggle-task" data-id="${esc(it.id)}" aria-label="${it.done ? 'Mark not done' : 'Mark done'}: ${esc(it.title)}">${it.done ? icon('check', 'ic-xs') : ''}</button>
-    </div>`;
-  }).join('') : emptyState('calendar', 'A little room today', 'Nothing is scheduled yet. Leave it spacious, or add one thing that matters.');
 
   const ritualsHtml = habits.length ? habits.map((h) => {
     const done = habitDone(h, today);
@@ -579,35 +553,19 @@ export function renderToday(state, ui) {
 
       ${showWidget('score') ? scoreCardHtml(state, ui, todayScore, todayBoost) : ''}
 
-      ${showWidget('schedule') || showWidget('rituals') ? `<div class="grid grid-12 gap-lg">
-        ${showWidget('schedule') ? `<section class="card span-${showWidget('rituals') ? 7 : 12} schedule-card">
-          <div class="card-head">
-            <div><div class="eyebrow">On your plate</div><h2>Today's rhythm</h2></div>
-            <div class="schedule-head-side">
-              ${dayDialHtml(schedule, now, daypart)}
-              <button class="link-btn" data-action="nav" data-view="calendar">Open calendar ${icon('arrowRight', 'ic-xs')}</button>
-            </div>
-          </div>
-          <div class="timeline">${scheduleHtml}</div>
-          <form class="inline-add" data-form="home-task" autocomplete="off">
-            <span class="inline-add-ico">${icon('plus', 'ic-sm')}</span>
-            <input name="title" type="text" placeholder="Add a to-do — try “read tomorrow at 8pm #study”" aria-label="Quick add a to-do" maxlength="140">
-            <button class="btn btn-soft btn-xs" type="submit">Add</button>
-          </form>
-        </section>` : ''}
+      ${showWidget('schedule') ? dayPlanWidgetHtml(state, ui, now) : ''}
 
-        ${showWidget('rituals') ? `<section class="card span-${showWidget('schedule') ? 5 : 12} rituals-card">
-          <div class="card-head">
-            <div><div class="eyebrow">Daily rituals</div><h2>Small things, kept</h2></div>
-            <span class="soft-count">${habitsDone} / ${habits.length}</span>
-          </div>
-          <div class="ritual-list">${ritualsHtml}</div>
-          <div class="card-foot-row">
-            <button class="link-btn" data-action="nav" data-view="habits">All habits ${icon('arrowRight', 'ic-xs')}</button>
-            <button class="link-btn" data-action="add-habit">${icon('plus', 'ic-xs')} Add ritual</button>
-          </div>
-        </section>` : ''}
-      </div>` : ''}
+      ${showWidget('rituals') ? `<section class="card rituals-card rituals-wide">
+        <div class="card-head">
+          <div><div class="eyebrow">Daily rituals</div><h2>Small things, kept</h2></div>
+          <span class="soft-count">${habitsDone} / ${habits.length}</span>
+        </div>
+        <div class="ritual-list">${ritualsHtml}</div>
+        <div class="card-foot-row">
+          <button class="link-btn" data-action="nav" data-view="habits">All habits ${icon('arrowRight', 'ic-xs')}</button>
+          <button class="link-btn" data-action="add-habit">${icon('plus', 'ic-xs')} Add ritual</button>
+        </div>
+      </section>` : ''}
 
       ${showWidget('garden') || showWidget('gym') || showWidget('study') ? `<div class="grid gap-lg today-snap-grid cols-${[showWidget('garden'), showWidget('gym'), showWidget('study')].filter(Boolean).length}">
         ${showWidget('garden') ? `<section class="card garden-card">

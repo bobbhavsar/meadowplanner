@@ -125,6 +125,23 @@ export function modalEvent(event, defaults = {}) {
     </form>`, { size: 'md' });
 }
 
+/* ---------- Day plan block ---------- */
+export function modalPlanBlock(block, defaults = {}) {
+  const b = block || { title: '', start: defaults.start || '', end: defaults.end || '', category: defaults.category || 'study', fixed: false };
+  const editing = !!block;
+  const catOpts = Object.entries(TASK_CATEGORIES).map(([k, m]) => `<option value="${k}" ${b.category === k ? 'selected' : ''}>${m.label}</option>`).join('');
+  return modalShell(`
+    ${mHead(editing ? 'Edit block' : 'Add a block', editing ? 'Edit block' : 'New block', 'Set a start and end time, or leave the times empty to place it later.')}
+    <form data-form="plan-block-form" data-id="${esc(b.id || '')}" class="modal-form form-grid two" autocomplete="off">
+      <label class="field span-2"><span>What are you doing?</span><input name="title" type="text" maxlength="120" required value="${esc(b.title)}" placeholder="e.g. Biology homework"></label>
+      <label class="field"><span>Starts <small>optional</small></span><input name="start" type="time" value="${esc(b.start || '')}"></label>
+      <label class="field"><span>Ends <small>optional</small></span><input name="end" type="time" value="${esc(b.end || '')}"></label>
+      <label class="field"><span>Category</span><select name="category">${catOpts}</select></label>
+      <label class="check-field"><input type="checkbox" name="fixed" ${b.fixed ? 'checked' : ''}><span>Keep this time fixed when I optimize</span></label>
+      <div class="span-2">${modalFoot('Cancel', editing ? 'Save changes' : 'Add block', editing ? `<button type="button" class="btn btn-ghost danger-text push-left" data-action="delete-plan-block" data-id="${esc(b.id)}">${icon('trash', 'ic-xs')} Delete</button>` : '')}</div>
+    </form>`, { size: 'md' });
+}
+
 /* ---------- Habit ---------- */
 export function modalHabit(habit) {
   const h = habit || { name: '', icon: 'stretch', color: HABIT_COLORS[0], targetPerWeek: 7 };

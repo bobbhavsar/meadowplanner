@@ -74,8 +74,7 @@
 @keyframes clockPulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } 70% { box-shadow: 0 0 0 6px transparent; } 100% { box-shadow: 0 0 0 0 transparent; } }
 @keyframes clockSunGlow { 0%, 100% { transform: rotate(0deg) scale(1); } 50% { transform: rotate(9deg) scale(1.06); } }
 
-/* ---------- 3. 24-hour Day Dial in the schedule card ---------- */
-.schedule-head-side { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
+/* ---------- 3. 24-hour Day Dial in the Day plan card ---------- */
 .day-dial { position: relative; width: 72px; height: 72px; flex: 0 0 auto; filter: drop-shadow(0 8px 14px rgba(40, 25, 12, .12)); }
 .day-dial svg { width: 100%; height: 100%; display: block; overflow: visible; }
 .day-dial-halo { fill: color-mix(in srgb, var(--surface) 72%, transparent); stroke: color-mix(in srgb, var(--accent) 14%, transparent); stroke-width: 1; }

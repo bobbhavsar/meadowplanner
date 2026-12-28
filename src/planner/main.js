@@ -8,7 +8,7 @@ import {
   snapshotItems, recordDeletions, reconcileRestoredState, HERO_ART_OPTIONS, HERO_ART_IDS, TODAY_WIDGETS, TODAY_WIDGET_IDS, VIEW_WIDGETS, VIEW_WIDGET_IDS,
   normalizeWebUrl, WEB_CATEGORIES, WEB_COLORS, WEB_PRESETS
 } from './core.js';
-import { parseQuickCapture, parseWorkoutFile, sampleWorkoutCsv, parseCardImport } from './parsers.js';
+import { parseQuickCapture, parsePlanBlock, parseWorkoutFile, sampleWorkoutCsv, parseCardImport } from './parsers.js';
 import { renderShell, catPill, MOODS, VIEW_TITLES, moodMeta } from './views-core.js';
 import { renderView } from './views.js';
 import { filterWebCardsDom } from './views-web.js';
@@ -16,8 +16,12 @@ import {
   modalShell, modalQuickAdd, modalTask, modalEvent, modalHabit, modalWorkout, modalImport, modalDeck, modalStudy, modalTimerCustom,
   modalReview, modalGoal, modalGoalProgress, modalBook, modalExpense, modalBudget, modalNote, modalTrophies,
   modalReset, modalConfirm, modalPhoto, modalSearch, searchResultsHtml,
-  modalBill, modalIcsImport, modalBig3, modalWeekCard, modalInstallHelp, modalTodayWidgets, modalWidgets, modalWebLink
+  modalBill, modalIcsImport, modalBig3, modalWeekCard, modalInstallHelp, modalTodayWidgets, modalWidgets, modalWebLink, modalPlanBlock
 } from './modals.js';
+import {
+  planDay, planObstacles, defaultPlanStart, rebuildMessage, blockSpan, roundUp5, validPlanTime,
+  PLAN_DAY_END, fmtDur, syncDayPlanDom, scrollDayPlanToMin, refreshDayPlanNow
+} from './dayplan.js';
 import { firstSearchResult } from './search.js';
 import { buildCalendarIcs, calendarFileName } from './export-ics.js';
 import { parseIcsEvents } from './import-ics.js';
@@ -72,7 +76,7 @@ const freshUi = () => ({
   deckDraft: null, deckEditing: false, deckImportOpen: false, deckImportText: '',
   resetDraft: { step: 0, wentWell: '', canWait: '', next: '' },
   searchQuery: '',
-  notesFilter: 'all', webCategory: 'all', webQuery: '', moneyCategory: '', bookSelected: '', scoreDay: null, scoreDaySetOn: null,
+  notesFilter: 'all', webCategory: 'all', webQuery: '', moneyCategory: '', bookSelected: '', scoreDay: null, scoreDaySetOn: null, dayPlanOverslept: false,
   review: null, pendingLevelUp: null, pendingFocusDone: null, newPRs: null, modalTrigger: null, focusRoomOpen: false,
   sync: syncStatus(), syncDraft: { step: 'email', email: '', code: '' }, syncNotice: '', syncBackupAvailable: !!getSyncBackup(),
   modal: null
@@ -171,11 +175,14 @@ function ensureGlideVisible() {
 function renderApp(opts = {}) {
   const preserveScroll = opts.preserveScroll && !opts.scrollTop;
   const y = window.scrollY;
+  const prevDayPlan = appEl.querySelector('[data-dayplan-scroll]');
+  const dayPlanScrollTop = prevDayPlan ? prevDayPlan.scrollTop : null;
   const content = renderView(state, ui);
   appEl.innerHTML = renderShell(state, ui, content);
   applyTheme();
   mountHeroArt();
   animateScoreNumber();
+  syncDayPlanDom(dayPlanScrollTop);
   document.title = `${VIEW_TITLES[ui.view] || 'Today'} · ${APP_NAME}`;
   if (opts.scrollTop) window.scrollTo(0, 0);
   else if (preserveScroll) window.scrollTo(0, y);
@@ -293,6 +300,7 @@ function renderModal() {
       case 'bill': html = modalBill(payload.id ? state.bills.find((b) => b.id === payload.id) : null, state.profile.currency); break;
       case 'ics-import': html = modalIcsImport(ui.icsImport); break;
       case 'big3': html = modalBig3(state); break;
+      case 'plan-block': html = modalPlanBlock(payload.id ? (state.planBlocks || []).find((b) => b.id === payload.id) : null, payload.defaults || {}); break;
       case 'today-widgets': html = modalTodayWidgets(state); break;
       case 'widgets': html = modalWidgets(state, m.view || 'today'); break;
       case 'install-help': html = modalInstallHelp(); break;
@@ -648,6 +656,86 @@ function addEventFromText(text, anchor) {
   perform((s) => { s.events.push(event); }, { anchor });
   toast(`Added to your calendar · ${relativeDay(date)}${start ? ` · ${timeLabel(start)}` : ''}`, 'calendar');
   return event;
+}
+
+/* ============================================================
+   DAY PLAN (Today's minute-by-minute schedule)
+   ============================================================ */
+function addPlanBlock(data, opts = {}) {
+  const title = String(data.title || '').trim().slice(0, 120);
+  if (!title) return null;
+  const nowMs = Date.now();
+  let start = '';
+  let end = '';
+  let mins = clamp(Math.round(Number(data.mins) || 30), 5, 600);
+  if (validPlanTime(data.start)) {
+    const sMin = timeToMinutes(String(data.start));
+    if (sMin < 23 * 60 + 59) {
+      let eMin = validPlanTime(data.end) ? timeToMinutes(String(data.end)) : 0;
+      if (eMin <= sMin) eMin = Math.min(23 * 60 + 59, sMin + 60);
+      start = minutesToTime(sMin);
+      end = minutesToTime(eMin);
+      mins = eMin - sMin;
+    }
+  }
+  const block = {
+    id: uid('pb'), date: todayKey(), title,
+    category: TASK_CATEGORIES[data.category] ? data.category : 'personal',
+    start, end, mins, fixed: !!data.fixed, createdAt: nowMs, updatedAt: nowMs
+  };
+  perform((s) => { if (!Array.isArray(s.planBlocks)) s.planBlocks = []; s.planBlocks.push(block); }, { anchor: opts.anchor });
+  if (block.start) toast(`Added: ${block.title} · ${timeRange(block.start, block.end)}`, 'calendar');
+  else toast(`Added: ${block.title} · ${fmtDur(block.mins)} without a time. Tap Optimize my day to place it.`, 'clock');
+  return block;
+}
+
+/** Rebuild today's flexible blocks around fixed events. Used by Optimize, Overslept and shifts. */
+function runPlanRebuild(opts = {}) {
+  const today = todayKey();
+  const now = new Date();
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const nowUp = roundUp5(nowMin);
+  const all = Array.isArray(state.planBlocks) ? state.planBlocks : [];
+  let flex = all.filter((b) => b && b.date === today && !b.fixed);
+  if (!flex.length) { toast('Add a block first — try “Bio HW 1pm–2pm”.', 'calendar'); return null; }
+  let skipped = 0;
+  if (opts.skipBefore != null) {
+    const cutoff = Number(opts.skipBefore);
+    const keep = [];
+    for (const b of flex) {
+      const sp = blockSpan(b);
+      if (sp && sp.e <= cutoff) { skipped++; continue; }
+      keep.push(b);
+    }
+    flex = keep;
+    if (!flex.length) {
+      perform((s) => { s.planBlocks = (s.planBlocks || []).filter((b) => !(b && b.date === today && !b.fixed)); });
+      toast(`Skipped ${skipped} missed block${skipped === 1 ? '' : 's'}. Your day is clear — add something new when you are ready.`, 'sunrise');
+      return null;
+    }
+  }
+  const fixed = planObstacles(state, today);
+  const latestFixedEnd = fixed.reduce((m, iv) => Math.max(m, iv.e), 0);
+  const endMin = Math.max(PLAN_DAY_END, latestFixedEnd, Math.min(1439, nowUp + 30));
+  let startMin;
+  if (opts.startMin != null) {
+    startMin = Math.max(roundUp5(Number(opts.startMin) || 0), nowUp);
+  } else if (opts.shiftMins) {
+    const starts = flex.map((b) => blockSpan(b)?.s).filter((n) => typeof n === 'number');
+    const base = starts.length ? Math.min(...starts) : nowUp;
+    startMin = Math.max(nowUp, base + Math.round(Number(opts.shiftMins) || 0));
+  } else {
+    startMin = defaultPlanStart({ blocks: flex, nowMin });
+  }
+  startMin = Math.max(0, Math.min(1439, Math.round(startMin)));
+  const res = planDay({ blocks: flex, fixed, startMin, endMin, date: today, now: Date.now(), makeId: () => uid('pb') });
+  perform((s) => {
+    if (!Array.isArray(s.planBlocks)) s.planBlocks = [];
+    s.planBlocks = s.planBlocks.filter((b) => !(b && b.date === today && !b.fixed)).concat(res.blocks);
+  });
+  toast(rebuildMessage(res, { skipped, endMin }), 'sparkle');
+  if (res.summary.startMin != null) scrollDayPlanToMin(res.summary.startMin, { smooth: true });
+  return res;
 }
 
 function updateSearchResultsDom() {
@@ -1943,6 +2031,32 @@ const actions = {
     if (!fromModal) toast(isPicked ? 'Removed from today’s Big 3.' : 'Added to today’s Big 3.', 'star');
   },
 
+  /* day plan */
+  'edit-plan-block': (d) => openModal({ type: 'plan-block', payload: { id: d.id } }),
+  'delete-plan-block': (d) => {
+    if (ui.modal) dismissModal();
+    removeWithUndo('planBlocks', d.id, 'Block removed.', 'trash');
+  },
+  'dayplan-optimize': () => runPlanRebuild({}),
+  'dayplan-toggle-overslept': () => {
+    ui.dayPlanOverslept = !ui.dayPlanOverslept;
+    renderApp({ preserveScroll: true });
+    if (ui.dayPlanOverslept) {
+      const input = document.getElementById('dayplan-wake');
+      if (input) setTimeout(() => { try { input.focus({ preventScroll: false }); } catch { /* noop */ } }, 30);
+    }
+  },
+  'dayplan-shift': (d) => runPlanRebuild({ shiftMins: Number(d.mins) || 30 }),
+  'dayplan-now': () => {
+    const now = new Date();
+    scrollDayPlanToMin(now.getHours() * 60 + now.getMinutes(), { smooth: true });
+    refreshDayPlanNow(now);
+  },
+  'dayplan-example': (d) => {
+    const parsed = parsePlanBlock(d.text || '');
+    if (parsed.title) addPlanBlock(parsed);
+  },
+
   /* calendar */
   'cal-prev': () => shiftCalendar(-1),
   'cal-next': () => shiftCalendar(1),
@@ -2913,11 +3027,85 @@ function confirmStartFresh() {
    FORMS
    ============================================================ */
 const forms = {
-  'home-task': (form) => {
-    const input = form.querySelector('input[name="title"]');
+  'day-plan-add': (form) => {
+    const input = form.querySelector('input[name="entry"]');
     const text = (input?.value || '').trim();
     if (!text) { input?.focus(); return; }
-    addParsedTask(text, anchorRect(form));
+    const parsed = parsePlanBlock(text);
+    if (!parsed.title) { toast('Add a name for the block — try “Bio HW 1pm–2pm”.', 'info'); input?.focus(); return; }
+    addPlanBlock(parsed, { anchor: anchorRect(form) });
+  },
+  'plan-block-form': (form) => {
+    const fd = new FormData(form);
+    const title = String(fd.get('title') || '').trim();
+    if (!title) return;
+    const startRaw = String(fd.get('start') || '');
+    const endRaw = String(fd.get('end') || '');
+    const start = validPlanTime(startRaw) ? startRaw : '';
+    const end = start && validPlanTime(endRaw) ? endRaw : '';
+    const category = TASK_CATEGORIES[String(fd.get('category') || '')] ? String(fd.get('category')) : 'personal';
+    const fixed = !!fd.get('fixed');
+    const id = form.dataset.id;
+    const old = id ? (state.planBlocks || []).find((b) => b.id === id) : null;
+    const oldMins = old ? clamp(Math.round(Number(old.mins) || 60), 5, 600) : 60;
+    let startStr = '';
+    let endStr = '';
+    let mins = old && !start ? clamp(Math.round(Number(old.mins) || 30), 5, 600) : 30;
+    if (start) {
+      const sMin = timeToMinutes(start);
+      if (sMin >= 23 * 60 + 59) {
+        mins = old ? clamp(Math.round(Number(old.mins) || 30), 5, 600) : 30;
+      } else {
+        let eMin = end ? timeToMinutes(end) : 0;
+        if (eMin <= sMin) eMin = Math.min(23 * 60 + 59, sMin + oldMins);
+        startStr = minutesToTime(sMin);
+        endStr = minutesToTime(eMin);
+        mins = eMin - sMin;
+      }
+    }
+    const cleanTitle = title.slice(0, 120);
+    const groupId = old && old.groupId ? old.groupId : '';
+    dismissModal();
+    if (old) {
+      perform((s) => {
+        const b = (s.planBlocks || []).find((x) => x.id === id);
+        if (!b) return;
+        b.title = cleanTitle;
+        b.category = category;
+        b.fixed = fixed;
+        b.start = startStr;
+        b.end = endStr;
+        b.mins = mins;
+        if (b.groupId) { delete b.groupId; delete b.part; delete b.parts; }
+        if (groupId) {
+          for (const sib of s.planBlocks || []) {
+            if (sib && sib.id !== id && sib.groupId === groupId) {
+              delete sib.groupId; delete sib.part; delete sib.parts; sib.updatedAt = Date.now();
+            }
+          }
+        }
+        b.updatedAt = Date.now();
+      });
+      toast('Block updated.', 'edit');
+    } else {
+      const nowMs = Date.now();
+      perform((s) => {
+        if (!Array.isArray(s.planBlocks)) s.planBlocks = [];
+        s.planBlocks.push({ id: uid('pb'), date: todayKey(), title: cleanTitle, category, fixed, start: startStr, end: endStr, mins, createdAt: nowMs, updatedAt: nowMs });
+      });
+      toast(startStr ? `Added: ${cleanTitle} · ${timeRange(startStr, endStr)}` : `Added: ${cleanTitle} · ${fmtDur(mins)} without a time.`, 'calendar');
+    }
+  },
+  'day-plan-overslept': (form, e) => {
+    const fd = new FormData(form);
+    const mode = String(e?.submitter?.value || 'keep') === 'skip' ? 'skip' : 'keep';
+    const wakeRaw = String(fd.get('wake') || '');
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const wakeMin = validPlanTime(wakeRaw) ? timeToMinutes(wakeRaw) : nowMin;
+    ui.dayPlanOverslept = false;
+    const res = runPlanRebuild({ startMin: wakeMin, skipBefore: mode === 'skip' ? wakeMin : null });
+    if (!res) renderApp({ preserveScroll: true });
   },
   'quick-capture': (form) => {
     const input = form.querySelector('input[name="text"]');
@@ -3640,6 +3828,7 @@ appEl.addEventListener('dragend', () => { document.querySelectorAll('.drag-over'
 
 // Reconcile the streak if the day changes while the planner is open.
 let lastKnownDay = todayKey();
+let lastDayPlanMinute = -1;
 setInterval(() => {
   const nowDay = todayKey();
   if (nowDay !== lastKnownDay) {
@@ -3647,6 +3836,11 @@ setInterval(() => {
     if (ui.journalDraft && ui.journalDraft.date !== nowDay) ui.journalDraft = null;
     reconcileStreak(state); saveState(state);
     if (!ui.modal) renderApp({ preserveScroll: true });
+  }
+  const planMinute = Math.floor(Date.now() / 60000);
+  if (planMinute !== lastDayPlanMinute) {
+    lastDayPlanMinute = planMinute;
+    refreshDayPlanNow(new Date());
   }
   tickTimer();
   updateMusicProgressDom();

@@ -1,6 +1,6 @@
 // Meadow Planner — natural-language quick capture and workout file importers.
 import {
-  addDays, dateKey, fmtDate, pad2, parseDateKey, todayKey, uid, clamp, round
+  addDays, dateKey, fmtDate, minutesToTime, pad2, parseDateKey, todayKey, uid, clamp, round
 } from './core.js';
 
 /* ============================================================
@@ -19,7 +19,7 @@ const QUICK_CATEGORIES = {
 
 function inferCategory(title) {
   const t = title.toLowerCase();
-  if (/\b(study|revise|review|homework|essay|exam|quiz|read|notes?|lecture|class|chem|bio|math|problem set|flashcards?|thesis|draft)\b/.test(t)) return 'study';
+  if (/\b(study|revise|review|homework|essay|exam|quiz|read|notes?|lecture|class|lab|chem|bio|math|biology|chemistry|physics|problem set|flashcards?|thesis|draft)\b/.test(t)) return 'study';
   if (/\b(gym|workout|work out|lift|leg day|push day|pull day|run|jog|yoga|pilates|stretch|exercise|swim|cycle)\b/.test(t)) return 'gym';
   if (/\b(water|sleep|meal prep|meal|vitamin|doctor|dentist|walk|breathe|meditat|therapy|appointment|grocery|groceries|cook)\b/.test(t)) return 'health';
   if (/\b(email|call|pay|return|renew|book|schedule|submit|form|invoice|appointment|errand)\b/.test(t)) return 'admin';
@@ -155,6 +155,106 @@ export function parseQuickCapture(input, now = new Date()) {
     category: category || inferCategory(title),
     priority: priority || 'medium'
   };
+}
+
+/* ============================================================
+   DAY PLAN BLOCK — "Bio HW 1pm-2pm", "Gym 5-6pm", "Chem 45m"
+   A title, an optional time range or length, and an optional #tag.
+   ============================================================ */
+function planClockToMins(h, m, ap) {
+  let hh = Number(h) % 24;
+  const mm = Number(m || 0);
+  if (ap === 'pm' && hh < 12) hh += 12;
+  if (ap === 'am' && hh === 12) hh = 0;
+  return hh * 60 + mm;
+}
+
+export function parsePlanBlock(input, now = new Date()) {
+  const original = String(input || '').trim();
+  if (!original) return { title: '', start: '', end: '', mins: 30, category: 'personal' };
+  let text = ` ${original} `;
+  let category = null;
+
+  text = text.replace(/#([a-z]+)/gi, (m, tag) => {
+    const mapped = QUICK_CATEGORIES[tag.toLowerCase()];
+    if (mapped) { category = mapped; return ' '; }
+    return m;
+  });
+
+  let startMin = null;
+  let endMin = null;
+  let duration = 0;
+
+  // Time range: "1pm-2pm", "1-2pm", "1:30pm – 2pm", "13:00-14:30", "from 1pm to 2pm"
+  const rangeRe = /\b(?:from\s+)?(1\d|2[0-3]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)?\s*(?:-|–|—|to)\s*(1\d|2[0-3]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)?\b/i;
+  text = text.replace(rangeRe, (whole, h1, m1, ap1, h2, m2, ap2) => {
+    const aH = Number(h1), bH = Number(h2);
+    const aM = Number(m1 || 0), bM = Number(m2 || 0);
+    const aAp = ap1 ? ap1.toLowerCase() : '';
+    const bAp = ap2 ? ap2.toLowerCase() : '';
+    // A bare "1-2" is too vague to be a time range.
+    if (!aAp && !bAp && aH <= 12 && bH <= 12 && !m1 && !m2) return whole;
+    let a = planClockToMins(aH, aM, aAp || bAp);
+    let b = planClockToMins(bH, bM, bAp || aAp);
+    // "11-1pm" means 11 AM to 1 PM, not 11 PM.
+    if (b <= a && !aAp && bAp === 'pm') a = planClockToMins(aH, aM, 'am');
+    // Bare "12:30-1:30" or "9:00-10:00": a smaller end hour means the afternoon.
+    if (b <= a && !aAp && !bAp && aH <= 12 && bH <= 12) b += 12 * 60;
+    // A range that runs past midnight ("11pm-1am"): keep the start and the rest of today.
+    if (b <= a) { startMin = a; endMin = null; duration = 60; return ' '; }
+    if (a < 0 || b > 1439) return whole;
+    startMin = a;
+    endMin = b;
+    return ' ';
+  });
+
+  // Length: "1.5h", "2h30m", "2 hours", "45m", "30 min". Used as the end when a start is given.
+  text = text.replace(/\b(?:for\s+)?(\d+)\s*(?:hours?|hrs?|h)\s*(\d+)\s*(?:minutes?|mins?|m)\b/gi, (m, h, mn) => { duration += Number(h) * 60 + Number(mn); return ' '; });
+  text = text.replace(/\b(?:for\s+)?(\d+(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b/gi, (m, v) => { duration += Number(v) * 60; return ' '; });
+  text = text.replace(/\b(?:for\s+)?(\d+)\s*(?:minutes?|mins?|m)\b/gi, (m, v) => { duration += Number(v); return ' '; });
+
+  // One time only: "Bio HW at 1pm", "Bio HW 1pm", "Bio HW at 13:00", "Bio HW 13:00".
+  if (startMin == null) {
+    const t12 = text.match(/\b(?:at\s+|@\s*|from\s+)?(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)\b/i);
+    const t24 = t12 ? null
+      : (text.match(/\b(?:at\s+|@\s*|from\s+)([01]?\d|2[0-3]):([0-5]\d)\b/i) || text.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/));
+    if (t12) {
+      startMin = planClockToMins(t12[1], t12[2], t12[3].toLowerCase());
+      text = text.replace(t12[0], ' ');
+    } else if (t24) {
+      startMin = Number(t24[1]) * 60 + Number(t24[2]);
+      text = text.replace(t24[0], ' ');
+    }
+  }
+
+  let start = '';
+  let end = '';
+  let mins = 0;
+  if (startMin != null) {
+    startMin = Math.max(0, Math.min(1439, Math.round(startMin)));
+    if (startMin >= 1439) startMin = null;
+  }
+  if (startMin != null) {
+    if (endMin == null) endMin = startMin + (duration > 0 ? Math.round(duration) : 60);
+    if (endMin <= startMin) endMin = startMin + 60;
+    endMin = Math.min(1439, Math.round(endMin));
+    start = minutesToTime(startMin);
+    end = minutesToTime(endMin);
+    mins = endMin - startMin;
+  } else {
+    mins = Math.max(5, Math.min(600, Math.round(duration) || 30));
+  }
+
+  let title = text.replace(/\s+/g, ' ').trim().replace(/\(\s*\)|\[\s*\]|\{\s*\}/g, ' ');
+  for (let i = 0; i < 2; i++) {
+    title = title.replace(/\s+/g, ' ').trim();
+    title = title.replace(/^[\s,;:–—\-|/·]+|[\s,;:–—\-|/·]+$/g, '');
+    title = title.replace(/^(?:from|at|for|on|by|and|to)\s+/i, '').replace(/\s+(?:from|at|for|on|by|and|to)$/i, '').trim();
+  }
+  if (!title) title = start ? 'Block' : '';
+  if (title) title = title.charAt(0).toUpperCase() + title.slice(1);
+
+  return { title, start, end, mins, category: category || inferCategory(title || '') };
 }
 
 /* ============================================================

@@ -274,29 +274,7 @@ html[data-theme="midnight"] .text-btn.danger, html[data-theme="midnight"] .dange
 .hero-note { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; align-items: flex-start; gap: 7px; padding: 10px 13px; border-radius: 16px; background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); box-shadow: 0 6px 18px -10px rgba(40, 25, 12, .4); border: 1px solid var(--line); font-family: var(--font-serif); font-style: italic; font-size: 14px; line-height: 1.32; color: var(--ink); }
 .hero-note .icon { color: var(--accent); margin-top: 3px; }
 
-.schedule-card, .rituals-card { display: flex; flex-direction: column; }
-.timeline { display: flex; flex-direction: column; flex: 1; }
-.timeline-row { display: grid; grid-template-columns: 72px 20px 1fr auto; gap: 9px; align-items: start; width: 100%; padding: 10px 8px; border: none; border-radius: 14px; background: none; color: inherit; text-align: left; transition: background .18s; }
-.timeline-row:hover { background: color-mix(in srgb, var(--surface-2) 80%, transparent); }
-.tl-time { padding-top: 2px; font-size: 11px; font-weight: 600; color: var(--ink-3); white-space: nowrap; }
-.tl-rail { position: relative; display: flex; justify-content: center; align-self: stretch; }
-.tl-rail::before { content: ''; position: absolute; top: 15px; bottom: -14px; width: 1px; background: var(--line); }
-.timeline-row:last-child .tl-rail::before { display: none; }
-.tl-dot { width: 9px; height: 9px; margin-top: 6px; border-radius: 50%; background: var(--cat, var(--accent)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--cat, var(--accent)) 15%, transparent); z-index: 1; }
-.tl-dot.square { border-radius: 3px; }
-.tl-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.tl-title { font-size: 13.5px; font-weight: 600; line-height: 1.35; color: var(--ink); }
-.event-row:hover .tl-title { color: color-mix(in srgb, var(--accent) 85%, var(--ink)); }
-.tl-sub { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tl-arrow { margin-top: 4px; color: var(--ink-3); opacity: 0; transition: opacity .2s, transform .2s; }
-.timeline-row:hover .tl-arrow { opacity: 1; transform: translateX(2px); }
-.task-row-mini { cursor: default; }
-.task-row-mini.done .tl-title { color: var(--ink-3); text-decoration: line-through; }
-.inline-add { display: flex; align-items: center; gap: 8px; margin-top: 12px; padding: 6px 6px 6px 13px; border-radius: 16px; border: 1px dashed var(--line-strong); background: color-mix(in srgb, var(--surface-2) 62%, transparent); transition: border-color .2s, background .2s; }
-.inline-add:focus-within { border-color: var(--accent); background: var(--surface); border-style: solid; }
-.inline-add input { flex: 1; min-width: 0; padding: 6px 0; border: none; outline: none; background: transparent; font-size: 12.5px; font-weight: 500; color: var(--ink); }
-.inline-add input::placeholder { color: var(--ink-3); }
-.inline-add-ico { display: flex; color: var(--ink-3); }
+.rituals-card { display: flex; flex-direction: column; }
 .ritual-list { display: flex; flex-direction: column; gap: 3px; flex: 1; }
 .ritual-row { display: flex; align-items: center; gap: 11px; padding: 8px 6px; border-radius: 14px; transition: background .18s; }
 .ritual-row:hover { background: color-mix(in srgb, var(--surface-2) 75%, transparent); }
@@ -482,8 +460,6 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
   .grid-3 > :last-child { grid-column: auto; }
   .section-head { margin-top: 22px; }
   .section-head h2 { font-size: 25px; }
-  .timeline-row { grid-template-columns: 64px 16px 1fr auto; padding: 9px 4px; gap: 7px; }
-  .tl-time { font-size: 10.5px; }
   .mood-btn { font-size: 9.5px; padding: 8px 2px 6px; }
   .garden-main { gap: 13px; }
   .form-grid.two { grid-template-columns: 1fr; }

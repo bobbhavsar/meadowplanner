@@ -6,7 +6,7 @@ import { result } from './jarvis-utils.js';
 const TODAY_WIDGET_ALIASES = {
   big3: ['big 3', 'big3', 'big three', 'top 3', 'top three', 'priorities', 'three things', 'three things that matter'],
   score: ['score', 'productivity', 'productivity score', 'daily score', 'momentum', 'momentum score'],
-  schedule: ['schedule', 'today schedule', 'todays schedule', 'timeline', 'events', 'calendar'],
+  schedule: ['schedule', 'today schedule', 'todays schedule', 'timeline', 'events', 'calendar', 'day plan', 'dayplan', 'day planner', 'minute by minute', 'today plan', 'plan for today', 'time blocks'],
   rituals: ['rituals', 'ritual', 'habits', 'habit', 'daily rituals', 'wellness', 'habits wellness', 'habits and wellness', 'rituals wellness', 'rituals and wellness'],
   garden: ['garden', 'your garden', 'garden level', 'level', 'trophies'],
   gym: ['gym', 'gym snapshot', 'workout', 'workouts', 'movement', 'exercise', 'exercises'],
@@ -79,8 +79,8 @@ function heroArtOption(id) {
 function artNames() {
   return HERO_ART_OPTIONS.map((o) => o.name).join(', ');
 }
-const WIDGET_GUIDE = 'Big 3, score, schedule, rituals, garden, gym, study, to-dos or mood';
-const WIDGET_GUIDE_QUERY = 'Try Big 3, score, schedule, rituals, garden, gym, study, to-dos or mood. Say “what widgets are on today?” to see them.';
+const WIDGET_GUIDE = 'Big 3, score, day plan, rituals, garden, gym, study, to-dos or mood';
+const WIDGET_GUIDE_QUERY = 'Try Big 3, score, day plan, rituals, garden, gym, study, to-dos or mood. Say “what widgets are on today?” to see them.';
 
 export function handleTodayDisplayCommand(cleaned, lower, state, api) {
   const hiddenList = Array.isArray(state.profile?.todayHidden) ? state.profile.todayHidden : [];

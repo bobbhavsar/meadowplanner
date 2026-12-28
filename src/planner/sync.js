@@ -130,6 +130,7 @@ const SAMPLE_IDS = {
   tasks: ['t-review', 't-legs', 't-email', 't-read', 't-ochem', 't-call', 't-meal', 't-library'],
   missedTasks: ['t-review', 't-legs', 't-email', 't-read', 't-ochem', 't-call', 't-meal', 't-library'],
   events: ['e-lec', 'e-lunch', 'e-legs', 'e-wind', 'e-lib1', 'e-run', 'e-coffee1', 'e-ochem', 'e-upper', 'e-review', 'e-dinner', 'e-pilates', 'e-coffee2', 'e-deep', 'e-full', 'e-yoga', 'e-dentist'],
+  planBlocks: ['p-bio', 'p-chem', 'p-read'],
   habits: ['h-stretch', 'h-phone', 'h-read', 'h-lights', 'h-walk'],
   workouts: ['w-lower', 'w-upper', 'w-pull', 'w-yoga', 'w-push', 'w-run'],
   studySessions: ['s-seed-0', 's-seed-1', 's-seed-2', 's-seed-3'],
