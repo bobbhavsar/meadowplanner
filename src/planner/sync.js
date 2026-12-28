@@ -518,6 +518,38 @@ function mergeBioCourse(local, remote) {
   else if (rT > lT) out.active = ra;
   else out.active = la || ra || null;
   out.activeAt = Math.max(lT, rT);
+  // Lifetime answer stats: keep the highest count from either device.
+  const lStats = isObj(local.stats) ? local.stats : {};
+  const rStats = isObj(remote.stats) ? remote.stats : {};
+  const answered = Math.max(Number(lStats.answered) || 0, Number(rStats.answered) || 0);
+  const correct = Math.max(Number(lStats.correct) || 0, Number(rStats.correct) || 0);
+  out.stats = { answered, correct: Math.min(answered, correct) };
+  // Daily quests: the latest day wins; on the same day keep the best counters and any claim.
+  const lQuest = isObj(local.quests) ? local.quests : null;
+  const rQuest = isObj(remote.quests) ? remote.quests : null;
+  if (lQuest && rQuest) {
+    const lqDay = String(lQuest.day || '');
+    const rqDay = String(rQuest.day || '');
+    if (lqDay > rqDay) out.quests = lQuest;
+    else if (rqDay > lqDay) out.quests = rQuest;
+    else {
+      const claimed = {};
+      for (const src of [rQuest.claimed, lQuest.claimed]) {
+        if (!isObj(src)) continue;
+        for (const [k, v] of Object.entries(src)) if (v) claimed[k] = true;
+      }
+      out.quests = {
+        day: lqDay,
+        xp: Math.max(Number(lQuest.xp) || 0, Number(rQuest.xp) || 0),
+        answered: Math.max(Number(lQuest.answered) || 0, Number(rQuest.answered) || 0),
+        correct: Math.max(Number(lQuest.correct) || 0, Number(rQuest.correct) || 0),
+        sessions: Math.max(Number(lQuest.sessions) || 0, Number(rQuest.sessions) || 0),
+        claimed,
+      };
+    }
+  } else if (lQuest || rQuest) {
+    out.quests = lQuest || rQuest;
+  }
   return out;
 }
 

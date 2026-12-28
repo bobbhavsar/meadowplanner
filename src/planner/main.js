@@ -43,7 +43,40 @@ import { startDelight, launchPetals as confetti } from './delight.js';
 import { updateJournalSky } from './views-life.js';
 import { dailyScore } from './score.js';
 import { openBookReader, isReaderOpen, inspectPdf, isPdfFile, pdfErrorMessage, titleFromPdfFile } from './book-reader.js';
-import { openBioCourse, syncBioState } from './bio-course/index.js';
+/* The USABO Biology course loads on demand so it never slows down planner boot. */
+let bioCourseMod = null;
+function loadBioCourse() {
+  if (!bioCourseMod) {
+    bioCourseMod = import('./bio-course/index.js').catch((err) => { bioCourseMod = null; throw err; });
+  }
+  return bioCourseMod;
+}
+async function openBioCourseLazy(target) {
+  try {
+    const m = await loadBioCourse();
+    return m.openBioCourse(bioHooks(), target);
+  } catch (err) {
+    console.error('Bio course failed to load', err);
+    try { toast('The biology course could not load. Check your connection and try again.'); } catch (e) { /* ok */ }
+    return null;
+  }
+}
+async function syncBioStateLazy() {
+  if (!bioCourseMod) return;
+  try {
+    const m = await bioCourseMod;
+    if (m && m.syncBioState) m.syncBioState();
+  } catch (e) { /* not open */ }
+}
+/* Warm the course shell (not the unit data) once Study is on screen, so the first open feels instant. */
+let bioPrefetchArmed = false;
+function prefetchBioCourse() {
+  if (bioPrefetchArmed || bioCourseMod) return;
+  bioPrefetchArmed = true;
+  const run = () => { loadBioCourse().catch(() => { bioPrefetchArmed = false; }); };
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: 2500 });
+  else setTimeout(run, 600);
+}
 import { saveBookPdf, deleteBookPdf, clearBookPdfs, pruneBookPdfs, ensurePdfRoom } from './book-storage.js';
 import {
   startSync, syncStatus, syncNow, sendSignInEmail, verifyCode, signInWithGoogle, signOutSync, turnOffSync,
@@ -198,6 +231,7 @@ function navigate(view, opts = {}) {
   const pendingFocus = ui.pendingFocusDone;
   ui.pendingFocusDone = null;
   ui.view = view;
+  if (view === 'study') prefetchBioCourse();
   if (view === 'music') preloadYouTubeApi().catch(() => {});
   ui.moreOpen = false;
   ui.newPRs = null;
@@ -1915,7 +1949,7 @@ function bioHooks() {
 
 const actions = {
   nav: (d) => navigate(d.view),
-  'open-bio-course': () => openBioCourse(bioHooks()),
+  'open-bio-course': () => openBioCourseLazy(),
   'close-modal': () => closeModal(),
   'open-more': () => {
     ui.moreOpen = true;
@@ -3885,7 +3919,7 @@ function init() {
     revealWebLink: () => { ui.webCategory = 'all'; ui.webQuery = ''; },
     startBreathing,
     openFocusRoom,
-    openBioCourse: (target) => openBioCourse(bioHooks(), target),
+    openBioCourse: (target) => openBioCourseLazy(target),
     openModal,
     openBook: (id) => {
       const book = state.books.find((x) => x.id === id);
@@ -3949,7 +3983,7 @@ function init() {
       state = next;
       reconcileStreak(state);
       saveState(state);
-      try { syncBioState(); } catch (e) { /* bio course not open */ }
+      try { syncBioStateLazy(); } catch (e) { /* bio course not open */ }
       syncRedrawPending = true;
       redrawAfterSync();
       // Show the other device's change once the page is quiet, if no field has focus.

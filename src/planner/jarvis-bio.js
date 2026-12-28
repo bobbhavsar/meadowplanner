@@ -2,7 +2,7 @@
 // Pure module (no DOM): reads state.bioCourse and calls api.openBioCourse(target) to open the course,
 // a lesson, a review session, a checkpoint, the guidebook or lesson notes.
 import { COURSE, UNITS } from './bio-course/units.js';
-import { ensureBio } from './bio-course/runtime.js';
+import { ensureBio, RETIRED_IDS } from './bio-course/runtime.js';
 import { todayKey, dateKey, addDays, parseDateKey, fmtNum } from './core.js';
 import { result, cap, cleanPunct, stripQuotes, matchScore, wordsOnlyNumber } from './jarvis-utils.js';
 
@@ -42,8 +42,13 @@ function bioState(state) {
   const raw = state && typeof state.bioCourse === 'object' && state.bioCourse ? state.bioCourse : {};
   const lessons = raw.lessons && typeof raw.lessons === 'object' ? raw.lessons : {};
   const units = raw.units && typeof raw.units === 'object' ? raw.units : {};
-  const mastery = raw.mastery && typeof raw.mastery === 'object' ? raw.mastery : {};
-  const mistakes = raw.mistakes && typeof raw.mistakes === 'object' ? raw.mistakes : {};
+  const dropRetired = (o) => {
+    const out = {};
+    for (const [k, v] of Object.entries(o)) if (!RETIRED_IDS.has(k)) out[k] = v;
+    return out;
+  };
+  const mastery = dropRetired(raw.mastery && typeof raw.mastery === 'object' ? raw.mastery : {});
+  const mistakes = dropRetired(raw.mistakes && typeof raw.mistakes === 'object' ? raw.mistakes : {});
   let unlocked = raw.unlocked && typeof raw.unlocked === 'object' && Object.keys(raw.unlocked).length ? { ...raw.unlocked } : { u01: 'pass' };
   if (!unlocked.u01) unlocked = { ...unlocked, u01: 'pass' };
   const today = todayKey();
@@ -186,6 +191,42 @@ function lessonNotFound(query) {
   const sug = lessonCandidates(query, 0.3).slice(0, 3);
   const hint = sug.length ? ` Closest lessons: ${sug.map((x) => `“${x.lesson.title}”`).join(', ')}.` : '';
   return fail(`I could not find a biology lesson matching “${cap(cleanLessonQuery(query))}”.${hint} Say “open the biology guidebook” to browse the units.`);
+}
+
+/* ---------- practice, quests and drills (v2) ---------- */
+const DRILL_TOPICS = [
+  { id: 'cell', label: 'Cell & Molecular Biology', keys: ['cell', 'cell biology', 'cell and molecular biology', 'molecular biology', 'molecular'] },
+  { id: 'anatomy', label: 'Animal Anatomy', keys: ['anatomy', 'animal anatomy'] },
+  { id: 'physiology', label: 'Animal Physiology', keys: ['physiology', 'animal physiology'] },
+  { id: 'biosystematics', label: 'Biosystematics', keys: ['biosystematics', 'systematics', 'taxonomy'] },
+  { id: 'plantphys', label: 'Plant Physiology', keys: ['plant physiology', 'plant phys'] },
+  { id: 'plantanat', label: 'Plant Anatomy', keys: ['plant anatomy'] },
+  { id: 'genetics', label: 'Genetics', keys: ['genetics', 'genetic'] },
+  { id: 'ecology', label: 'Ecology', keys: ['ecology', 'ecological'] },
+  { id: 'ethology', label: 'Ethology', keys: ['ethology', 'animal behaviour', 'animal behavior'] },
+  { id: 'bioinformatics', label: 'Bioinformatics', keys: ['bioinformatics', 'bioinfo'] },
+  { id: 'evolution', label: 'Evolution', keys: ['evolution', 'evolutionary'] },
+  { id: 'biostatistics', label: 'Biostatistics', keys: ['biostatistics', 'statistics', 'stats'] },
+];
+const QUEST_DEFS = [
+  { id: 'xp', title: 'Earn 20 XP', target: 20, reward: 10 },
+  { id: 'answered', title: 'Answer 12 questions', target: 12, reward: 10 },
+  { id: 'sessions', title: 'Complete a session', target: 1, reward: 15 },
+];
+function questInfo(b) {
+  const raw = b.raw && typeof b.raw.quests === 'object' && b.raw.quests ? b.raw.quests : {};
+  const q = raw.day === b.today ? raw : {};
+  const claimed = q.claimed && typeof q.claimed === 'object' ? q.claimed : {};
+  return QUEST_DEFS.map((d) => {
+    const value = Math.min(d.target, Math.max(0, Number(q[d.id]) || 0));
+    return { ...d, value, done: value >= d.target, claimed: !!claimed[d.id] };
+  });
+}
+function weakSpotCount(b) {
+  // Same rule as runtime.weakQuestionIds: missed or box 0–1, no retired ids, no written Challenge ids.
+  const ids = new Set(Object.keys(b.mistakes || {}));
+  for (const [id, m] of Object.entries(b.mastery || {})) if (m && (Number(m.box) || 0) <= 1) ids.add(id);
+  return [...ids].filter((id) => !RETIRED_IDS.has(id) && !/#c\d+$/.test(id)).length;
 }
 
 /* ---------- handlers ---------- */
@@ -559,6 +600,103 @@ export function handleBioCommand(cleaned, lower, state, api) {
     if (b.sound === on) return result(`Biology sounds are already ${on ? 'on' : 'off'}.`);
     api.perform((s) => { const bio = ensureBio(s); bio.sound = on; });
     return editResult(`Biology sounds are now ${on ? 'on' : 'off'}.`);
+  }
+
+  /* ----- practice hub ----- */
+  if (
+    /^(?:open|show(?: me)?|go to|goto|view|launch|start)\s+(?:my\s+|the\s+)?(?:(?:usabo|biology|bio)(?:\s+course)?\s+)?(?:practice\s+(?:hub|page|screen|centre|center)|practice|progress\s+hub|mastery\s+hub|practice\s+and\s+progress)\??$/.test(lower)
+    || /^(?:open|show(?: me)?|view|launch)\s+(?:my\s+|the\s+)?(?:usabo|biology|bio)(?:\s+course)?\s+(?:practice|progress|mastery|stats)\??$/.test(lower)
+    || /^(?:usabo|biology|bio)(?:\s+course)?\s+(?:practice\s+hub|progress\s+hub|mastery)\??$/.test(lower)
+  ) {
+    open({ screen: 'practice' });
+    return result('Opening your biology practice hub — mastery by section, daily mix, weak spots, drills and the mock exam.', { undoable: false });
+  }
+
+  /* ----- mock exam ----- */
+  if (
+    /^(?:start|begin|take|do|run|launch|open)\s+(?:a\s+|the\s+|my\s+)?(?:(?:usabo|biology|bio)(?:\s+course)?\s+)?(?:mock|practice|full)\s+exam(?:\s+(?:in|for|of)\s+(?:the\s+)?(?:usabo|biology|bio)(?:\s+course)?)?\??$/.test(lower)
+    || /^(?:mock|practice)\s+exam(?:\s+(?:in|for|of)\s+(?:the\s+)?(?:usabo|biology|bio)(?:\s+course)?)?\??$/.test(lower)
+  ) {
+    open({ screen: 'mock' });
+    return result('Starting a biology mock exam — 25 questions from every section, 25-minute timer, no hearts. Answers and explanations come at the end.', { undoable: false });
+  }
+
+  /* ----- daily mix ----- */
+  if (
+    /^(?:start|begin|do|take|run|launch|open)\s+(?:my\s+|the\s+)?(?:daily\s+)?(?:(?:usabo|biology|bio)(?:\s+course)?\s+)?(?:daily\s+)?mix(?:ed)?(?:\s+(?:practice|practise|questions|review|session))?(?:\s+(?:in|for|of)\s+(?:the\s+)?(?:usabo|biology|bio)(?:\s+course)?)?\??$/.test(lower)
+    || /^(?:daily\s+)?mix(?:ed)?(?:\s+(?:practice|practise|questions|review))?\s+(?:in|for|of)\s+(?:the\s+)?(?:usabo|biology|bio)(?:\s+course)?\??$/.test(lower)
+  ) {
+    open({ screen: 'mix' });
+    return result('Starting your daily biology mix — up to 10 questions from reviews due, weak spots and fresh material. No hearts lost.', { undoable: false });
+  }
+
+  /* ----- weak spots ----- */
+  if (
+    /^(?:start|begin|do|practi[sc]e|fix|review|open|launch)\s+(?:my\s+|the\s+)?(?:(?:usabo|biology|bio)(?:\s+course)?\s+)?weak(?:\s+)?(?:spots?|areas?|questions?|points?)(?:\s+(?:in|for|of)\s+(?:the\s+)?(?:usabo|biology|bio)(?:\s+course)?)?\??$/.test(lower)
+    || /^(?:what(?:'s| are)|show(?: me)?)\s+my\s+(?:(?:usabo|biology|bio)\s+)?weak\s+(?:spots?|areas?)\??$/.test(lower)
+  ) {
+    const n = weakSpotCount(b);
+    if (!n) return result('You have no weak spots right now. Finish a lesson or drill and I will track anything you miss.');
+    open({ screen: 'weak' });
+    return result(`Starting biology weak-spot practice — ${plural(n, 'question')} to work on. These are questions you missed or have not locked in yet.`, { undoable: false });
+  }
+
+  /* ----- rapid drills ----- */
+  const drillMatch = cleaned.match(/^(?:start|begin|do|take|run|open|launch)\s+(?:a\s+|the\s+|my\s+)?(?:(?:mixed|rapid|quick|short|daily|usabo|biology|bio|course)\s+)*drill(?:\s+(?:on|for|in|about|of)\s+(.+?))?\??$/i);
+  if (drillMatch) {
+    const topicRaw = String(drillMatch[1] || '').trim();
+    let sec = 'all';
+    let label = 'a mix of all sections';
+    if (topicRaw && !/^(?:mixed|random|all|everything)$/i.test(topicRaw)) {
+      const nt = norm(topicRaw);
+      const hit = DRILL_TOPICS.find((d) => d.keys.some((k) => nt === k || nt.includes(k) || (nt.length >= 4 && k.includes(nt))));
+      if (!hit) {
+        return fail(`I could not find a biology drill on “${cap(topicRaw)}”. Try cell biology, genetics, ecology, plant physiology, anatomy, physiology, evolution, ethology or biostatistics — or say “start a mixed biology drill”.`);
+      }
+      sec = hit.id;
+      label = hit.label;
+    }
+    open({ screen: 'drill', section: sec });
+    return result(`Starting a rapid drill on ${label} — 6 questions, no hearts, with an explanation after each one.`, { undoable: false });
+  }
+
+  /* ----- daily quests ----- */
+  if (
+    /^(?:what(?:'s| are)|show(?: me)?|check|list)\s+(?:my\s+)?(?:(?:usabo|biology|bio)(?:\s+course)?\s+)?(?:daily\s+)?quests?(?:\s+(?:today|for today|in biology))?\??$/.test(lower)
+    || /^(?:(?:usabo|biology|bio)(?:\s+course)?\s+)?daily\s+quests?(?:\s+(?:progress|status|today))?\??$/.test(lower)
+    || /^(?:how\s+are|how\s+is)\s+my\s+(?:(?:usabo|biology|bio)\s+)?(?:daily\s+)?quests?(?:\s+going)?\??$/.test(lower)
+  ) {
+    const list = questInfo(b);
+    const lines = list.map((q) => `${q.claimed ? '✓' : q.done ? '★' : '•'} ${q.title} — ${q.value}/${q.target}${q.claimed ? ' (claimed)' : q.done ? ` (ready: +${q.reward} XP)` : ''}`);
+    const ready = list.filter((q) => q.done && !q.claimed).length;
+    const tail = ready ? ' Say “claim my biology quests” to collect the bonus XP.' : ' Quests reset every day.';
+    return result(`Today's biology quests:\n${lines.join('\n')}${tail}`);
+  }
+  if (
+    /^(?:claim|collect|turn in|pick up)\s+(?:my\s+|the\s+)?(?:(?:usabo|biology|bio)(?:\s+course)?\s+)?(?:daily\s+)?quests?(?:\s+(?:rewards?|xp))?\??$/.test(lower)
+    || /^(?:claim|collect)\s+(?:my\s+)?(?:(?:usabo|biology|bio)\s+)?(?:daily\s+)?quest\s+rewards?\??$/.test(lower)
+  ) {
+    const list = questInfo(b);
+    const ready = list.filter((q) => q.done && !q.claimed);
+    if (!ready.length) {
+      const open_ = list.filter((q) => !q.claimed).map((q) => `${q.title} (${q.value}/${q.target})`);
+      return result(open_.length ? `No biology quests are ready to claim yet. Today: ${open_.join(', ')}.` : 'You have already claimed all of today\'s biology quests. New ones arrive tomorrow.');
+    }
+    if (!api || typeof api.perform !== 'function') return fail('I cannot claim your biology quests right now.');
+    const reward = ready.reduce((n, q) => n + q.reward, 0);
+    api.perform((s) => {
+      const bio = ensureBio(s);
+      const day = todayKey();
+      if (!bio.quests || bio.quests.day !== day) bio.quests = { day, xp: 0, answered: 0, correct: 0, sessions: 0, claimed: {} };
+      bio.quests.claimed = bio.quests.claimed && typeof bio.quests.claimed === 'object' ? bio.quests.claimed : {};
+      for (const q of ready) bio.quests.claimed[q.id] = true;
+      if (!bio.daily || bio.daily.day !== day) bio.daily = { day, xp: 0 };
+      bio.xp = (Number(bio.xp) || 0) + reward;
+      bio.daily.xp = (Number(bio.daily.xp) || 0) + reward;
+      // Quest rewards count toward the daily XP quest, exactly like claiming in the course UI.
+      bio.quests.xp = Math.min(20, Math.max(0, Number(bio.quests.xp) || 0) + reward);
+    });
+    return editResult(`Claimed ${plural(ready.length, 'biology quest')}: ${ready.map((q) => q.title).join(', ')}. +${reward} XP added.`);
   }
 
   return null;

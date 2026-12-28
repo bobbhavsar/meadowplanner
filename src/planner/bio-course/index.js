@@ -1,18 +1,22 @@
 // USABO Biology course — path home, unit guidebook, intro screens and event wiring.
 // Notes are adapted from BiOGuide (bioguide.world), CC BY-NC-SA 4.0.
 import {
-  B, COURSE, UNITS, SECTION_COLORS, esc, fmtNum, fmtClock, todayKey, unitMeta, lessonInfo,
+  B, COURSE, UNITS, SECTION_COLORS, esc, fmtNum, todayKey, unitMeta, lessonInfo,
   loadUnit, ls, isDone, isLessonUnlocked, checkpointState, nextTarget, allDoneCount,
-  totalLessonCount, streakDisplay, daysToExam, examLabel, dueCount, mistakeCount,
-  blankBio, ensureBio, save, toast, pct, learnCards, enterScreen, setActive,
+  totalLessonCount, streakDisplay, daysToExam, examLabel, dueCount, mistakeCount, weakCount as weakQuestionCount,
+  blankBio, ensureBio, save, toast, pct, learnCards, enterScreen, setActive, freshQuests,
+  QUESTION_TYPES, questList, claimQuest,
 } from './runtime.js';
 import { sfx, unlockAudio } from './sound.js';
-import { playerActions, startLesson, startCheckpoint, startReview, renderPlayer, escapePlayer, syncActiveSave } from './player.js';
+import {
+  playerActions, startLesson, startCheckpoint, startReview, startPractice, startDrill,
+  startMockExam, renderPlayer, escapePlayer, syncActiveSave, stopMockTimer,
+} from './player.js';
 import { notesActions, openNotes } from './notes.js';
+import { renderPractice, practiceActions } from './practice.js';
 import { ico } from './icons.js';
 
 const NODE_X = [0, 46, 64, 46, 0, -46, -64, -46];
-const TYPE_NAMES = { cloze: 'Fill in the blank', def: 'Term match', table: 'Table row', match: 'Match pairs', mcq: 'Statement choice' };
 
 function activeLesson() {
   const a = B.s.active;
@@ -35,6 +39,7 @@ function targetInfo() {
 
 /* ============================ PATH ============================ */
 export function renderPath() {
+  stopMockTimer();
   const enter = enterScreen('path');
   B.session = null;
   B.confirm = null;
@@ -45,6 +50,7 @@ export function renderPath() {
   B.screen = 'path';
   const s = B.s;
   if (s.daily.day !== todayKey()) s.daily = { day: todayKey(), xp: 0 };
+  if (!s.quests || s.quests.day !== todayKey()) s.quests = freshQuests();
   const target = targetInfo();
   const done = allDoneCount();
   const total = totalLessonCount();
@@ -56,6 +62,11 @@ export function renderPath() {
   const R = 25, C = 2 * Math.PI * R;
   const due = dueCount();
   const mistakes = mistakeCount();
+  // Weak spots share the runtime rule with the practice hub.
+  const weakCount = weakQuestionCount();
+  const quests = questList();
+  const questsDone = quests.filter((q) => q.done).length;
+  const questsReady = quests.filter((q) => q.done && !q.claimed).length;
   const ring = `<svg class="bio-ring" viewBox="0 0 60 60" aria-hidden="true">
       <circle cx="30" cy="30" r="${R}" class="bio-ring-track"/>
       <circle cx="30" cy="30" r="${R}" class="bio-ring-fill" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - goalPct)).toFixed(1)}" transform="rotate(-90 30 30)"/>
@@ -86,6 +97,55 @@ export function renderPath() {
         <span class="bio-review-ico">${ico('refresh', 18)}</span>
         <span class="bio-review-text"><strong>Review</strong><span>${due ? due + ' due' : mistakes ? 'nothing due' : 'all clear'}</span></span>
       </button>
+    </div>
+  </section>`;
+
+  const quick = `<section class="bio-quick" aria-label="Quick practice">
+    <button type="button" class="bio-quick-btn" data-bio-action="practice-mix" data-color="green">
+      <span class="bio-quick-ico" aria-hidden="true">${ico('sparkle', 18)}</span>
+      <span class="bio-quick-text"><strong>Daily mix</strong><small>10 mixed questions</small></span>
+    </button>
+    <button type="button" class="bio-quick-btn" data-bio-action="practice-weak" data-color="orange">
+      <span class="bio-quick-ico" aria-hidden="true">${ico('target', 18)}</span>
+      <span class="bio-quick-text"><strong>Weak spots</strong><small>${weakCount ? weakCount + ' to fix' : 'nothing pending'}</small></span>
+    </button>
+    <button type="button" class="bio-quick-btn" data-bio-action="practice-mock" data-color="blue">
+      <span class="bio-quick-ico" aria-hidden="true">${ico('timer', 18)}</span>
+      <span class="bio-quick-text"><strong>Mock exam</strong><small>25 Q · 25 min</small></span>
+    </button>
+    <button type="button" class="bio-quick-btn" data-bio-action="open-practice" data-color="purple">
+      <span class="bio-quick-ico" aria-hidden="true">${ico('chart', 18)}</span>
+      <span class="bio-quick-text"><strong>Progress &amp; drills</strong><small>Mastery hub</small></span>
+    </button>
+  </section>`;
+
+  const questCard = `<section class="bio-quests" aria-label="Daily quests">
+    <div class="bio-quests-head">
+      <div>
+        <span class="bio-eyebrow">Daily quests</span>
+        <h3>${questsReady ? `${questsReady} quest${questsReady === 1 ? '' : 's'} ready to claim` : questsDone === quests.length ? 'All quests claimed — see you tomorrow!' : 'Three small wins for today'}</h3>
+      </div>
+      <span class="bio-quests-count" aria-label="${questsDone} of ${quests.length} quests complete">${questsDone}/${quests.length}</span>
+    </div>
+    <div class="bio-quest-list">
+      ${quests.map((q) => {
+    const width = Math.round((q.value / q.target) * 100);
+    const act = q.claimed
+      ? `<span class="bio-quest-done">${ico('check', 14)} Claimed</span>`
+      : q.done
+        ? `<button type="button" class="bio-btn bio-btn-primary bio-btn-sm bio-quest-claim" data-bio-action="claim-quest" data-quest="${esc(q.id)}">${ico('sparkle', 13)} Claim +${q.reward} XP</button>`
+        : `<span class="bio-quest-reward">+${q.reward} XP</span>`;
+    return `<div class="bio-quest ${q.done ? 'is-done' : ''} ${q.claimed ? 'is-claimed' : ''}">
+          <span class="bio-quest-ico" aria-hidden="true">${ico(q.icon, 17)}</span>
+          <div class="bio-quest-body">
+            <strong>${esc(q.title)}</strong>
+            <small>${esc(q.sub)}</small>
+            <div class="bio-bar bio-quest-bar"><span style="width:${width}%"></span></div>
+            <small class="bio-quest-prog">${q.value}/${q.target}</small>
+          </div>
+          <div class="bio-quest-act">${act}</div>
+        </div>`;
+  }).join('')}
     </div>
   </section>`;
 
@@ -162,6 +222,7 @@ export function renderPath() {
   const topbar = `<header class="bio-topbar">
     <button type="button" class="bio-icon-btn bio-close" data-bio-action="close-course" aria-label="Close course" title="Close course">${ico('x', 17)}</button>
     <div class="bio-brand"><span class="bio-brand-ico">🧬</span><div class="bio-brand-text"><strong>USABO Biology</strong><span>${COURSE.stats.lessons} lessons · exam ${esc(examLabel())}</span></div></div>
+    <button type="button" class="bio-topbtn" data-bio-action="open-practice" title="Practice hub">${ico('target', 16)}<span>Practice</span></button>
     <div class="bio-chips">
       <span class="bio-chip-stat bio-chip-streak" title="Day streak">${ico('flame', 15)} ${streak}</span>
       <span class="bio-chip-stat bio-chip-xp" title="Course XP">${ico('bolt', 15)} ${fmtNum(s.xp)}</span>
@@ -180,7 +241,7 @@ export function renderPath() {
     </div>
   </footer>`;
 
-  B.root.innerHTML = `<div class="bio-overlay bio-path-overlay ${enter ? 'bio-enter' : ''}" data-bio-screen="path">${topbar}<div class="bio-shell">${hero}${html}${foot}</div></div>`;
+  B.root.innerHTML = `<div class="bio-overlay bio-path-overlay ${enter ? 'bio-enter' : ''}" data-bio-screen="path">${topbar}<div class="bio-shell">${hero}${quick}${questCard}${html}${foot}</div></div>`;
   const ov = B.root.querySelector('.bio-overlay');
   if (ov) {
     const y = Math.max(0, Number(B.pathScroll) || 0);
@@ -208,9 +269,10 @@ export async function openIntro(unitId, lessonId) {
   const act = B.s.active && B.s.active.lessonId === lessonId && (!B.s.active.unitId || B.s.active.unitId === unitId) ? B.s.active : null;
   const typeCounts = {};
   for (const q of lesson.questions) typeCounts[q.t] = (typeCounts[q.t] || 0) + 1;
-  const mixChips = Object.entries(typeCounts).map(([t, n]) => `<span class="bio-mix-chip">${esc(TYPE_NAMES[t] || t)} <b>×${n}</b></span>`).join('')
+  const mixChips = Object.entries(typeCounts).map(([t, n]) => `<span class="bio-mix-chip">${esc(QUESTION_TYPES[t] || t)} <b>×${n}</b></span>`).join('')
     + (chalN ? `<span class="bio-mix-chip bio-mix-chal">Challenge <b>×${chalN}</b></span>` : '');
   const secChips = (lesson.notes || []).map((s) => `<span class="bio-sec-chip">${esc(s.title)}</span>`).join('');
+  const newTypeN = ['tf', 'multi', 'order', 'num'].reduce((n, t) => n + (typeCounts[t] || 0), 0);
   B.intro = { unitId, lessonId };
   B.session = null;
   B.guide = null;
@@ -234,6 +296,7 @@ export async function openIntro(unitId, lessonId) {
           <div class="bio-intro-planrow"><span class="bio-intro-plank">You will practise</span><div class="bio-mixchips">${mixChips}</div></div>
           <div class="bio-intro-planrow"><span class="bio-intro-plank">In the guidebook</span><div class="bio-mixchips">${secChips}</div></div>
         </div>
+        ${newTypeN ? `<div class="bio-intro-tip">${ico('bulb', 14)} This lesson includes true/false, select-all, ordering or calculation questions. Stuck? Tap <strong>Hint</strong> or press H — it removes one wrong option or gives you a clue.</div>` : ''}
         ${done ? `<div class="bio-intro-done">✓ Completed${st.times > 1 ? ` · ${st.times} times` : ''} · best ${st.best || 0}/${totalQ} on the first try</div>` : ''}
         ${act ? `<div class="bio-intro-resume">${ico('play', 13)} Lesson in progress · ${act.hearts} heart${act.hearts === 1 ? '' : 's'} left · progress saved</div>` : ''}
         ${!unlocked ? `<div class="bio-intro-ahead">${ico('flag', 14)} This lesson comes later in your course plan, but you can start it now anyway.</div>` : ''}
@@ -242,8 +305,8 @@ export async function openIntro(unitId, lessonId) {
           ${act ? `<button type="button" class="bio-btn bio-btn-soft bio-btn-wide" data-bio-action="intro-restart">Start over from the notes</button>` : ''}
           <button type="button" class="bio-btn bio-btn-soft bio-btn-wide" data-bio-action="intro-notes">${ico('book', 16)} Read the guidebook first</button>
         </div>
-        <p class="bio-intro-foot">${act ? 'Your answers, hearts and place are saved. Resume anytime.' : done ? 'Replays earn 5 XP plus combo and perfect-lesson bonuses.' : 'Earn 10 XP plus bonuses. First time through also earns +15 planner XP.'}</p>
-        <p class="bio-intro-keys">Keys: 1–4 or A–D pick an answer · Enter check or continue · Esc leave</p>
+        <p class="bio-intro-foot">${act ? 'Your answers, hearts and place are saved. Resume anytime.' : done ? 'Replays earn 5 XP plus combo and perfect-lesson bonuses.' : 'Earn 10 XP plus combo and perfect-lesson bonuses. First time through also earns +15 planner XP.'} Every wrong answer comes back before the Challenge and goes into your review queue.</p>
+        <p class="bio-intro-keys">Keys: 1–4 or A–D pick · T / F true or false · 1–4 toggle in select-all · H hint · Enter check or continue · Esc leave</p>
       </div>
     </div>
   </div>`;
@@ -348,12 +411,22 @@ function resetProgress() {
   renderPath();
 }
 
+function claimQuestAction(d) {
+  const xp = claimQuest(d.quest);
+  if (!xp) return;
+  sfx('quest');
+  save();
+  toast(`Daily quest complete! +${xp} XP`);
+  renderPath();
+}
+
 function closeCourse() {
   if (B.session && !B.session.result) { B.confirm = 'leave'; renderPlayer(); return; }
   hardClose();
 }
 
 function hardClose() {
+  stopMockTimer();
   B.open = false;
   B.session = null;
   B.notes = null;
@@ -369,12 +442,19 @@ function hardClose() {
   try { if (B.hooks && B.hooks.onClose) B.hooks.onClose(); } catch (e) { /* ok */ }
 }
 
+function openPractice() {
+  B.screen = 'practice';
+  B.session = null;
+  B.confirm = null;
+  return renderPractice();
+}
+
 const actions = {
   'close-course': closeCourse,
   escape: () => {
     if (B.screen === 'player' && B.session) { escapePlayer(); return; }
     if (B.screen === 'notes') { notesActions['notes-back'](); return; }
-    if (B.screen === 'intro' || B.screen === 'guidebook') { renderPath(); return; }
+    if (B.screen === 'intro' || B.screen === 'guidebook' || B.screen === 'practice') { renderPath(); return; }
     hardClose();
   },
   'toggle-sound': () => {
@@ -395,6 +475,7 @@ const actions = {
   'open-lesson': openLessonAction,
   'open-checkpoint': (d) => openCheckpointAction(d.unit),
   'open-guidebook': (d) => renderGuidebook(d.unit),
+  'claim-quest': claimQuestAction,
   'intro-back': () => renderPath(),
   'intro-start': () => {
     const i = B.intro;
@@ -428,7 +509,7 @@ const actions = {
   },
   'reset-progress': resetProgress,
 };
-Object.assign(actions, playerActions, notesActions);
+Object.assign(actions, playerActions, notesActions, practiceActions);
 
 function onRootClick(e) {
   if (!B.open) return;
@@ -450,11 +531,25 @@ function onRootClick(e) {
 }
 
 let notesSaveTimer = 0;
+const NUM_RE = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i;
 function onRootInput(e) {
   const el = e.target;
-  if (!el || !el.classList || !el.classList.contains('bio-exam-notes')) return;
+  if (!el || !el.classList) return;
   const s = B.session;
   if (!s || !s.kind) return;
+  if (el.classList.contains('bio-num-input')) {
+    s.numVal = String(el.value || '').slice(0, 40);
+    const btn = B.root.querySelector('[data-bio-action="check"]');
+    if (btn) {
+      const raw = String(el.value || '').trim().replace(/[−–]/g, '-').replace(/,/g, '');
+      btn.disabled = !NUM_RE.test(raw);
+    }
+    clearTimeout(notesSaveTimer);
+    notesSaveTimer = setTimeout(() => { if (B.session === s) { try { syncActiveSave(); } catch (err) { /* ok */ } } }, 250);
+    return;
+  }
+  if (!el.classList.contains('bio-exam-notes')) return;
+  if (!s.kind) return;
   const val = String(el.value || '').slice(0, 4000);
   s.examNotes = val;
   const q = s.queue && s.queue[s.idx];
@@ -477,10 +572,17 @@ function onKeyDown(e) {
     actions.escape();
     return;
   }
-  if (inField) return;
-  e.stopPropagation();
-  if (B.screen !== 'player' || !B.session) return;
   const s = B.session;
+  if (inField) {
+    if (e.key === 'Enter' && s && B.screen === 'player' && !s.result && t.classList && t.classList.contains('bio-num-input')) {
+      e.preventDefault();
+      actions.check();
+    }
+    return;
+  }
+  e.stopPropagation();
+  if (e.key === 'Escape') return;
+  if (B.screen !== 'player' || !s) return;
   if (s.result) {
     if (e.key === 'Enter') {
       e.preventDefault();
@@ -500,17 +602,35 @@ function onKeyDown(e) {
     return;
   }
   const key = String(e.key || '').toLowerCase();
+  const typeable = q.t === 'cloze' || q.t === 'def' || q.t === 'table' || q.t === 'mcq';
   const optIdx = /^[1-4]$/.test(key) ? Number(key) - 1 : key.length === 1 && key >= 'a' && key <= 'd' ? key.charCodeAt(0) - 97 : -1;
-  if (optIdx >= 0 && !s.checked && q.options && (q.t === 'cloze' || q.t === 'def' || q.t === 'table' || q.t === 'mcq') && optIdx < q.options.length) {
+  if (key === 'h' && !s.checked && !s.examMode) {
+    const btn = B.root.querySelector('[data-bio-action="hint"]');
+    if (btn) { e.preventDefault(); actions.hint(); return; }
+  }
+  if (typeable && optIdx >= 0 && !s.checked && Array.isArray(q.options) && optIdx < q.options.length) {
     e.preventDefault();
     actions.pick({ i: optIdx });
     return;
   }
+  if (q.t === 'tf' && !s.checked && (key === 't' || key === 'f' || key === '1' || key === '2')) {
+    e.preventDefault();
+    actions.pick({ i: key === 't' || key === '1' ? 0 : 1 });
+    return;
+  }
+  if (q.t === 'multi' && !s.checked && /^[1-4]$/.test(key) && Array.isArray(q.options) && Number(key) - 1 < q.options.length) {
+    e.preventDefault();
+    actions['multi-pick']({ i: Number(key) - 1 });
+    return;
+  }
   if (e.key === 'Enter') {
     e.preventDefault();
-    if (q.t === 'exam' && !s.checked) { if (!s.shown) actions['exam-reveal'](); return; }
+    if (q.t === 'exam' && !s.checked) {
+      if (!s.shown) actions['exam-reveal']();
+      return;
+    }
     if (s.checked) actions.continue();
-    else if (q.t !== 'match') actions.check();
+    else if (q.t !== 'match' && q.t !== 'learn' && q.t !== 'exam') actions.check();
   }
 }
 
@@ -557,10 +677,12 @@ export function syncBioState() {
   if (B.screen === 'path') renderPath();
   else if (B.screen === 'intro' && B.intro) openIntro(B.intro.unitId, B.intro.lessonId);
   else if (B.screen === 'guidebook' && B.guide) renderGuidebook(B.guide.unitId);
+  else if (B.screen === 'practice') renderPractice();
 }
 
 /** Open a screen inside the course for Jarvis: path, continue, intro, lesson, review,
- *  checkpoint, guidebook or notes. Unknown targets fall back to the path. */
+ *  checkpoint, guidebook, notes, practice hub, mock exam, daily mix, weak spots or a drill.
+ *  Unknown targets fall back to the path. */
 export async function routeBio(target) {
   if (!B.open || !target) return;
   const t = typeof target === 'string' ? { screen: target } : target;
@@ -576,6 +698,11 @@ export async function routeBio(target) {
   }
   if (screen === 'checkpoint' && t.unitId) return startCheckpoint(t.unitId);
   if (screen === 'review') return startReview();
+  if (screen === 'practice') return openPractice();
+  if (screen === 'mock') return startMockExam();
+  if (screen === 'mix') return startPractice('mix');
+  if (screen === 'weak') return startPractice('weak');
+  if (screen === 'drill') return startDrill(t.section || t.sectionId || t.id || 'all');
   if (screen === 'guidebook' && t.unitId) return renderGuidebook(t.unitId);
   if (screen === 'intro' && t.unitId && t.lessonId) return openIntro(t.unitId, t.lessonId);
   if (screen === 'lesson' && t.unitId && t.lessonId) return startLesson(t.unitId, t.lessonId);

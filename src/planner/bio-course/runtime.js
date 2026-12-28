@@ -4,10 +4,73 @@ import { COURSE, UNITS } from './units.js';
 
 export const B = {
   open: false, hooks: null, root: null, s: null, overlay: null,
-  unitCache: new Map(), qMap: new Map(), session: null, screen: 'path',
+  unitCache: new Map(), qMap: new Map(), qMeta: new Map(), session: null, screen: 'path',
   go: null, focusBefore: null, listening: false, resetArm: false, confirm: null,
   toastTimer: null, enterKey: null, pathScroll: 0,
+  drills: null, drillPromise: null,
 };
+
+export const QUESTION_TYPES = {
+  cloze: 'Fill in the blank', def: 'Term match', table: 'Table row', match: 'Match pairs',
+  mcq: 'Statement choice', tf: 'True or false', multi: 'Select all that apply',
+  order: 'Put in order', num: 'Calculate', exam: 'Exam question', learn: 'Learn', recap: 'Recap',
+};
+
+/** Question ids removed in the v2 cleanup. Old saved progress may still point at them. */
+export const RETIRED_IDS = new Set([
+  'eco-population#3', 'eco-population#9', 'eco-population#11', 'eco-population#14',
+  'eco-community#10', 'eco-conservation#11',
+  'bioinfo-databases#3', 'bioinfo-databases#4', 'bioinfo-databases#5', 'bioinfo-databases#6',
+  'bioinfo-databases#8', 'bioinfo-databases#9', 'bioinfo-databases#10', 'bioinfo-databases#11',
+  'bioinfo-databases#12', 'bioinfo-databases#13', 'bioinfo-databases#14',
+  'bioinfo-alignment#2', 'bioinfo-alignment#3', 'bioinfo-alignment#7', 'bioinfo-alignment#9',
+  'bioinfo-alignment#10', 'bioinfo-alignment#11', 'bioinfo-alignment#12', 'bioinfo-trees#10',
+  'bioinfo-structure#5', 'bioinfo-structure#6', 'bioinfo-structure#9',
+  'bioinfo-worked#2', 'bioinfo-worked#3', 'bioinfo-worked#4', 'bioinfo-worked#5', 'bioinfo-worked#6',
+  'bioinfo-worked#7', 'bioinfo-worked#8', 'bioinfo-worked#9', 'bioinfo-worked#10',
+  'bioinfo-worked#11', 'bioinfo-worked#12', 'bioinfo-worked#13', 'bioinfo-worked#14',
+]);
+
+/** Daily quests: three small goals that reset every day and pay bonus XP. */
+export const QUESTS = [
+  { id: 'xp', icon: 'bolt', title: 'Earn 20 XP', sub: 'Any lesson, review, drill or mock exam', target: 20, reward: 10 },
+  { id: 'answered', icon: 'pencil', title: 'Answer 12 questions', sub: 'Every question you check counts', target: 12, reward: 10 },
+  { id: 'sessions', icon: 'flag', title: 'Complete a session', sub: 'Finish a lesson, review, drill or mock exam', target: 1, reward: 15 },
+];
+
+export function freshQuests() {
+  return { day: todayKey(), xp: 0, answered: 0, correct: 0, sessions: 0, claimed: {} };
+}
+
+export function questList() {
+  const raw = B.s && isObj(B.s.quests) ? B.s.quests : null;
+  const q = raw && raw.day === todayKey() ? raw : freshQuests();
+  return QUESTS.map((d) => {
+    const value = Math.max(0, Math.min(d.target, Number(q[d.id]) || 0));
+    return { ...d, value, done: value >= d.target, claimed: !!(q.claimed && q.claimed[d.id]) };
+  });
+}
+
+export function questTick(field, n = 1) {
+  if (!B.s) return;
+  if (!isObj(B.s.quests) || B.s.quests.day !== todayKey()) B.s.quests = freshQuests();
+  const q = B.s.quests;
+  if (field === 'xp' || field === 'answered' || field === 'correct' || field === 'sessions') {
+    q[field] = Math.max(0, (Number(q[field]) || 0) + (Number(n) || 0));
+  }
+}
+
+export function claimQuest(id) {
+  const def = QUESTS.find((d) => d.id === id);
+  if (!def || !B.s) return 0;
+  if (!isObj(B.s.quests) || B.s.quests.day !== todayKey()) B.s.quests = freshQuests();
+  const q = B.s.quests;
+  if ((Number(q[id]) || 0) < def.target || (q.claimed && q.claimed[id])) return 0;
+  q.claimed = isObj(q.claimed) ? q.claimed : {};
+  q.claimed[id] = true;
+  grantXp(def.reward);
+  return def.reward;
+}
 
 export const INTERVALS = [1, 2, 4, 7, 15, 30];
 export const SECTION_COLORS = {
@@ -40,6 +103,7 @@ export function blankBio() {
     v: 1, xp: 0, streak: 0, best: 0, lastDay: '', daily: { day: todayKey(), xp: 0 }, goal: 30, sound: true,
     units: {}, lessons: {}, mastery: {}, mistakes: {}, unlocked: { u01: 'pass' },
     lastLesson: null, startedAt: Date.now(), active: null, activeAt: 0,
+    stats: { answered: 0, correct: 0 }, quests: freshQuests(),
   };
 }
 
@@ -50,6 +114,7 @@ export function ensureBio(state) {
   out.lessons = isObj(raw.lessons) ? raw.lessons : {};
   out.mastery = isObj(raw.mastery) ? raw.mastery : {};
   out.mistakes = isObj(raw.mistakes) ? raw.mistakes : {};
+  for (const id of RETIRED_IDS) { delete out.mastery[id]; delete out.mistakes[id]; }
   out.unlocked = isObj(raw.unlocked) && Object.keys(raw.unlocked).length ? { ...raw.unlocked } : { u01: 'pass' };
   if (!out.unlocked.u01) out.unlocked.u01 = 'pass';
   out.daily = isObj(raw.daily) && raw.daily.day === todayKey() ? raw.daily : { day: todayKey(), xp: 0 };
@@ -60,6 +125,20 @@ export function ensureBio(state) {
   out.sound = raw.sound !== false;
   out.active = isObj(raw.active) && raw.active.lessonId ? raw.active : null;
   out.activeAt = Math.max(0, Number(raw.activeAt) || 0);
+  const rawStats = isObj(raw.stats) ? raw.stats : {};
+  const answered = Math.max(0, Number(rawStats.answered) || 0);
+  out.stats = { answered, correct: Math.max(0, Math.min(answered, Number(rawStats.correct) || 0)) };
+  const rq = isObj(raw.quests) ? raw.quests : null;
+  if (rq && rq.day === todayKey()) {
+    out.quests = {
+      day: rq.day,
+      xp: Math.max(0, Number(rq.xp) || 0), answered: Math.max(0, Number(rq.answered) || 0),
+      correct: Math.max(0, Number(rq.correct) || 0), sessions: Math.max(0, Number(rq.sessions) || 0),
+      claimed: isObj(rq.claimed) ? { ...rq.claimed } : {},
+    };
+  } else {
+    out.quests = freshQuests();
+  }
   state.bioCourse = out;
   return out;
 }
@@ -94,18 +173,77 @@ export async function loadUnit(unitId) {
   if (B.unitCache.has(unitId)) return B.unitCache.get(unitId);
   const meta = unitMeta(unitId);
   if (!meta) throw new Error('Unknown unit ' + unitId);
-  const mod = await import(meta.file);
-  const unit = mod.default;
+  const [mod, extrasMod] = await Promise.all([
+    import(meta.file),
+    import('./extras.js').catch(() => null),
+  ]);
+  const extras = (extrasMod && extrasMod.LESSON_EXTRAS) || {};
+  const base = mod.default;
+  const unit = {
+    ...base,
+    lessons: base.lessons.map((l) => {
+      const ex = extras[l.id];
+      return ex && ex.length ? { ...l, questions: [...l.questions, ...ex] } : l;
+    }),
+  };
   B.unitCache.set(unitId, unit);
   for (const l of unit.lessons) {
-    for (const q of l.questions) B.qMap.set(q.id, q);
-    for (const q of l.challenge || []) B.qMap.set(q.id, q);
+    for (const q of l.questions) {
+      B.qMap.set(q.id, q);
+      B.qMeta.set(q.id, { lessonId: l.id, unitId, section: meta.section });
+    }
+    for (const q of l.challenge || []) {
+      B.qMap.set(q.id, q);
+      B.qMeta.set(q.id, { lessonId: l.id, unitId, section: meta.section, challenge: true });
+    }
   }
   return unit;
 }
 
-export async function ensureQuestionsLoaded() {
-  // no-op placeholder; units load lazily where needed
+/** Loads the rapid-drill packs once and registers their questions. */
+export async function loadDrills() {
+  if (B.drills) return B.drills;
+  if (!B.drillPromise) {
+    B.drillPromise = import('./drills.js').then((mod) => {
+      B.drills = (mod.DRILLS || []).map((d) => ({ ...d }));
+      for (const d of B.drills) {
+        for (const q of d.questions) {
+          B.qMap.set(q.id, q);
+          B.qMeta.set(q.id, { drill: true, sectionId: d.id });
+        }
+      }
+      return B.drills;
+    }).catch((err) => { B.drillPromise = null; throw err; });
+  }
+  return B.drillPromise;
+}
+
+/** Loads every unit lazily; used only by the mock exam and full-course modes. */
+export async function loadAllUnits() {
+  await Promise.all(UNITS.map((u) => loadUnit(u.id).catch(() => null)));
+}
+
+/** Makes sure the questions with these ids are loaded (unit files and drills). */
+export async function ensureQuestions(ids) {
+  const units = new Set();
+  let drills = false;
+  for (const id of ids) {
+    if (B.qMap.has(id)) continue;
+    if (String(id).startsWith('drill-')) { drills = true; continue; }
+    const info = lessonInfo(String(id).split('#')[0]);
+    if (info) units.add(info.unit.id);
+  }
+  const jobs = [...units].map((u) => loadUnit(u).catch(() => null));
+  if (drills) jobs.push(loadDrills().catch(() => null));
+  if (jobs.length) await Promise.all(jobs);
+}
+
+export function questionSectionId(q) {
+  if (!q) return null;
+  const m = B.qMeta.get(q.id);
+  if (m && m.section) return m.section;
+  if (m && m.sectionId) return m.sectionId;
+  return q.section || null;
 }
 
 export function lessonInfo(lessonId) {
@@ -182,6 +320,12 @@ export function answerState(q, today = todayKey()) {
 }
 
 export function recordAnswer(q, ok, today = todayKey()) {
+  if (B.s.stats) {
+    B.s.stats.answered = (Number(B.s.stats.answered) || 0) + 1;
+    if (ok) B.s.stats.correct = (Number(B.s.stats.correct) || 0) + 1;
+  }
+  questTick('answered', 1);
+  if (ok) questTick('correct', 1);
   const m = B.s.mastery[q.id] || { box: 0, due: today };
   if (ok) {
     const box = Math.min(5, (Number(m.box) || 0) + 1);
@@ -197,7 +341,7 @@ export function recordAnswer(q, ok, today = todayKey()) {
 export function dueReviewIds(today = todayKey()) {
   const ids = [];
   for (const [qid, m] of Object.entries(B.s.mastery)) {
-    if (!m || !m.due) continue;
+    if (!m || !m.due || RETIRED_IDS.has(qid)) continue;
     if (m.due <= today) ids.push(qid);
   }
   ids.sort((a, b) => {
@@ -211,6 +355,21 @@ export function dueReviewIds(today = todayKey()) {
 export function dueCount() { return dueReviewIds().length; }
 export function mistakeCount() { return Object.keys(B.s.mistakes).length; }
 
+/**
+ * Canonical weak-spot question ids: questions missed or not yet locked in (box 0–1).
+ * Excludes retired ids and written Challenge ids (#c1–#c3), which are not part of weak drills.
+ */
+export function weakQuestionIds() {
+  if (!B.s) return [];
+  const ids = new Set();
+  for (const id of Object.keys(B.s.mistakes || {})) ids.add(id);
+  for (const [id, m] of Object.entries(B.s.mastery || {})) {
+    if (m && (Number(m.box) || 0) <= 1) ids.add(id);
+  }
+  return [...ids].filter((id) => !RETIRED_IDS.has(id) && !/#c\d+$/.test(id));
+}
+export function weakCount() { return weakQuestionIds().length; }
+
 export function grantXp(n) {
   n = Math.max(0, Math.round(Number(n) || 0));
   if (!n) return 0;
@@ -218,6 +377,7 @@ export function grantXp(n) {
   if (B.s.daily.day !== today) B.s.daily = { day: today, xp: 0 };
   B.s.xp += n;
   B.s.daily.xp += n;
+  questTick('xp', n);
   return n;
 }
 

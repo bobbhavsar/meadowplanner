@@ -38,6 +38,9 @@ export function sfx(kind) {
     if (kind === 'combo') { note(660, 0, 0.09, 'triangle', 0.06); note(880, 0.075, 0.1, 'triangle', 0.06); note(1320, 0.15, 0.18, 'triangle', 0.065); }
     if (kind === 'wrong') { note(220, 0, 0.2, 'sawtooth', 0.05, 150); note(160, 0.09, 0.22, 'sawtooth', 0.04, 110); }
     if (kind === 'heart') return note(180, 0, 0.16, 'square', 0.035, 120);
+    if (kind === 'hint') { note(520, 0, 0.08, 'sine', 0.05); note(780, 0.07, 0.14, 'sine', 0.05); }
+    if (kind === 'quest') { note(880, 0, 0.1, 'triangle', 0.06); note(1108.7, 0.09, 0.12, 'triangle', 0.06); note(1318.5, 0.18, 0.22, 'triangle', 0.065); }
+    if (kind === 'up') return note(520, 0, 0.05, 'sine', 0.035);
     if (kind === 'complete') {
       [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => note(f, i * 0.11, 0.28, 'triangle', 0.07));
       note(1318.5, 0.48, 0.5, 'triangle', 0.06);

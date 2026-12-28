@@ -479,8 +479,8 @@ export function renderStudy(state, ui) {
       <div class="study-bio-text">
         <div class="eyebrow">USABO prep · New course</div>
         <h2 class="serif">Biology, the Duolingo way.</h2>
-        <p class="muted">Every BiOGuide theory note turned into a game: 126 bite-size lessons with fill-in-the-blanks, term match-ups, table completions, unit checkpoints, a full guidebook and spaced review. Keep a streak, have fun, and walk into March 3 ready.</p>
-        <div class="study-bio-meta"><span>126 lessons</span><span>38 units</span><span>1,254 questions</span><span>Free</span></div>
+        <p class="muted">Every BiOGuide theory note turned into a game: 126 bite-size lessons with fill-in-the-blanks, true/false, select-all, ordering, calculation, table and matching questions, plus hints and instant explanations. Add rapid drills, weak-spot practice, a daily mix, daily quests and a 25-question timed mock exam. Keep a streak and walk into March 3 ready.</p>
+        <div class="study-bio-meta"><span>126 lessons</span><span>38 units</span><span>1,916 questions</span><span>Drills + mock exam</span></div>
       </div>
       <button class="btn btn-primary study-bio-btn" type="button" data-action="open-bio-course">Open the biology course →</button>
     </section>
