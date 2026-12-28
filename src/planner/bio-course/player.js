@@ -831,7 +831,7 @@ function footerHtml(s, q) {
         <div class="bio-btn-row">${backBtnHtml(s)}<button type="button" class="bio-btn bio-btn-soft bio-btn-grow" data-bio-action="exam-mark" data-ok="0">Not quite</button><button type="button" class="bio-btn bio-btn-primary bio-btn-grow" data-bio-action="exam-mark" data-ok="1">I got it</button></div></footer>`;
     }
     const ok = s.pickRight;
-    return `<footer class="bio-footer ${ok ? 'ok' : 'bad'}" role="status" aria-live="polite">
+    return `<footer class="bio-footer is-feedback ${ok ? 'ok' : 'bad'}" role="status" aria-live="polite">
       <div class="bio-feedback">
         <span class="bio-feedback-ico" aria-hidden="true">${ok ? '✓' : '✕'}</span>
         <div class="bio-feedback-text"><strong>${ok ? 'Full marks — well answered' : 'Keep practising'}</strong><p class="bio-explain">${ok ? 'Counted as correct in your Challenge score.' : 'Read the model answer once more. This question goes back into Review.'}</p></div>
@@ -844,7 +844,7 @@ function footerHtml(s, q) {
     const title = ok ? PRAISE[(s.idx + s.combo) % PRAISE.length] : 'Not quite';
     const correct = ok ? '' : `<div class="bio-correct-line">Correct answer: <strong>${esc(correctAnswerText(q))}</strong></div>`;
     const ex = q.ex ? `<p class="bio-explain"><span class="bio-why">Why</span> ${esc(q.ex)}</p>` : '';
-    return `<footer class="bio-footer ${ok ? 'ok' : 'bad'}" role="status" aria-live="polite">
+    return `<footer class="bio-footer is-feedback ${ok ? 'ok' : 'bad'}" role="status" aria-live="polite">
       <div class="bio-feedback">
         <span class="bio-feedback-ico" aria-hidden="true">${ok ? '✓' : '✕'}</span>
         <div class="bio-feedback-text"><strong>${title}</strong>${correct}${ex}</div>
@@ -886,6 +886,51 @@ function dialogHtml() {
   </div>`;
 }
 
+const SCROLL_PAD = 8;
+
+/* The clear band of the player viewport between the sticky header and the sticky footer (if one is pinned). */
+function safeBand(ov) {
+  const h = ov.clientHeight;
+  const head = ov.querySelector('.bio-player-top');
+  const ovTop = ov.getBoundingClientRect().top;
+  const top = (head ? head.getBoundingClientRect().height : 0) + SCROLL_PAD;
+  const foot = ov.querySelector('.bio-footer');
+  const sticky = foot && getComputedStyle(foot).position === 'sticky';
+  const bottom = sticky ? Math.min(h - SCROLL_PAD, foot.getBoundingClientRect().top - ovTop - SCROLL_PAD) : h - SCROLL_PAD;
+  return { h, top, bottom, ovTop };
+}
+
+function setScroll(ov, y) {
+  const max = Math.max(0, ov.scrollHeight - ov.clientHeight);
+  ov.scrollTop = Math.max(0, Math.min(max, Math.round(y)));
+}
+
+/* Scroll the single page scroller so a feedback footer is fully readable. If the footer fits inside the
+   safe band its bottom sits at the bottom edge; if it is taller, its top sits under the header and the page scrolls. */
+function showFeedback(ov, footer) {
+  const b = safeBand(ov);
+  const fr = footer.getBoundingClientRect();
+  const fTop = fr.top - b.ovTop + ov.scrollTop;
+  if (fr.height <= b.bottom - b.top) setScroll(ov, fTop + fr.height - b.h + SCROLL_PAD);
+  else setScroll(ov, fTop - b.top);
+}
+
+/* Bring one element (hint, model answer) into view above the sticky header and footer, moving as little as possible. */
+function revealEl(ov, el) {
+  if (!el) return;
+  const b = safeBand(ov);
+  const r = el.getBoundingClientRect();
+  const top = r.top - b.ovTop;
+  const bottom = r.bottom - b.ovTop;
+  let delta = 0;
+  if (r.height > b.bottom - b.top) {
+    // Taller than the free band: put its top under the header and let the page scroll show the rest.
+    if (top !== b.top) delta = top - b.top;
+  } else if (bottom > b.bottom) delta = bottom - b.bottom; // below the band: scroll down
+  else if (top < b.top) delta = top - b.top; // above the band: scroll up
+  if (delta) setScroll(ov, ov.scrollTop + delta);
+}
+
 export function syncActiveSave() {
   const s = B.session;
   if (!s || s.kind !== 'lesson' || s.result) return;
@@ -900,6 +945,7 @@ export function renderPlayer(opts = {}) {
   const enter = enterScreen('player:' + s.kind + ':' + (s.lessonId || s.unitId || s.mode || 'review'));
   const old = B.root.querySelector('.bio-overlay');
   const keep = opts.keepScroll !== false && old ? old.scrollTop : 0;
+  const hadFeedback = !!(old && old.querySelector('.bio-footer.is-feedback'));
   let html;
   if (s.result) {
     html = resultHtml(s.result);
@@ -955,8 +1001,13 @@ export function renderPlayer(opts = {}) {
   const ov = B.root.querySelector('.bio-overlay');
   if (ov) {
     ov.scrollTop = keep;
-    // Bring the full feedback panel (correct answer + explanation + hint) into view.
-    if (!s.result && s.checked && !s.examMode && opts.keepScroll !== false) ov.scrollTop = ov.scrollHeight;
+    if (opts.reveal) revealEl(ov, ov.querySelector(opts.reveal));
+    else {
+      // Show the feedback when it first appears (check, match done, exam mark) or when resuming a checked step.
+      // Any other re-render keeps the user's place.
+      const fb = ov.querySelector('.bio-footer.is-feedback');
+      if (fb && (opts.keepScroll === false || !hadFeedback)) showFeedback(ov, fb);
+    }
   }
   const tw = B.root.querySelector('.bio-mini-table-wrap');
   if (tw) {
@@ -1129,12 +1180,12 @@ function resultHtml(r) {
       <div class="bio-result-meta">${fmtClock(r.timeMs)} · ${r.score} correct${r.hints ? ` · ${r.hints} hint${r.hints === 1 ? '' : 's'}` : ''}</div>
       ${secRows ? `<section class="bio-result-sections"><div class="bio-recap-head"><strong>By section</strong><span>correct / total</span></div>${secRows}</section>` : ''}
       ${questBannerHtml()}
-      ${s ? allRecapHtml(s) : ''}
       <div class="bio-result-btns">
         <button type="button" class="bio-btn bio-btn-primary bio-btn-wide" data-bio-action="retry">${ico('refresh', 15)} Retake the mock exam</button>
         ${practiceBtn}
         ${backBtn}
       </div>
+      ${s ? allRecapHtml(s) : ''}
     </div></div>`;
   }
   // review, drill and general practice
@@ -1476,7 +1527,7 @@ const actions = {
     }
     sfx('hint');
     save();
-    renderPlayer();
+    renderPlayer({ reveal: '.bio-hintbox' });
   },
   'learn-next': () => {
     const s = B.session; if (!s || s.result) return;
@@ -1529,7 +1580,7 @@ const actions = {
     syncExamDraft(s, q);
     s.shown = true;
     sfx('tap');
-    renderPlayer();
+    renderPlayer({ reveal: '.bio-model-answer' });
   },
   'exam-mark': (d) => {
     const s = B.session; if (!s || s.result || s.checked) return;

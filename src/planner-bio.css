@@ -286,7 +286,8 @@ html[data-theme="midnight"] .bio-node-btn::after { border-color: rgba(255, 255, 
 
 /* ---------- player ---------- */
 .bio-overlay-player { display: flex; flex-direction: column; }
-.bio-player { display: flex; flex-direction: column; flex: 1; width: 100%; max-width: 720px; margin: 0 auto; min-height: 100%; padding: 0 16px; }
+/* flex-basis auto + no shrink: the player grows with its content, so the sticky bars keep a full-height containing block. */
+.bio-player { display: flex; flex-direction: column; flex: 1 0 auto; width: 100%; max-width: 720px; margin: 0 auto; min-height: 100%; padding: 0 16px; }
 .bio-player-top { display: flex; align-items: center; gap: 12px; padding: 12px 0 8px; position: sticky; top: 0; z-index: 8; background: color-mix(in srgb, var(--bio-bg) 93%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
 .bio-progress { flex: 1; height: 16px; background: var(--bio-line); border-radius: 99px; overflow: hidden; }
 .bio-progress span { display: block; height: 100%; background: linear-gradient(180deg, #6bd814, #4fc000); border-radius: 99px; transition: width .35s cubic-bezier(.2, .9, .3, 1.15); box-shadow: inset 0 -3px 0 rgba(0, 0, 0, .1), inset 0 3px 0 rgba(255, 255, 255, .25); }
@@ -296,7 +297,7 @@ html[data-theme="midnight"] .bio-node-btn::after { border-color: rgba(255, 255, 
 .bio-heart.empty { color: #d9dee5; }
 html[data-theme="midnight"] .bio-heart.empty { color: #3a4152; }
 .bio-infinity { font-size: 24px; font-weight: 900; color: var(--bio-green); line-height: 1; padding: 0 4px; }
-.bio-combo { position: sticky; top: 60px; z-index: 6; margin: 0 auto 2px; display: inline-flex; align-items: center; gap: 4px; background: var(--bio-gold-bg); color: var(--bio-gold-ink); border: 2px solid var(--bio-gold-line); border-radius: 99px; padding: 3px 12px; font-weight: 800; font-size: 12px; width: max-content; animation: bioPop .25s ease-out; }
+.bio-combo { position: relative; margin: 0 auto 2px; display: inline-flex; align-items: center; gap: 4px; background: var(--bio-gold-bg); color: var(--bio-gold-ink); border: 2px solid var(--bio-gold-line); border-radius: 99px; padding: 3px 12px; font-weight: 800; font-size: 12px; width: max-content; animation: bioPop .25s ease-out; }
 .bio-combo .bio-svg { color: #ff8a00; }
 .bio-player-main { flex: 1; padding: 14px 0 26px; }
 .bio-qtype { display: flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 800; letter-spacing: .8px; text-transform: uppercase; color: var(--bio-link); margin-bottom: 12px; flex-wrap: wrap; }
@@ -360,6 +361,8 @@ html[data-theme="midnight"] .bio-heart.empty { color: #3a4152; }
 .bio-footer { flex: 0 0 auto; position: sticky; bottom: 0; z-index: 9; margin: 0 -16px; padding: 13px 16px calc(15px + env(safe-area-inset-bottom, 0px)); background: var(--bio-bg); border-top: 2px solid var(--bio-line); display: flex; flex-direction: column; gap: 10px; }
 .bio-footer.ok { background: var(--bio-good-bg); border-top-color: var(--bio-good-line); }
 .bio-footer.bad { background: var(--bio-bad-bg); border-top-color: var(--bio-bad-line); }
+/* Answer feedback flows after the question, so the page is the only scroll area. No nested scroll box. */
+.bio-footer.is-feedback { position: static; }
 .bio-footer-hint { padding-top: 11px; padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
 .bio-foot-hint { text-align: center; font-size: 12.5px; font-weight: 700; color: var(--bio-mut); }
 .bio-feedback { display: flex; gap: 10px; align-items: flex-start; }
@@ -581,10 +584,6 @@ html[data-theme="midnight"] .bio-heart.empty { color: #3a4152; }
 @keyframes bioBob { 0%, 100% { transform: translateX(-50%) translateY(0); } 50% { transform: translateX(-50%) translateY(-3px); } }
 @keyframes bioShake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-5px); } 40% { transform: translateX(5px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(3px); } }
 @keyframes bioPop { 0% { transform: scale(.86); opacity: .4; } 100% { transform: scale(1); opacity: 1; } }
-
-@media (max-width: 640px) {
-  .bio-footer { max-height: 56vh; overflow-y: auto; -webkit-overflow-scrolling: touch; }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .bio-overlay, .bio-overlay * { animation-duration: .001s !important; animation-iteration-count: 1 !important; transition-duration: .001s !important; }
@@ -904,8 +903,8 @@ html[data-theme="midnight"] .study-bio-card { background: radial-gradient(circle
 .bio-recap-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; padding: 0 2px; flex-wrap: wrap; }
 .bio-recap-head strong { font-size: 13.5px; font-weight: 900; color: var(--bio-ink); }
 .bio-recap-head span { font-size: 11px; font-weight: 700; color: var(--bio-mut); }
-.bio-recap-list { display: flex; flex-direction: column; gap: 6px; max-height: 340px; overflow-y: auto; padding-right: 2px; -webkit-overflow-scrolling: touch; }
-.bio-result-mock .bio-recap-list { max-height: 420px; }
+.bio-recap-list { display: flex; flex-direction: column; gap: 6px; padding-right: 2px; }
+.bio-result-btns + .bio-recap { margin-top: 16px; }
 .bio-recap-item { background: var(--bio-card); border: 2px solid var(--bio-line); border-radius: 12px; overflow: hidden; flex: 0 0 auto; }
 .bio-recap-item summary { list-style: none; display: flex; align-items: center; gap: 7px; padding: 8px 10px; cursor: pointer; user-select: none; }
 .bio-recap-item summary::-webkit-details-marker { display: none; }
@@ -981,8 +980,6 @@ html[data-theme="midnight"] .bio-topbar, html[data-theme="midnight"] .bio-player
   .bio-quick-btn { padding: 9px; border-radius: 16px; }
   .bio-quick-ico { width: 30px; height: 30px; border-radius: 10px; }
   .bio-quick-text strong { font-size: 12.5px; }
-  .bio-recap-list { max-height: 300px; }
-  .bio-result-mock .bio-recap-list { max-height: 360px; }
   .bio-sec-row { grid-template-columns: 104px minmax(0, 1fr) 38px; }
   .bio-tf-opts { gap: 8px; }
   .bio-opt.bio-tf-opt { padding: 14px 8px; font-size: 15px; }
