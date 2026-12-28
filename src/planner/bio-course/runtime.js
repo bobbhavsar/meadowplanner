@@ -6,7 +6,7 @@ export const B = {
   open: false, hooks: null, root: null, s: null, overlay: null,
   unitCache: new Map(), qMap: new Map(), session: null, screen: 'path',
   go: null, focusBefore: null, listening: false, resetArm: false, confirm: null,
-  toastTimer: null, enterKey: null,
+  toastTimer: null, enterKey: null, pathScroll: 0,
 };
 
 export const INTERVALS = [1, 2, 4, 7, 15, 30];
@@ -389,7 +389,7 @@ export function learnCards(lesson) {
       const text = String(node.textContent || '').replace(/\s+/g, ' ').trim();
       if (tag === 'SPAN' && !/bio-math/.test(String(node.className || '')) && text.length < 40 && !node.querySelector('img, svg')) continue;
       if (UI_TEXT_RE.test(text) && /^(?:P|DIV)$/.test(tag) && !node.querySelector('a, img') && text.length < 260) continue;
-      if (!text && !node.querySelector('img, svg')) continue;
+      if (!text && !/^(?:IMG|SVG|FIGURE)$/.test(tag) && !node.querySelector('img, svg')) continue;
       let html = node.outerHTML;
       if (tag === 'TABLE') html = `<div class="bio-table-wrap">${html}</div>`;
       else if (tag === 'DETAILS') { node.setAttribute('open', ''); html = node.outerHTML; }

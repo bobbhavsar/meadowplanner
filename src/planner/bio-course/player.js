@@ -1,7 +1,7 @@
 // Lesson, checkpoint and review player for the USABO Biology course.
 import {
-  B, esc, todayKey, loadUnit, unitMeta, nextUnitMeta, lessonInfo, ls, isDone,
-  isLessonUnlocked, checkpointState, recordAnswer, dueReviewIds, save, grantXp,
+  B, esc, todayKey, loadUnit, unitMeta, nextUnitMeta, lessonInfo, ls,
+  checkpointState, recordAnswer, dueReviewIds, save, grantXp,
   touchStreak, shuffleWith, fmtClock, COURSE, toast, learnCards, fixNoteDom, setActive, enterScreen,
 } from './runtime.js';
 import { sfx } from './sound.js';
@@ -9,14 +9,17 @@ import { ico } from './icons.js';
 
 const PASS_MARK = 8;
 const PRAISE = ['Nice!', 'Correct!', 'Yes!', 'You got it!', 'Sharp!', 'Exactly!'];
-const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI'];
-const CHAL_KINDS = { problem: 'Problem solving', exam: 'Exam style', true: 'Which statement is correct?', false: 'Find the false statement', combo: 'Statement combo' };
+let stepSeq = 0;
+function withKey(st) {
+  stepSeq++;
+  return { ...st, k: `${st.id || 'step'}@${stepSeq}` };
+}
 
 function baseSession(kind, extra) {
   return {
     kind, queue: [], idx: 0, hearts: kind === 'review' ? Infinity : 5, combo: 0, maxCombo: 0,
-    firstTry: 0, totalOrig: 0, wrong: new Set(), requeued: new Set(), checked: false, pick: null,
-    pickRight: false, matchSel: null, matched: [], matchOrder: [], matchMistake: false,
+    firstTry: 0, totalOrig: 0, wrong: new Set(), requeued: new Set(), graded: {}, examDrafts: {}, checked: false, pick: null,
+    pickRight: false, shown: false, examNotes: '', matchSel: null, matched: [], matchOrder: [], matchMistake: false,
     matchMistakeLogged: false, matchFlash: null,
     startedAt: Date.now(), finished: false, result: null, learnSkipped: false, ...extra,
   };
@@ -24,9 +27,19 @@ function baseSession(kind, extra) {
 
 function resetQuestion(s) {
   const q = s.queue[s.idx];
-  s.checked = false; s.pick = null; s.pickRight = false; s.matchSel = null; s.matched = [];
+  s.checked = false; s.pick = null; s.pickRight = false; s.shown = false; s.examNotes = ''; s.matchSel = null; s.matched = [];
   s.matchMistake = false; s.matchMistakeLogged = false; s.matchFlash = null;
   s.matchOrder = q && q.t === 'match' ? shuffleWith(q.pairs.map((_, i) => i), q.id + ':' + s.idx) : [];
+  if (!q || q.t === 'learn') return;
+  const key = q.k || q.id;
+  if (!s.examDrafts) s.examDrafts = {};
+  if (q.t === 'exam' && typeof s.examDrafts[key] === 'string') s.examNotes = s.examDrafts[key];
+  const g = s.graded && s.graded[key];
+  if (g) {
+    // Already graded on this step: show the recorded result. Never ask it again or give credit twice.
+    s.checked = true; s.pickRight = !!g.ok; s.pick = g.pick == null ? null : g.pick; s.shown = q.t === 'exam';
+    if (q.t === 'match') { s.matched = (q.pairs || []).map((_, i) => i); s.matchOrder = (q.pairs || []).map((_, i) => i); }
+  }
 }
 
 /* ---------- session start ---------- */
@@ -35,15 +48,17 @@ function lessonSteps(lesson) {
   const learn = cards.map((card, i) => ({ t: 'learn', id: `${lesson.id}#l${i + 1}`, card, no: i + 1, total: cards.length, part: 'learn' }));
   const quiz = (lesson.questions || []).map((q) => ({ ...q, part: 'quiz' }));
   const chal = (lesson.challenge || []).map((q) => ({ ...q, part: 'challenge' }));
-  return [...learn, ...quiz, ...chal];
+  return [...learn, ...quiz, ...chal].map(withKey);
 }
 
 function snapshotActive(s) {
   return {
     unitId: s.unitId, lessonId: s.lessonId, idx: s.idx, hearts: s.hearts, combo: s.combo, maxCombo: s.maxCombo,
     firstTry: s.firstTry, totalOrig: s.totalOrig, wrong: [...s.wrong], requeued: [...s.requeued],
-    order: s.queue.map((st) => st.id),
+    order: s.queue.map((st) => st.id), keys: s.queue.map((st) => st.k || st.id),
+    graded: s.graded || {}, examDrafts: s.examDrafts || {},
     startedAt: s.startedAt, learnSkipped: !!s.learnSkipped, checked: !!s.checked, pick: s.pick, pickRight: !!s.pickRight,
+    shown: !!s.shown, examNotes: s.examNotes || '',
     matched: s.matched.slice(), matchOrder: s.matchOrder.slice(), matchSel: s.matchSel, matchMistake: !!s.matchMistake,
     matchMistakeLogged: !!s.matchMistakeLogged, savedAt: Date.now(),
   };
@@ -55,12 +70,15 @@ function applySnapshot(s, act, baseSteps) {
   if (Array.isArray(act.order) && act.order.length) {
     // Rebuild the exact saved order (including requeued quiz questions) by step id.
     const pool = baseSteps.map((st) => ({ st, used: false }));
+    const keys = Array.isArray(act.keys) ? act.keys : [];
     queue = [];
-    for (const id of act.order) {
+    for (let i = 0; i < act.order.length; i++) {
+      const id = act.order[i];
       const slot = pool.find((p) => !p.used && p.st.id === id) || pool.find((p) => p.st.id === id);
       if (!slot) continue;
       slot.used = true;
-      queue.push(slot.st);
+      const savedKey = typeof keys[i] === 'string' && keys[i] ? keys[i] : '';
+      queue.push({ ...slot.st, k: savedKey || withKey(slot.st).k });
     }
     const rest = pool.filter((p) => !p.used).map((p) => p.st);
     if (rest.length) {
@@ -77,7 +95,7 @@ function applySnapshot(s, act, baseSteps) {
         const i = queue.findIndex((st) => st.t !== 'learn' && st.part !== 'challenge' && st.id === rid);
         if (i < 0) continue;
         const [st] = queue.splice(i, 1);
-        moves.push(st);
+        moves.push({ ...st, k: `${st.k || st.id}~r` });
       }
       if (moves.length) {
         const ci = queue.findIndex((st) => st.part === 'challenge');
@@ -94,11 +112,32 @@ function applySnapshot(s, act, baseSteps) {
   s.firstTry = Math.max(0, Number(act.firstTry) || 0);
   s.wrong = new Set(Array.isArray(act.wrong) ? act.wrong : []);
   s.requeued = new Set(requeued);
+  s.graded = {};
+  if (act.graded && typeof act.graded === 'object') {
+    for (const [k, g] of Object.entries(act.graded)) {
+      if (g && typeof g === 'object') s.graded[k] = { ok: !!g.ok, pick: Number.isInteger(g.pick) ? g.pick : null };
+    }
+  }
+  s.examDrafts = {};
+  if (act.examDrafts && typeof act.examDrafts === 'object') {
+    for (const [k, v] of Object.entries(act.examDrafts)) if (typeof v === 'string') s.examDrafts[k] = v.slice(0, 4000);
+  }
   s.startedAt = Number(act.startedAt) || Date.now();
   s.learnSkipped = !!act.learnSkipped;
   const q = s.queue[s.idx];
   resetQuestion(s);
   if (!q || q.t === 'learn') return;
+  const key = q.k || q.id;
+  if (q.t === 'exam') {
+    if (!s.examDrafts[key] && typeof act.examNotes === 'string' && act.examNotes) {
+      s.examNotes = act.examNotes.slice(0, 4000);
+      s.examDrafts[key] = s.examNotes;
+    } else if (s.examDrafts[key]) {
+      s.examNotes = s.examDrafts[key];
+    }
+  }
+  if (s.graded[key]) return;
+  s.shown = !!act.shown;
   if (q.t === 'match') {
     const n = (q.pairs || []).length;
     s.matched = Array.isArray(act.matched) ? act.matched.filter((i) => Number.isInteger(i) && i >= 0 && i < n) : [];
@@ -109,16 +148,15 @@ function applySnapshot(s, act, baseSteps) {
   } else if (act.pick != null && Array.isArray(q.options) && Number(act.pick) >= 0 && Number(act.pick) < q.options.length) {
     s.pick = Number(act.pick);
   }
-  if (act.checked) { s.checked = true; s.pickRight = !!act.pickRight; }
+  if (act.checked && (q.t !== 'exam' || act.shown)) {
+    s.checked = true; s.pickRight = !!act.pickRight;
+    s.graded[key] = { ok: !!act.pickRight, pick: q.t === 'match' || s.pick == null ? null : s.pick };
+  }
 }
 
 export async function startLesson(unitId, lessonId, opts = {}) {
   const info = lessonInfo(lessonId);
   if (!info) return;
-  if (!isLessonUnlocked(unitId, info.index)) {
-    toast('Locked for now — finish the previous lesson, or jump ahead on the unit.');
-    return;
-  }
   const unit = await loadUnit(unitId);
   const lesson = unit.lessons.find((l) => l.id === lessonId);
   const steps = lesson ? lessonSteps(lesson) : [];
@@ -142,10 +180,6 @@ export async function startCheckpoint(unitId) {
   const meta = unitMeta(unitId);
   if (!meta) return;
   const cp = checkpointState(unitId);
-  if (!cp.unlocked) {
-    toast(cp.ready ? 'Unlock this unit first.' : 'Finish every lesson in this unit to unlock the checkpoint.');
-    return;
-  }
   const unit = await loadUnit(unitId);
   const seed = `${unitId}:${cp.attempts}:${todayKey()}`;
   const perLesson = unit.lessons.map((l) => shuffleWith(l.questions, seed + ':' + l.id));
@@ -162,7 +196,7 @@ export async function startCheckpoint(unitId) {
     if (!added) break;
   }
   if (picked.length < 5) { toast('Not enough questions for a checkpoint yet.'); return; }
-  const queue = shuffleWith(picked, seed + ':order');
+  const queue = shuffleWith(picked, seed + ':order').map(withKey);
   const s = baseSession('checkpoint', {
     unitId, unitTitle: meta.title, unitIcon: meta.icon, title: 'Unit checkpoint',
     queue, totalOrig: queue.length, passMark: Math.min(PASS_MARK, Math.ceil(queue.length * 0.8)), attemptNo: cp.attempts + 1,
@@ -185,7 +219,7 @@ export async function startReview() {
   }
   const questions = ids.map((id) => B.qMap.get(id)).filter(Boolean);
   if (!questions.length) { toast('Review queue is empty.'); return; }
-  const s = baseSession('review', { title: 'Daily review', queue: questions, totalOrig: questions.length });
+  const s = baseSession('review', { title: 'Daily review', queue: questions.map(withKey), totalOrig: questions.length });
   resetQuestion(s);
   B.session = s;
   B.screen = 'player';
@@ -303,19 +337,28 @@ function learnHtml(step) {
   </section>`;
 }
 
+function examHtml(q, s) {
+  const hasNotes = !!(s.examNotes || '').trim();
+  const notesBox = `<label class="bio-exam-label" for="bio-exam-notes">${s.shown ? 'Your notes' : 'Write your answer or key points (optional)'}</label>
+    <textarea id="bio-exam-notes" class="bio-exam-notes" rows="3" maxlength="4000" placeholder="Plan your answer here before you reveal the model answer…" ${s.shown ? 'disabled' : ''}>${esc(s.examNotes || '')}</textarea>`;
+  const model = s.shown ? `<div class="bio-model-answer" role="region" aria-label="Model answer">
+      <div class="bio-model-head">${ico('check', 14)} Model answer</div>
+      <ul class="bio-model-list">${(q.answer || []).map((a) => `<li>${esc(a)}</li>`).join('')}</ul>
+      ${s.checked ? '' : '<p class="bio-model-hint">Compare your answer, then mark yourself below.</p>'}
+    </div>` : '';
+  return `<section class="bio-qcard bio-challenge-card bio-exam-card" data-bio-part="challenge">
+    <div class="bio-challenge-bar"><span class="bio-challenge-tag">${ico('star', 12)} Challenge</span><span class="bio-challenge-kind">${esc(q.kind || 'Exam question')}</span><span class="bio-challenge-mode">Written answer</span></div>
+    <p class="bio-exam-prompt">${esc(q.prompt || '')}</p>
+    ${s.shown && !hasNotes ? '' : notesBox}
+    ${model}
+  </section>`;
+}
+
 function mcqHtml(q, s) {
-  const isChal = !!q.challenge;
   const long = (q.options || []).some((o) => String(o).length > 60);
-  const stmts = Array.isArray(q.statements) && q.statements.length
-    ? `<ol class="bio-statements">${q.statements.map((t, i) => `<li><span class="bio-stmt-num" aria-hidden="true">${ROMAN[i] || i + 1}</span><span>${esc(t)}</span></li>`).join('')}</ol>`
-    : '';
-  const head = isChal
-    ? `<div class="bio-challenge-bar"><span class="bio-challenge-tag">${ico('star', 12)} Challenge</span><span class="bio-challenge-kind">${esc(CHAL_KINDS[q.kind] || 'Exam style')}</span></div>`
-    : `<div class="bio-qtype"><span class="bio-qico">${ico('target', 15)}</span> Statement choice${qsecHtml(q)}</div>`;
-  return `<section class="bio-qcard ${isChal ? 'bio-challenge-card' : ''}">
-    ${head}
+  return `<section class="bio-qcard">
+    <div class="bio-qtype"><span class="bio-qico">${ico('target', 15)}</span> Statement choice${qsecHtml(q)}</div>
     <p class="bio-mcq-prompt">${esc(q.prompt || 'Which statement is correct?')}</p>
-    ${stmts}
     <div class="bio-opts ${long ? 'bio-opts-long' : ''}">${(q.options || []).map((o, i) => optBtn(o, i, s, q)).join('')}</div>
   </section>`;
 }
@@ -331,31 +374,51 @@ function canCheck(s, q) {
   return s.pick != null;
 }
 
+function backBtnHtml(s) {
+  return `<button type="button" class="bio-btn bio-btn-soft bio-back-btn" data-bio-action="back" aria-label="Back" title="Back" ${s.idx <= 0 ? 'disabled' : ''}>${ico('back', 16)}<span>Back</span></button>`;
+}
+
 function footerHtml(s, q) {
   if (q.t === 'learn') {
-    return `<footer class="bio-footer"><button type="button" class="bio-btn bio-btn-primary bio-btn-wide" data-bio-action="learn-next">Continue</button><button type="button" class="bio-learn-skip" data-bio-action="skip-learn">Skip to questions</button></footer>`;
+    return `<footer class="bio-footer"><div class="bio-btn-row">${backBtnHtml(s)}<button type="button" class="bio-btn bio-btn-primary bio-btn-grow" data-bio-action="learn-next">Continue</button></div><button type="button" class="bio-learn-skip" data-bio-action="skip-learn">Skip to questions</button></footer>`;
+  }
+  if (q.t === 'exam') {
+    if (!s.shown) {
+      return `<footer class="bio-footer"><div class="bio-btn-row">${backBtnHtml(s)}<button type="button" class="bio-btn bio-btn-primary bio-btn-grow" data-bio-action="exam-reveal">Show model answer</button></div></footer>`;
+    }
+    if (!s.checked) {
+      return `<footer class="bio-footer"><div class="bio-foot-hint">Compare your answer with the model answer, then mark yourself.</div>
+        <div class="bio-btn-row">${backBtnHtml(s)}<button type="button" class="bio-btn bio-btn-soft bio-btn-grow" data-bio-action="exam-mark" data-ok="0">Not quite</button><button type="button" class="bio-btn bio-btn-primary bio-btn-grow" data-bio-action="exam-mark" data-ok="1">I got it</button></div></footer>`;
+    }
+    const ok = s.pickRight;
+    return `<footer class="bio-footer ${ok ? 'ok' : 'bad'}" role="status" aria-live="polite">
+      <div class="bio-feedback">
+        <span class="bio-feedback-ico" aria-hidden="true">${ok ? '✓' : '✕'}</span>
+        <div class="bio-feedback-text"><strong>${ok ? 'Full marks — well answered' : 'Keep practising'}</strong><p class="bio-explain">${ok ? 'Counted as correct in your Challenge score.' : 'Read the model answer once more. This question goes back into Review.'}</p></div>
+      </div>
+      <div class="bio-btn-row">${backBtnHtml(s)}<button type="button" class="bio-btn bio-btn-grow ${ok ? 'bio-btn-primary' : 'bio-btn-danger'}" data-bio-action="continue">Continue</button></div>
+    </footer>`;
   }
   if (s.checked) {
     const ok = s.pickRight;
     const title = ok ? PRAISE[(s.idx + s.combo) % PRAISE.length] : 'Not quite';
     const correct = ok ? '' : `<div class="bio-correct-line">Correct answer: <strong>${esc(correctAnswerText(q))}</strong></div>`;
     let showEx = !!q.ex && !ok;
-    if (q.challenge) showEx = !!q.ex;
-    else if (ok && q.ex && q.t === 'cloze' && String(q.text).length > 200) showEx = true;
+    if (ok && q.ex && q.t === 'cloze' && String(q.text).length > 200) showEx = true;
     const ex = showEx ? `<p class="bio-explain">${esc(q.ex)}</p>` : '';
     return `<footer class="bio-footer ${ok ? 'ok' : 'bad'}" role="status" aria-live="polite">
       <div class="bio-feedback">
         <span class="bio-feedback-ico" aria-hidden="true">${ok ? '✓' : '✕'}</span>
         <div class="bio-feedback-text"><strong>${title}</strong>${correct}${ex}</div>
       </div>
-      <button type="button" class="bio-btn bio-btn-wide ${ok ? 'bio-btn-primary' : 'bio-btn-danger'}" data-bio-action="continue">Continue</button>
+      <div class="bio-btn-row">${backBtnHtml(s)}<button type="button" class="bio-btn bio-btn-grow ${ok ? 'bio-btn-primary' : 'bio-btn-danger'}" data-bio-action="continue">Continue</button></div>
     </footer>`;
   }
   if (q.t === 'match') {
-    return `<footer class="bio-footer bio-footer-hint"><div class="bio-foot-hint">Match all ${q.pairs.length} pairs to continue.</div></footer>`;
+    return `<footer class="bio-footer bio-footer-hint"><div class="bio-btn-row">${backBtnHtml(s)}<div class="bio-foot-hint bio-btn-grow">Match all ${q.pairs.length} pairs to continue.</div></div></footer>`;
   }
   const ready = canCheck(s, q);
-  return `<footer class="bio-footer"><button type="button" class="bio-btn bio-btn-primary bio-btn-wide" data-bio-action="check" ${ready ? '' : 'disabled'}>Check</button></footer>`;
+  return `<footer class="bio-footer"><div class="bio-btn-row">${backBtnHtml(s)}<button type="button" class="bio-btn bio-btn-primary bio-btn-grow" data-bio-action="check" ${ready ? '' : 'disabled'}>Check</button></div></footer>`;
 }
 
 function dialogHtml() {
@@ -375,6 +438,13 @@ function dialogHtml() {
       </div>
     </div>
   </div>`;
+}
+
+export function syncActiveSave() {
+  const s = B.session;
+  if (!s || s.kind !== 'lesson' || s.result) return;
+  setActive(snapshotActive(s));
+  save();
 }
 
 export function renderPlayer(opts = {}) {
@@ -397,6 +467,7 @@ export function renderPlayer(opts = {}) {
       else if (q.t === 'def') body = defHtml(q, s);
       else if (q.t === 'table') body = tableHtml(q, s);
       else if (q.t === 'match') body = matchHtml(q, s);
+      else if (q.t === 'exam') body = examHtml(q, s);
       else if (q.t === 'mcq') body = mcqHtml(q, s);
       else body = defHtml(q, s);
       const combo = s.combo >= 2 && !s.checked && q.t !== 'learn' ? `<div class="bio-combo" key="${s.combo}">${ico('flame', 15)} ${s.combo} in a row</div>` : '';
@@ -462,8 +533,7 @@ function resultHtml(r) {
       ${r.combo >= 5 ? `<div class="bio-bonus">${ico('flame', 14)} Combo bonus +5 XP</div>` : ''}
       <div class="bio-result-meta">${esc(r.score)} correct on the first try · ${fmtClock(r.timeMs)}</div>
       <div class="bio-result-btns">
-        <button type="button" class="bio-btn bio-btn-primary bio-btn-wide" data-bio-action="result-continue">${r.next ? (r.next.checkpoint ? 'Go to the unit checkpoint' : 'Continue') : 'Back to path'}</button>
-        ${backBtn}
+        ${r.next ? `<button type="button" class="bio-btn bio-btn-primary bio-btn-wide" data-bio-action="result-continue">${r.next.checkpoint ? 'Go to the unit checkpoint' : 'Continue'}</button>${backBtn}` : `<button type="button" class="bio-btn bio-btn-primary bio-btn-wide" data-bio-action="result-back">Back to path</button>`}
       </div>
     </div></div>`;
   }
@@ -480,8 +550,7 @@ function resultHtml(r) {
       </div>
       <div class="bio-result-meta">${fmtClock(r.timeMs)} · pass mark ${r.passMark}/${r.total}</div>
       <div class="bio-result-btns">
-        ${r.ok ? `<button type="button" class="bio-btn bio-btn-primary bio-btn-wide" data-bio-action="result-continue">${r.nextUnit ? 'Start the next unit' : 'Back to path'}</button>` : `<button type="button" class="bio-btn bio-btn-primary bio-btn-wide" data-bio-action="retry">Try the checkpoint again</button>`}
-        ${backBtn}
+        ${r.ok ? (r.nextUnit ? `<button type="button" class="bio-btn bio-btn-primary bio-btn-wide" data-bio-action="result-continue">Start the next unit</button>${backBtn}` : `<button type="button" class="bio-btn bio-btn-primary bio-btn-wide" data-bio-action="result-back">Back to path</button>`) : `<button type="button" class="bio-btn bio-btn-primary bio-btn-wide" data-bio-action="retry">Try the checkpoint again</button>${backBtn}`}
       </div>
     </div></div>`;
   }
@@ -504,6 +573,15 @@ function resultHtml(r) {
 }
 
 /* ---------- game logic ---------- */
+function syncExamDraft(s, q) {
+  const ta = B.root.querySelector('.bio-exam-notes');
+  if (ta) s.examNotes = String(ta.value || '').slice(0, 4000);
+  if (q && q.t === 'exam') {
+    if (!s.examDrafts) s.examDrafts = {};
+    s.examDrafts[q.k || q.id] = s.examNotes || '';
+  }
+}
+
 function outOfHearts(s) {
   setActive(null);
   s.result = { type: 'out', kind: s.kind, unitId: s.unitId, lessonId: s.lessonId, title: s.title };
@@ -511,32 +589,38 @@ function outOfHearts(s) {
   renderPlayer({ keepScroll: false });
 }
 
-function applyChoiceResult(s, q, correct) {
+function gradeStep(s, q, ok, opts = {}) {
+  const key = q.k || q.id;
+  if (s.graded[key]) return false;
+  if (!s.graded) s.graded = {};
+  s.graded[key] = { ok: !!ok, pick: q.t === 'match' || s.pick == null ? null : s.pick };
   s.checked = true;
-  s.pickRight = correct;
-  const isChal = !!q.challenge;
-  if (correct) {
+  s.pickRight = !!ok;
+  if (ok) {
     s.combo++;
     s.maxCombo = Math.max(s.maxCombo, s.combo);
     if (!s.wrong.has(q.id)) s.firstTry++;
     recordAnswer(q, true);
-    sfx(s.combo >= 3 && s.combo % 3 === 0 ? 'combo' : 'correct');
+    sfx(opts.sfx || (s.combo >= 3 && s.combo % 3 === 0 ? 'combo' : 'correct'));
     save();
   } else {
     s.combo = 0;
     s.wrong.add(q.id);
     recordAnswer(q, false);
-    if (s.kind !== 'review' && !isChal) s.hearts = Math.max(0, s.hearts - 1);
-    sfx('wrong');
-    if (s.kind === 'lesson' && !isChal && !s.requeued.has(q.id)) {
+    if (!opts.noHearts && s.kind !== 'review') s.hearts = Math.max(0, s.hearts - 1);
+    sfx(opts.sfx || 'wrong');
+    if (!opts.noRequeue && s.kind === 'lesson' && !s.requeued.has(q.id)) {
+      // Requeue a fresh copy with its own key so the second attempt can be answered again.
       s.requeued.add(q.id);
+      const copy = { ...q, k: `${key}~r${s.requeued.size}` };
       const ci = s.queue.findIndex((st, i) => i > s.idx && st.part === 'challenge');
-      if (ci >= 0) s.queue.splice(ci, 0, q);
-      else s.queue.push(q);
+      if (ci >= 0) s.queue.splice(ci, 0, copy);
+      else s.queue.push(copy);
     }
-    if (s.kind !== 'review' && !isChal && s.hearts <= 0) { outOfHearts(s); return; }
+    if (!opts.noHearts && s.kind !== 'review' && s.hearts <= 0) { outOfHearts(s); return true; }
     save();
   }
+  return true;
 }
 
 function matchWrong(s, q) {
@@ -583,8 +667,9 @@ function finishSession() {
     if (info) {
       const u = info.unit;
       if (info.index + 1 < u.lessons.length) {
+        // Any lesson can be opened, so always offer the next one, locked or not.
         const nl = u.lessons[info.index + 1];
-        if (isLessonUnlocked(u.id, info.index + 1) || isDone(nl.id)) next = { unitId: u.id, lessonId: nl.id, title: nl.title };
+        next = { unitId: u.id, lessonId: nl.id, title: nl.title };
       }
       if (!next) {
         const cp = checkpointState(u.id);
@@ -618,6 +703,7 @@ function finishSession() {
     };
     let nextUnit = null;
     if (passed) {
+      if (!B.s.unlocked[s.unitId]) B.s.unlocked[s.unitId] = 'pass';
       const nx = nextUnitMeta(s.unitId);
       if (nx) {
         if (!B.s.unlocked[nx.id]) B.s.unlocked[nx.id] = 'pass';
@@ -685,10 +771,36 @@ const actions = {
   },
   check: () => {
     const s = B.session; if (!s || s.checked || s.result) return;
-    const q = s.queue[s.idx]; if (!q || q.t === 'match' || q.t === 'learn') return;
+    const q = s.queue[s.idx]; if (!q || q.t === 'match' || q.t === 'learn' || q.t === 'exam') return;
     if (s.pick == null) return;
-    applyChoiceResult(s, q, s.pick === q.a);
+    gradeStep(s, q, s.pick === q.a);
     if (s.result) return;
+    renderPlayer();
+  },
+  back: () => {
+    const s = B.session; if (!s || s.result || s.idx <= 0) return;
+    const q = s.queue[s.idx];
+    if (q && q.t === 'exam') syncExamDraft(s, q);
+    s.idx--;
+    resetQuestion(s);
+    sfx('tap');
+    renderPlayer({ keepScroll: false });
+  },
+  'exam-reveal': () => {
+    const s = B.session; if (!s || s.result || s.shown) return;
+    const q = s.queue[s.idx]; if (!q || q.t !== 'exam') return;
+    syncExamDraft(s, q);
+    s.shown = true;
+    sfx('tap');
+    renderPlayer();
+  },
+  'exam-mark': (d) => {
+    const s = B.session; if (!s || s.result || s.checked) return;
+    const q = s.queue[s.idx]; if (!q || q.t !== 'exam' || !s.shown) return;
+    if (s.graded[q.k || q.id]) return;
+    syncExamDraft(s, q);
+    const ok = String(d.ok) === '1';
+    gradeStep(s, q, ok, { noHearts: true, noRequeue: true, sfx: ok ? 'correct' : 'wrong' });
     renderPlayer();
   },
   continue: () => {
@@ -722,17 +834,15 @@ const actions = {
       s.matchFlash = null;
       sfx('select');
       if (s.matched.length === q.pairs.length) {
-        s.checked = true;
         if (!s.matchMistake) {
-          s.pickRight = true;
-          s.combo++;
-          s.maxCombo = Math.max(s.maxCombo, s.combo);
-          if (!s.wrong.has(q.id)) s.firstTry++;
-          recordAnswer(q, true);
-          save();
-          sfx('correct');
+          gradeStep(s, q, true, { noHearts: true, noRequeue: true, sfx: 'correct' });
         } else {
+          // Finished after a mistake: record the result without another heart loss or re-credit.
+          const key = q.k || q.id;
+          if (!s.graded[key]) s.graded[key] = { ok: false, pick: null };
+          s.checked = true;
           s.pickRight = false;
+          save();
         }
       }
       renderPlayer();

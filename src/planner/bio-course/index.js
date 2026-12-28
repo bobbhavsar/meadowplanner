@@ -7,7 +7,7 @@ import {
   blankBio, ensureBio, save, toast, pct, learnCards, enterScreen, setActive,
 } from './runtime.js';
 import { sfx, unlockAudio } from './sound.js';
-import { playerActions, startLesson, startCheckpoint, startReview, renderPlayer, escapePlayer } from './player.js';
+import { playerActions, startLesson, startCheckpoint, startReview, renderPlayer, escapePlayer, syncActiveSave } from './player.js';
 import { notesActions, openNotes } from './notes.js';
 import { ico } from './icons.js';
 
@@ -124,15 +124,15 @@ export function renderPath() {
         let btn = '', label = '', cls = '', bubble = '';
         if (e.kind === 'lesson') {
           cls = e.done ? 'is-done' : !e.unlocked ? 'is-locked' : e.current ? 'is-current' : 'is-open';
-          const nodeIco = e.done ? ico('star', 32) : !e.unlocked ? ico('lock', 26) : ico('play', 28);
+          const nodeIco = e.done ? ico('star', 32) : ico('play', 28);
           if (e.current && e.unlocked) bubble = '<span class="bio-start-bubble">START</span>';
-          btn = `<button type="button" class="bio-node-btn" data-bio-action="open-lesson" data-unit="${u.id}" data-lesson="${esc(e.meta.id)}" aria-label="${esc(e.meta.title)}${e.done ? ' (completed)' : !e.unlocked ? ' (locked)' : ''}" ${!e.unlocked ? 'aria-disabled="true"' : ''}>${nodeIco}</button>`;
+          btn = `<button type="button" class="bio-node-btn" data-bio-action="open-lesson" data-unit="${u.id}" data-lesson="${esc(e.meta.id)}" aria-label="${esc(e.meta.title)}${e.done ? ' (completed)' : !e.unlocked ? ' (opens anyway)' : ''}" title="${e.unlocked ? '' : 'Not unlocked yet — opens anyway'}">${nodeIco}</button>`;
           label = `<span class="bio-node-label">${esc(e.meta.title)}</span>`;
         } else {
           cls = e.done ? 'is-cp is-done' : e.ready ? 'is-cp is-current' : 'is-cp is-locked';
           if (e.ready) bubble = '<span class="bio-start-bubble bio-checkpoint-bubble">CHECKPOINT</span>';
-          const nodeIco = e.done ? ico('trophy', 30) : e.ready ? ico('flag', 28) : ico('lock', 26);
-          btn = `<button type="button" class="bio-node-btn" data-bio-action="open-checkpoint" data-unit="${u.id}" aria-label="Unit ${u.num} checkpoint${e.done ? ' (passed)' : e.ready ? ' (ready)' : ' (locked)'}" ${!e.ready ? 'aria-disabled="true"' : ''}>${nodeIco}</button>`;
+          const nodeIco = e.done ? ico('trophy', 30) : ico('flag', 28);
+          btn = `<button type="button" class="bio-node-btn" data-bio-action="open-checkpoint" data-unit="${u.id}" aria-label="Unit ${u.num} checkpoint${e.done ? ' (passed)' : e.ready ? ' (ready)' : ' (opens anyway)'}" title="${e.ready ? '' : 'Not ready yet — opens anyway'}">${nodeIco}</button>`;
           label = `<span class="bio-node-label bio-node-cplabel">${e.done ? 'Checkpoint ✓' : 'Unit checkpoint'}</span>`;
         }
         const hasNext = i < entries.length - 1;
@@ -140,7 +140,7 @@ export function renderPath() {
         nodes += `<li class="bio-node ${cls}" style="--x:${x}px">${link}<div class="bio-node-holder">${bubble}${btn}</div>${label}</li>`;
       });
       const lockedStrip = !unlocked
-        ? `<div class="bio-unit-lockstrip"><span>🔒 Finish the previous checkpoint to unlock${allDone ? '' : ' this unit'}</span><button type="button" class="bio-linkbtn" data-bio-action="jump-unit" data-unit="${u.id}">Jump ahead</button></div>`
+        ? `<div class="bio-unit-lockstrip"><span>🗺️ Later unit — you can open any lesson or checkpoint anyway.</span><button type="button" class="bio-linkbtn" data-bio-action="jump-unit" data-unit="${u.id}">Jump ahead</button></div>`
         : '';
       html += `<section class="bio-unit ${unlocked ? '' : 'is-locked'}" data-unit="${u.id}" data-color="${u.color}">
         <header class="bio-unit-head">
@@ -183,13 +183,9 @@ export function renderPath() {
   B.root.innerHTML = `<div class="bio-overlay bio-path-overlay ${enter ? 'bio-enter' : ''}" data-bio-screen="path">${topbar}<div class="bio-shell">${hero}${html}${foot}</div></div>`;
   const ov = B.root.querySelector('.bio-overlay');
   if (ov) {
-    ov.scrollTop = 0;
-    if (done > 0) {
-      requestAnimationFrame(() => {
-        const cur = B.root.querySelector('.bio-node.is-current, .bio-node.is-cp.is-current');
-        if (cur && typeof cur.scrollIntoView === 'function') cur.scrollIntoView({ block: 'center' });
-      });
-    }
+    const y = Math.max(0, Number(B.pathScroll) || 0);
+    ov.scrollTop = y;
+    ov.addEventListener('scroll', () => { B.pathScroll = ov.scrollTop; }, { passive: true });
   }
 }
 
@@ -240,10 +236,10 @@ export async function openIntro(unitId, lessonId) {
         </div>
         ${done ? `<div class="bio-intro-done">✓ Completed${st.times > 1 ? ` · ${st.times} times` : ''} · best ${st.best || 0}/${totalQ} on the first try</div>` : ''}
         ${act ? `<div class="bio-intro-resume">${ico('play', 13)} Lesson in progress · ${act.hearts} heart${act.hearts === 1 ? '' : 's'} left · progress saved</div>` : ''}
-        ${!unlocked ? `<div class="bio-intro-locked">🔒 This lesson is locked. Finish the earlier lessons first, or tap <strong>Jump ahead</strong> on the unit banner.</div>` : ''}
+        ${!unlocked ? `<div class="bio-intro-ahead">${ico('flag', 14)} This lesson comes later in your course plan, but you can start it now anyway.</div>` : ''}
         <div class="bio-intro-btns">
-          <button type="button" class="bio-btn bio-btn-primary bio-btn-wide bio-btn-lg" data-bio-action="intro-start" ${unlocked ? '' : 'disabled'}>${act ? 'Resume lesson' : done ? 'Practice again' : 'Start lesson'}</button>
-          ${act ? `<button type="button" class="bio-btn bio-btn-soft bio-btn-wide" data-bio-action="intro-restart" ${unlocked ? '' : 'disabled'}>Start over from the notes</button>` : ''}
+          <button type="button" class="bio-btn bio-btn-primary bio-btn-wide bio-btn-lg" data-bio-action="intro-start">${act ? 'Resume lesson' : done ? 'Practice again' : unlocked ? 'Start lesson' : 'Start lesson anyway'}</button>
+          ${act ? `<button type="button" class="bio-btn bio-btn-soft bio-btn-wide" data-bio-action="intro-restart">Start over from the notes</button>` : ''}
           <button type="button" class="bio-btn bio-btn-soft bio-btn-wide" data-bio-action="intro-notes">${ico('book', 16)} Read the guidebook first</button>
         </div>
         <p class="bio-intro-foot">${act ? 'Your answers, hearts and place are saved. Resume anytime.' : done ? 'Replays earn 5 XP plus combo and perfect-lesson bonuses.' : 'Earn 10 XP plus bonuses. First time through also earns +15 planner XP.'}</p>
@@ -270,14 +266,13 @@ export async function renderGuidebook(unitId) {
   const enter = enterScreen('guidebook:' + unitId);
   const rows = unit.lessons.map((l, i) => {
     const lmeta = meta.lessons[i];
-    const unlocked = isLessonUnlocked(unitId, i);
     const done = isDone(l.id);
     return `<article class="bio-gb-row ${done ? 'is-done' : ''}">
       <div class="bio-gb-num">${done ? ico('check', 16) : i + 1}</div>
       <div class="bio-gb-text"><strong>${esc(l.title)}</strong><span>${fmtNum(lmeta.words)} words · ${lmeta.minutes} min read · ${lmeta.q} questions</span></div>
       <div class="bio-gb-btns">
         <button type="button" class="bio-btn bio-btn-soft bio-btn-sm" data-bio-action="gb-notes" data-lesson="${esc(l.id)}">${ico('book', 14)} Notes</button>
-        <button type="button" class="bio-btn bio-btn-primary bio-btn-sm" data-bio-action="gb-practice" data-lesson="${esc(l.id)}" ${unlocked ? '' : 'disabled'}>${done ? 'Practice' : 'Start'}</button>
+        <button type="button" class="bio-btn bio-btn-primary bio-btn-sm" data-bio-action="gb-practice" data-lesson="${esc(l.id)}">${done ? 'Practice' : 'Start'}</button>
       </div>
     </article>`;
   }).join('');
@@ -317,17 +312,10 @@ function continueNext() {
 function openLessonAction(d) {
   const info = lessonInfo(d.lesson);
   if (!info) return;
-  if (!isLessonUnlocked(info.unit.id, info.index)) {
-    toast('Locked for now — finish the previous lesson, or jump ahead on the unit banner.');
-    return;
-  }
   return openIntro(info.unit.id, d.lesson);
 }
 
 function openCheckpointAction(unitId) {
-  const cp = checkpointState(unitId);
-  if (!B.s.unlocked[unitId]) { toast('This unit is locked. Pass the previous checkpoint or tap Jump ahead.'); return; }
-  if (!cp.ready) { toast('Finish every lesson in this unit to unlock the checkpoint.'); return; }
   return startCheckpoint(unitId);
 }
 
@@ -461,6 +449,23 @@ function onRootClick(e) {
   }
 }
 
+let notesSaveTimer = 0;
+function onRootInput(e) {
+  const el = e.target;
+  if (!el || !el.classList || !el.classList.contains('bio-exam-notes')) return;
+  const s = B.session;
+  if (!s || !s.kind) return;
+  const val = String(el.value || '').slice(0, 4000);
+  s.examNotes = val;
+  const q = s.queue && s.queue[s.idx];
+  if (q && q.t === 'exam') {
+    if (!s.examDrafts) s.examDrafts = {};
+    s.examDrafts[q.k || q.id] = val;
+  }
+  clearTimeout(notesSaveTimer);
+  notesSaveTimer = setTimeout(() => { if (B.session === s) { try { syncActiveSave(); } catch (err) { /* ok */ } } }, 250);
+}
+
 function onKeyDown(e) {
   if (!B.open) return;
   const t = e.target;
@@ -503,6 +508,7 @@ function onKeyDown(e) {
   }
   if (e.key === 'Enter') {
     e.preventDefault();
+    if (q.t === 'exam' && !s.checked) { if (!s.shown) actions['exam-reveal'](); return; }
     if (s.checked) actions.continue();
     else if (q.t !== 'match') actions.check();
   }
@@ -518,10 +524,12 @@ export function openBioCourse(hooks, target = null) {
     const state = hooks.getState();
     B.s = ensureBio(state);
     B.open = true;
+    B.pathScroll = 0;
     B.focusBefore = document.activeElement;
     document.body.classList.add('bio-open');
     if (!B.listening) {
       root.addEventListener('click', onRootClick);
+      root.addEventListener('input', onRootInput);
       document.addEventListener('keydown', onKeyDown, true);
       B.listening = true;
     }

@@ -1,5 +1,5 @@
 // Guidebook reader: full lesson notes with section navigation.
-import { B, COURSE, esc, loadUnit, unitMeta, lessonInfo, isLessonUnlocked, toast, enterScreen } from './runtime.js';
+import { B, COURSE, esc, loadUnit, unitMeta, lessonInfo, toast, enterScreen } from './runtime.js';
 import { sfx } from './sound.js';
 import { ico } from './icons.js';
 
@@ -10,7 +10,7 @@ export async function openNotes(unitId, lessonId, back) {
   const idx = unit.lessons.findIndex((l) => l.id === lessonId);
   const lesson = unit.lessons[idx];
   if (!lesson) { toast('Notes not found.'); return; }
-  B.notes = { unitId, lessonId, lesson, unit, back, index: idx, canPractice: isLessonUnlocked(unitId, idx) };
+  B.notes = { unitId, lessonId, lesson, unit, back, index: idx };
   active = 0;
   B.screen = 'notes';
   renderNotes();
@@ -29,7 +29,6 @@ export function renderNotes() {
   if (!n) return;
   const { lesson, unit, unitId, index } = n;
   const secs = lesson.notes || [];
-  const canPractice = n.canPractice;
   const meta = unitMeta(unitId);
   const enter = enterScreen('notes:' + lesson.id);
   const words = lesson.words ? lesson.words.toLocaleString('en-US') : '';
@@ -39,7 +38,7 @@ export function renderNotes() {
     <header class="bio-notes-top">
       <button class="bio-icon-btn" data-bio-action="notes-back" aria-label="Go back" title="Back">${ico('back', 17)}</button>
       <div class="bio-notes-toptext"><span class="bio-eyebrow">Guidebook · ${esc(meta ? meta.title : '')}</span><strong>${esc(lesson.title)}</strong></div>
-      ${canPractice ? `<button class="bio-btn bio-btn-primary bio-btn-sm" data-bio-action="notes-practice">Practice ${ico('next', 14)}</button>` : `<span class="bio-lock-note">${ico('lock', 13)} Finish earlier lessons to practice</span>`}
+      <button class="bio-btn bio-btn-primary bio-btn-sm" data-bio-action="notes-practice">Practice ${ico('next', 14)}</button>
       <span class="bio-read-bar" aria-hidden="true"><span></span></span>
     </header>
     <div class="bio-notes-layout">
@@ -61,7 +60,7 @@ export function renderNotes() {
             <strong>Source &amp; licence.</strong> These notes are adapted from <a href="${esc(lesson.url || 'https://bioguide.world/')}" target="_blank" rel="noopener">BiOGuide</a> (<a href="https://bioguide.world/" target="_blank" rel="noopener">bioguide.world</a>) under the <a href="${esc(COURSE.attribution.licenseUrl)}" target="_blank" rel="noopener">${esc(COURSE.attribution.license)}</a> licence. Questions and course design are original to Meadow. Free and non-commercial.
           </div>
           <div class="bio-notes-footbtns">
-            ${canPractice ? `<button class="bio-btn bio-btn-primary" data-bio-action="notes-practice">${ico('play', 15)} Practice this lesson</button>` : ''}
+            <button class="bio-btn bio-btn-primary" data-bio-action="notes-practice">${ico('play', 15)} Practice this lesson</button>
             <button class="bio-btn bio-btn-soft" data-bio-action="notes-back">Back</button>
           </div>
         </footer>
@@ -136,7 +135,6 @@ export const notesActions = {
   'notes-practice': () => {
     const n = B.notes;
     if (!n) return;
-    if (!n.canPractice) { toast('Finish the earlier lessons in this unit to practice this one.'); return; }
     B.go.intro(n.unitId, n.lessonId);
   },
 };
