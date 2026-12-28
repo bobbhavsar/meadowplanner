@@ -31,6 +31,8 @@ export function parseQuickCapture(input, now = new Date()) {
   let text = ` ${original} `;
   let due = null;
   let time = null;
+  let end = null;
+  let rangeFound = false;
   let category = null;
   let priority = null;
 
@@ -121,23 +123,45 @@ export function parseQuickCapture(input, now = new Date()) {
     }
   }
 
-  // Time: 5pm, 5:30 pm, 17:00, at noon
-  const timeMatch = text.match(/\b(?:at\s+|@\s*)?(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)\b/i)
-    || text.match(/\b(?:at\s+|@\s*)([01]?\d|2[0-3]):([0-5]\d)\b/i)
-    || text.match(/\b(?:at\s+|@\s*)(noon|midday|midnight)\b/i);
-  if (timeMatch) {
-    const whole = timeMatch[0].toLowerCase();
-    if (whole.includes('noon') || whole.includes('midday')) time = '12:00';
-    else if (whole.includes('midnight')) time = '23:59';
-    else {
-      let h = Number(timeMatch[1]);
-      const m = Number(timeMatch[2] || 0);
-      const ampm = (timeMatch[3] || '').toLowerCase();
-      if (ampm === 'pm' && h < 12) h += 12;
-      if (ampm === 'am' && h === 12) h = 0;
-      time = `${pad2(h)}:${pad2(m)}`;
+  // Time range: "1pm-2pm", "1-2pm", "12:30-1:30", "13:00-14:30", "from 1pm to 2pm"
+  const rangeMatch = text.match(/\b(?:from\s+)?(1\d|2[0-3]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)?\s*(?:-|–|—|to)\s*(1\d|2[0-3]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)?\b/i);
+  if (rangeMatch) {
+    const aH = Number(rangeMatch[1]), bH = Number(rangeMatch[4]);
+    const aM = Number(rangeMatch[2] || 0), bM = Number(rangeMatch[5] || 0);
+    const aAp = (rangeMatch[3] || '').toLowerCase(), bAp = (rangeMatch[6] || '').toLowerCase();
+    // A bare "1-2" is too vague to be a time range.
+    if (aAp || bAp || rangeMatch[2] || rangeMatch[5]) {
+      const toM = (h, m, ap) => { let hh = h % 24; if (ap === 'pm' && hh < 12) hh += 12; if (ap === 'am' && hh === 12) hh = 0; return hh * 60 + m; };
+      let a = toM(aH, aM, aAp || bAp);
+      let b = toM(bH, bM, bAp || aAp);
+      if (b <= a && !aAp && bAp === 'pm') a = toM(aH, aM, 'am');
+      if (b <= a && !aAp && !bAp && aH <= 12 && bH <= 12) b += 12 * 60;
+      time = `${pad2(Math.floor(a / 60))}:${pad2(a % 60)}`;
+      if (b > a) end = `${pad2(Math.floor(b / 60))}:${pad2(b % 60)}`;
+      rangeFound = true;
+      text = text.replace(rangeMatch[0], ' ');
     }
-    text = text.replace(timeMatch[0], ' ');
+  }
+
+  // One time: 5pm, 5:30 pm, 17:00, at noon
+  if (!rangeFound) {
+    const timeMatch = text.match(/\b(?:at\s+|@\s*)?(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*(am|pm)\b/i)
+      || text.match(/\b(?:at\s+|@\s*)([01]?\d|2[0-3]):([0-5]\d)\b/i)
+      || text.match(/\b(?:at\s+|@\s*)(noon|midday|midnight)\b/i);
+    if (timeMatch) {
+      const whole = timeMatch[0].toLowerCase();
+      if (whole.includes('noon') || whole.includes('midday')) time = '12:00';
+      else if (whole.includes('midnight')) time = '23:59';
+      else {
+        let h = Number(timeMatch[1]);
+        const m = Number(timeMatch[2] || 0);
+        const ampm = (timeMatch[3] || '').toLowerCase();
+        if (ampm === 'pm' && h < 12) h += 12;
+        if (ampm === 'am' && h === 12) h = 0;
+        time = `${pad2(h)}:${pad2(m)}`;
+      }
+      text = text.replace(timeMatch[0], ' ');
+    }
   }
 
   // Tidy leftover connector words and whitespace.
@@ -152,6 +176,7 @@ export function parseQuickCapture(input, now = new Date()) {
     title,
     due,
     time,
+    end,
     category: category || inferCategory(title),
     priority: priority || 'medium'
   };
@@ -201,7 +226,7 @@ export function parsePlanBlock(input, now = new Date()) {
     // Bare "12:30-1:30" or "9:00-10:00": a smaller end hour means the afternoon.
     if (b <= a && !aAp && !bAp && aH <= 12 && bH <= 12) b += 12 * 60;
     // A range that runs past midnight ("11pm-1am"): keep the start and the rest of today.
-    if (b <= a) { startMin = a; endMin = null; duration = 60; return ' '; }
+    if (b <= a) { startMin = a; endMin = null; duration = 30; return ' '; }
     if (a < 0 || b > 1439) return whole;
     startMin = a;
     endMin = b;
@@ -235,8 +260,8 @@ export function parsePlanBlock(input, now = new Date()) {
     if (startMin >= 1439) startMin = null;
   }
   if (startMin != null) {
-    if (endMin == null) endMin = startMin + (duration > 0 ? Math.round(duration) : 60);
-    if (endMin <= startMin) endMin = startMin + 60;
+    if (endMin == null) endMin = startMin + (duration > 0 ? Math.round(duration) : 30);
+    if (endMin <= startMin) endMin = startMin + 30;
     endMin = Math.min(1439, Math.round(endMin));
     start = minutesToTime(startMin);
     end = minutesToTime(endMin);

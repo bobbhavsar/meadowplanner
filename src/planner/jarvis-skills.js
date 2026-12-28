@@ -54,7 +54,7 @@ function eventLine(e) { return `${eventTime(e)} — ${e.title}`; }
 function taskLine(t) {
   const bits = [];
   if (t.due) bits.push(relativeDay(t.due) === 'Today' ? 'today' : relativeDay(t.due) === 'Tomorrow' ? 'tomorrow' : fmtDate(t.due));
-  if (t.time) bits.push(timeLabel(t.time));
+  if (t.time) bits.push(timeRange(t.time, t.end || ''));
   if (t.priority === 'high') bits.push('high priority');
   return `${t.title}${bits.length ? ` (${bits.join(', ')})` : ''}`;
 }
@@ -1580,7 +1580,7 @@ export function handleLooseFallback(cleaned, lower, state, api) {
     const qp = parseQuickCapture(content);
     const title = cleanPunct(qp.title || content);
     if (title) {
-      const task = { id: uid('t'), title: cap(title), due: qp.due || today, time: qp.time || '', priority: 'medium', category: 'personal', notes: '', done: false, createdAt: Date.now(), updatedAt: Date.now(), recurrence: '', source: 'jarvis' };
+      const task = { id: uid('t'), title: cap(title), due: qp.due || today, time: qp.time || '', end: qp.end || '', priority: 'medium', category: 'personal', notes: '', done: false, createdAt: Date.now(), updatedAt: Date.now(), recurrence: '', source: 'jarvis' };
       api.perform((s) => { s.tasks = s.tasks || []; s.tasks.push(task); }, { active: true, xp: 5 });
       return editResult(`Added “${task.title}” to your to-dos${task.due ? ` for ${relativeDay(task.due).toLowerCase()}` : ''}.`);
     }

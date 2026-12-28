@@ -288,7 +288,7 @@ function addTaskFromText(text, state, api) {
   const title = cleanPunct(parsed.title);
   if (!title) return null;
   const due = parsed.due || (repeat.key ? todayKey() : null);
-  const task = { id: uid('t'), title, due, time: parsed.time, category: parsed.category || 'personal', priority: parsed.priority || 'medium', notes: '', done: false, createdAt: Date.now(), recurrence: repeat.key || '' };
+  const task = { id: uid('t'), title, due, time: parsed.time, end: parsed.end || '', category: parsed.category || 'personal', priority: parsed.priority || 'medium', notes: '', done: false, createdAt: Date.now(), recurrence: repeat.key || '' };
   api.perform((s) => { s.tasks.push(task); });
   const meta = [];
   if (task.due) meta.push(relativeDay(task.due));
@@ -2758,7 +2758,7 @@ export function processAssistantText(rawInput, options = {}) {
       const parsed = parseQuickCapture(part);
       const title = cleanPunct(parsed.title);
       if (!title) continue;
-      const task = { id: uid('t'), title, due: parsed.due, time: parsed.time, category: parsed.category || 'personal', priority: parsed.priority || 'medium', notes: '', done: false, createdAt: Date.now() };
+      const task = { id: uid('t'), title, due: parsed.due, time: parsed.time, end: parsed.end || '', category: parsed.category || 'personal', priority: parsed.priority || 'medium', notes: '', done: false, createdAt: Date.now() };
       api.perform((s) => { s.tasks.push(task); });
       titles.push(title);
     }

@@ -16,11 +16,11 @@ import {
   modalShell, modalQuickAdd, modalTask, modalEvent, modalHabit, modalWorkout, modalImport, modalDeck, modalStudy, modalTimerCustom,
   modalReview, modalGoal, modalGoalProgress, modalBook, modalExpense, modalBudget, modalNote, modalTrophies,
   modalReset, modalConfirm, modalPhoto, modalSearch, searchResultsHtml,
-  modalBill, modalIcsImport, modalBig3, modalWeekCard, modalInstallHelp, modalTodayWidgets, modalWidgets, modalWebLink, modalPlanBlock
+  modalBill, modalIcsImport, modalBig3, modalWeekCard, modalInstallHelp, modalTodayWidgets, modalWidgets, modalWebLink
 } from './modals.js';
 import {
-  planDay, planObstacles, defaultPlanStart, rebuildMessage, blockSpan, roundUp5, validPlanTime,
-  PLAN_DAY_END, fmtDur, syncDayPlanDom, scrollDayPlanToMin, refreshDayPlanNow
+  planDay, planObstacles, defaultPlanStart, rebuildMessage, todoSpan, roundUp5, validPlanTime,
+  PLAN_DAY_END, fmtDur, syncDayPlanDom, scrollDayPlanToMin, jumpDayPlanToNow, refreshDayPlanNow
 } from './dayplan.js';
 import { firstSearchResult } from './search.js';
 import { buildCalendarIcs, calendarFileName } from './export-ics.js';
@@ -300,7 +300,6 @@ function renderModal() {
       case 'bill': html = modalBill(payload.id ? state.bills.find((b) => b.id === payload.id) : null, state.profile.currency); break;
       case 'ics-import': html = modalIcsImport(ui.icsImport); break;
       case 'big3': html = modalBig3(state); break;
-      case 'plan-block': html = modalPlanBlock(payload.id ? (state.planBlocks || []).find((b) => b.id === payload.id) : null, payload.defaults || {}); break;
       case 'today-widgets': html = modalTodayWidgets(state); break;
       case 'widgets': html = modalWidgets(state, m.view || 'today'); break;
       case 'install-help': html = modalInstallHelp(); break;
@@ -519,7 +518,7 @@ function markTaskMissed(id, anchorEl) {
     const due = already ? null : nextRecurringDue(t.due, rec);
     if (due) {
       nextTask = {
-        id: uid('t'), title: t.title, due, time: t.time || '', category: t.category || 'personal',
+        id: uid('t'), title: t.title, due, time: t.time || '', end: t.end || '', category: t.category || 'personal',
         priority: t.priority || 'medium', notes: t.notes || '', done: false, createdAt: Date.now(), recurrence: rec
       };
     }
@@ -595,7 +594,7 @@ function updateQuickPreview(input) {
   if (!text) { preview.hidden = true; preview.innerHTML = ''; return; }
   const p = parseQuickCapture(text);
   const dueChip = p.due ? `<span class="qp-chip">${icon('calendar', 'ic-xs')} ${esc(relativeDay(p.due))}${p.due !== todayKey() && relativeDay(p.due).length <= 6 ? '' : `, ${esc(fmtDate(p.due, { month: 'short', day: 'numeric' }))}`}</span>` : `<span class="qp-chip">${icon('leaf', 'ic-xs')} Someday</span>`;
-  const timeChip = p.time ? `<span class="qp-chip">${icon('clock', 'ic-xs')} ${esc(timeLabel(p.time))}</span>` : '';
+  const timeChip = p.time ? `<span class="qp-chip">${icon('clock', 'ic-xs')} ${esc(timeRange(p.time, p.end || ''))}</span>` : '';
   const prioChip = p.priority === 'high' ? `<span class="qp-chip prio high">${icon('flame', 'ic-xs')} High priority</span>` : p.priority === 'low' ? `<span class="qp-chip">Low priority</span>` : '';
   preview.hidden = false;
   preview.innerHTML = `<span class="qp-label">Meadow hears</span>${dueChip}${timeChip}${catPill(p.category, TASK_CATEGORIES)}${prioChip}<span class="qp-title">“${esc(p.title)}”</span>`;
@@ -629,7 +628,7 @@ function ensureJournalDraft() {
 function addParsedTask(text, anchor) {
   const parsed = parseQuickCapture(text);
   if (!parsed.title) return null;
-  const task = { id: uid('t'), title: parsed.title, due: parsed.due, time: parsed.time, category: parsed.category, priority: parsed.priority, notes: '', done: false, createdAt: Date.now() };
+  const task = { id: uid('t'), title: parsed.title, due: parsed.due, time: parsed.time, end: parsed.end || '', category: parsed.category, priority: parsed.priority, notes: '', done: false, createdAt: Date.now() };
   perform((s) => { s.tasks.push(task); }, { anchor });
   toast(`Added: ${task.title}${task.due ? ` · ${relativeDay(task.due)}` : ''}`, 'todo');
   return task;
@@ -642,7 +641,7 @@ function addEventFromText(text, anchor) {
   if (!parsed.title) return null;
   const date = parsed.due || todayKey();
   const start = parsed.time || '';
-  const end = start ? minutesToTime(Math.min(23 * 60 + 59, timeToMinutes(start) + 60)) : '';
+  const end = start ? (parsed.end || minutesToTime(Math.min(23 * 60 + 59, timeToMinutes(start) + 60))) : '';
   const event = {
     id: uid('e'), title: parsed.title, date, start, end,
     category: CATEGORY_META[parsed.category] ? parsed.category : 'personal', location: '', notes: ''
@@ -661,59 +660,81 @@ function addEventFromText(text, anchor) {
 /* ============================================================
    DAY PLAN (Today's minute-by-minute schedule)
    ============================================================ */
-function addPlanBlock(data, opts = {}) {
+/** Add a to-do for today from the Day plan add box. Timed to-dos become blocks on the timeline. */
+function addDayTodo(data, opts = {}) {
   const title = String(data.title || '').trim().slice(0, 120);
   if (!title) return null;
   const nowMs = Date.now();
+  const rawMins = Math.round(Number(data.mins) || 0);
+  let mins = clamp(rawMins > 0 ? rawMins : 30, 5, 600);
   let start = '';
   let end = '';
-  let mins = clamp(Math.round(Number(data.mins) || 30), 5, 600);
   if (validPlanTime(data.start)) {
     const sMin = timeToMinutes(String(data.start));
     if (sMin < 23 * 60 + 59) {
       let eMin = validPlanTime(data.end) ? timeToMinutes(String(data.end)) : 0;
-      if (eMin <= sMin) eMin = Math.min(23 * 60 + 59, sMin + 60);
+      if (eMin <= sMin) eMin = Math.min(23 * 60 + 59, sMin + mins);
       start = minutesToTime(sMin);
       end = minutesToTime(eMin);
-      mins = eMin - sMin;
+      mins = clamp(eMin - sMin, 5, 600);
     }
   }
-  const block = {
-    id: uid('pb'), date: todayKey(), title,
+  const task = {
+    id: uid('t'), title, due: todayKey(), time: start, end, mins,
     category: TASK_CATEGORIES[data.category] ? data.category : 'personal',
-    start, end, mins, fixed: !!data.fixed, createdAt: nowMs, updatedAt: nowMs
+    priority: 'medium', notes: '', done: false, createdAt: nowMs, updatedAt: nowMs
   };
-  perform((s) => { if (!Array.isArray(s.planBlocks)) s.planBlocks = []; s.planBlocks.push(block); }, { anchor: opts.anchor });
-  if (block.start) toast(`Added: ${block.title} · ${timeRange(block.start, block.end)}`, 'calendar');
-  else toast(`Added: ${block.title} · ${fmtDur(block.mins)} without a time. Tap Optimize my day to place it.`, 'clock');
-  return block;
+  perform((s) => { if (!Array.isArray(s.tasks)) s.tasks = []; s.tasks.push(task); }, { anchor: opts.anchor });
+  if (start) toast(`Added to today: ${title} · ${timeRange(start, end)}`, 'calendar');
+  else toast(`Added to today: ${title} · ${fmtDur(mins)}, no time yet. Tap Optimize my day to place it.`, 'clock');
+  return task;
 }
 
-/** Rebuild today's flexible blocks around fixed events. Used by Optimize, Overslept and shifts. */
+/** Rebuild today's open to-dos around calendar events. Used by Optimize, Overslept and shifts. */
 function runPlanRebuild(opts = {}) {
   const today = todayKey();
   const now = new Date();
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const nowUp = roundUp5(nowMin);
-  const all = Array.isArray(state.planBlocks) ? state.planBlocks : [];
-  let flex = all.filter((b) => b && b.date === today && !b.fixed);
-  if (!flex.length) { toast('Add a block first — try “Bio HW 1pm–2pm”.', 'calendar'); return null; }
+  const all = Array.isArray(state.tasks) ? state.tasks : [];
+  const isOpenToday = (t) => !!(t && t.due === today && !t.done);
+  let flex = all.filter(isOpenToday);
+  if (!flex.length) { toast('Add a to-do first — try “Bio HW 1pm–2pm”.', 'calendar'); return null; }
+  // Take the time off a to-do but keep how long it takes, so it still shows a length in Anytime today.
+  const clearSpan = (t, nowMs) => {
+    const sp = todoSpan(t);
+    if (sp) t.mins = clamp(Math.round(sp.e - sp.s), 5, 600);
+    if (t.time || t.end) { t.time = ''; t.end = ''; t.updatedAt = nowMs; }
+  };
   let skipped = 0;
+  const skippedIds = [];
   if (opts.skipBefore != null) {
     const cutoff = Number(opts.skipBefore);
     const keep = [];
-    for (const b of flex) {
-      const sp = blockSpan(b);
-      if (sp && sp.e <= cutoff) { skipped++; continue; }
-      keep.push(b);
+    for (const t of flex) {
+      const sp = todoSpan(t);
+      if (sp && sp.e <= cutoff) { skipped++; skippedIds.push(t.id); continue; }
+      keep.push(t);
     }
     flex = keep;
     if (!flex.length) {
-      perform((s) => { s.planBlocks = (s.planBlocks || []).filter((b) => !(b && b.date === today && !b.fixed)); });
-      toast(`Skipped ${skipped} missed block${skipped === 1 ? '' : 's'}. Your day is clear — add something new when you are ready.`, 'sunrise');
+      const nowMs = Date.now();
+      perform((s) => {
+        for (const t of s.tasks || []) if (t && skippedIds.includes(t.id)) clearSpan(t, nowMs);
+      });
+      toast(`Skipped ${skipped} missed to-do${skipped === 1 ? '' : 's'}. They are back in Anytime today — add something new when you are ready.`, 'sunrise');
       return null;
     }
   }
+  // Timed to-dos keep their order; untimed ones follow in the order they were added.
+  flex.sort((a, b) => {
+    const sa = todoSpan(a)?.s;
+    const sb = todoSpan(b)?.s;
+    if (sa != null && sb != null) return sa - sb;
+    if (sa != null) return -1;
+    if (sb != null) return 1;
+    return (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0);
+  });
   const fixed = planObstacles(state, today);
   const latestFixedEnd = fixed.reduce((m, iv) => Math.max(m, iv.e), 0);
   const endMin = Math.max(PLAN_DAY_END, latestFixedEnd, Math.min(1439, nowUp + 30));
@@ -721,17 +742,31 @@ function runPlanRebuild(opts = {}) {
   if (opts.startMin != null) {
     startMin = Math.max(roundUp5(Number(opts.startMin) || 0), nowUp);
   } else if (opts.shiftMins) {
-    const starts = flex.map((b) => blockSpan(b)?.s).filter((n) => typeof n === 'number');
+    const starts = flex.map((t) => todoSpan(t)?.s).filter((n) => typeof n === 'number');
     const base = starts.length ? Math.min(...starts) : nowUp;
     startMin = Math.max(nowUp, base + Math.round(Number(opts.shiftMins) || 0));
   } else {
-    startMin = defaultPlanStart({ blocks: flex, nowMin });
+    startMin = defaultPlanStart({ tasks: flex, nowMin });
   }
   startMin = Math.max(0, Math.min(1439, Math.round(startMin)));
-  const res = planDay({ blocks: flex, fixed, startMin, endMin, date: today, now: Date.now(), makeId: () => uid('pb') });
+  const res = planDay({ tasks: flex, fixed, startMin, endMin });
+  const placedById = new Map(res.placed.map((p) => [p.id, p]));
+  const nowMs = Date.now();
   perform((s) => {
-    if (!Array.isArray(s.planBlocks)) s.planBlocks = [];
-    s.planBlocks = s.planBlocks.filter((b) => !(b && b.date === today && !b.fixed)).concat(res.blocks);
+    for (const t of s.tasks || []) {
+      if (!t) continue;
+      if (skippedIds.includes(t.id)) { clearSpan(t, nowMs); continue; }
+      if (!isOpenToday(t)) continue;
+      const p = placedById.get(t.id);
+      if (p) {
+        t.time = minutesToTime(p.s);
+        t.end = minutesToTime(p.e);
+        t.mins = p.mins;
+      } else {
+        clearSpan(t, nowMs);
+      }
+      t.updatedAt = nowMs;
+    }
   });
   toast(rebuildMessage(res, { skipped, endMin }), 'sparkle');
   if (res.summary.startMin != null) scrollDayPlanToMin(res.summary.startMin, { smooth: true });
@@ -1951,7 +1986,7 @@ const actions = {
         const due = already ? null : nextRecurringDue(t.due, rec);
         if (due) {
           nextTask = {
-            id: uid('t'), title: t.title, due, time: t.time || '', category: t.category || 'personal',
+            id: uid('t'), title: t.title, due, time: t.time || '', end: t.end || '', category: t.category || 'personal',
             priority: t.priority || 'medium', notes: t.notes || '', done: false, createdAt: Date.now(), recurrence: rec
           };
         }
@@ -2032,11 +2067,6 @@ const actions = {
   },
 
   /* day plan */
-  'edit-plan-block': (d) => openModal({ type: 'plan-block', payload: { id: d.id } }),
-  'delete-plan-block': (d) => {
-    if (ui.modal) dismissModal();
-    removeWithUndo('planBlocks', d.id, 'Block removed.', 'trash');
-  },
   'dayplan-optimize': () => runPlanRebuild({}),
   'dayplan-toggle-overslept': () => {
     ui.dayPlanOverslept = !ui.dayPlanOverslept;
@@ -2047,14 +2077,10 @@ const actions = {
     }
   },
   'dayplan-shift': (d) => runPlanRebuild({ shiftMins: Number(d.mins) || 30 }),
-  'dayplan-now': () => {
-    const now = new Date();
-    scrollDayPlanToMin(now.getHours() * 60 + now.getMinutes(), { smooth: true });
-    refreshDayPlanNow(now);
-  },
+  'dayplan-now': () => jumpDayPlanToNow(new Date()),
   'dayplan-example': (d) => {
     const parsed = parsePlanBlock(d.text || '');
-    if (parsed.title) addPlanBlock(parsed);
+    if (parsed.title) addDayTodo(parsed);
   },
 
   /* calendar */
@@ -3032,69 +3058,8 @@ const forms = {
     const text = (input?.value || '').trim();
     if (!text) { input?.focus(); return; }
     const parsed = parsePlanBlock(text);
-    if (!parsed.title) { toast('Add a name for the block — try “Bio HW 1pm–2pm”.', 'info'); input?.focus(); return; }
-    addPlanBlock(parsed, { anchor: anchorRect(form) });
-  },
-  'plan-block-form': (form) => {
-    const fd = new FormData(form);
-    const title = String(fd.get('title') || '').trim();
-    if (!title) return;
-    const startRaw = String(fd.get('start') || '');
-    const endRaw = String(fd.get('end') || '');
-    const start = validPlanTime(startRaw) ? startRaw : '';
-    const end = start && validPlanTime(endRaw) ? endRaw : '';
-    const category = TASK_CATEGORIES[String(fd.get('category') || '')] ? String(fd.get('category')) : 'personal';
-    const fixed = !!fd.get('fixed');
-    const id = form.dataset.id;
-    const old = id ? (state.planBlocks || []).find((b) => b.id === id) : null;
-    const oldMins = old ? clamp(Math.round(Number(old.mins) || 60), 5, 600) : 60;
-    let startStr = '';
-    let endStr = '';
-    let mins = old && !start ? clamp(Math.round(Number(old.mins) || 30), 5, 600) : 30;
-    if (start) {
-      const sMin = timeToMinutes(start);
-      if (sMin >= 23 * 60 + 59) {
-        mins = old ? clamp(Math.round(Number(old.mins) || 30), 5, 600) : 30;
-      } else {
-        let eMin = end ? timeToMinutes(end) : 0;
-        if (eMin <= sMin) eMin = Math.min(23 * 60 + 59, sMin + oldMins);
-        startStr = minutesToTime(sMin);
-        endStr = minutesToTime(eMin);
-        mins = eMin - sMin;
-      }
-    }
-    const cleanTitle = title.slice(0, 120);
-    const groupId = old && old.groupId ? old.groupId : '';
-    dismissModal();
-    if (old) {
-      perform((s) => {
-        const b = (s.planBlocks || []).find((x) => x.id === id);
-        if (!b) return;
-        b.title = cleanTitle;
-        b.category = category;
-        b.fixed = fixed;
-        b.start = startStr;
-        b.end = endStr;
-        b.mins = mins;
-        if (b.groupId) { delete b.groupId; delete b.part; delete b.parts; }
-        if (groupId) {
-          for (const sib of s.planBlocks || []) {
-            if (sib && sib.id !== id && sib.groupId === groupId) {
-              delete sib.groupId; delete sib.part; delete sib.parts; sib.updatedAt = Date.now();
-            }
-          }
-        }
-        b.updatedAt = Date.now();
-      });
-      toast('Block updated.', 'edit');
-    } else {
-      const nowMs = Date.now();
-      perform((s) => {
-        if (!Array.isArray(s.planBlocks)) s.planBlocks = [];
-        s.planBlocks.push({ id: uid('pb'), date: todayKey(), title: cleanTitle, category, fixed, start: startStr, end: endStr, mins, createdAt: nowMs, updatedAt: nowMs });
-      });
-      toast(startStr ? `Added: ${cleanTitle} · ${timeRange(startStr, endStr)}` : `Added: ${cleanTitle} · ${fmtDur(mins)} without a time.`, 'calendar');
-    }
+    if (!parsed.title) { toast('Add a name for the to-do — try “Bio HW 1pm–2pm”.', 'info'); input?.focus(); return; }
+    addDayTodo(parsed, { anchor: anchorRect(form) });
   },
   'day-plan-overslept': (form, e) => {
     const fd = new FormData(form);
@@ -3119,7 +3084,7 @@ const forms = {
     if (!text) { input?.focus(); return; }
     const parsed = parseQuickCapture(text);
     if (!parsed.title) { toast('Add a few words for the to-do.', 'info'); return; }
-    const task = { id: uid('t'), title: parsed.title, due: parsed.due, time: parsed.time, category: parsed.category, priority: parsed.priority, notes: '', done: false, createdAt: Date.now() };
+    const task = { id: uid('t'), title: parsed.title, due: parsed.due, time: parsed.time, end: parsed.end || '', category: parsed.category, priority: parsed.priority, notes: '', done: false, createdAt: Date.now() };
     dismissModal();
     perform((s) => { s.tasks.push(task); }, { anchor: anchorRect(document.getElementById('topbar-xp')) });
     toast(`Added: ${task.title}${task.due ? ` · ${relativeDay(task.due)}` : ''}`, 'todo');
@@ -3131,14 +3096,37 @@ const forms = {
     const recurrence = TASK_RECURRENCE[String(fd.get('recurrence') || '')] ? String(fd.get('recurrence')) : '';
     let due = String(fd.get('due') || '') || null;
     if (recurrence && !due) due = todayKey();
-    const data = { title, due, time: String(fd.get('time') || ''), category: String(fd.get('category') || 'personal'), priority: String(fd.get('priority') || 'medium'), recurrence, notes: String(fd.get('notes') || '').trim() };
+    const rawTime = String(fd.get('time') || '');
+    const rawEnd = String(fd.get('end') || '');
+    const time = validPlanTime(rawTime) && rawTime !== '23:59' ? rawTime : '';
+    let end = time && validPlanTime(rawEnd) ? rawEnd : '';
+    if (end && timeToMinutes(end) <= timeToMinutes(time)) end = '';
+    const data = { title, due, time, end, category: String(fd.get('category') || 'personal'), priority: String(fd.get('priority') || 'medium'), recurrence, notes: String(fd.get('notes') || '').trim() };
     const id = form.dataset.id;
     dismissModal();
     if (id) {
-      perform((s) => { const t = s.tasks.find((x) => x.id === id); if (t) Object.assign(t, data); });
+      perform((s) => {
+        const t = s.tasks.find((x) => x.id === id);
+        if (!t) return;
+        // Remember the old length before the times change, so clearing or shortening
+        // a time keeps a sensible duration for the Day plan.
+        const oldSpan = todoSpan(t);
+        const oldMins = Math.round(Number(t.mins)) > 0 ? Math.round(Number(t.mins)) : 0;
+        Object.assign(t, data);
+        if (time) {
+          const dur = end ? timeToMinutes(end) - timeToMinutes(time) : ((oldSpan ? oldSpan.e - oldSpan.s : 0) || oldMins || 30);
+          t.mins = clamp(Math.round(dur), 5, 600);
+        } else if (oldSpan) {
+          t.mins = clamp(Math.round(oldSpan.e - oldSpan.s), 5, 600);
+        }
+      });
       toast('To-do updated.', 'edit');
     } else {
-      perform((s) => { s.tasks.push({ id: uid('t'), ...data, done: false, createdAt: Date.now() }); });
+      perform((s) => {
+        const task = { id: uid('t'), ...data, done: false, createdAt: Date.now() };
+        if (time) task.mins = end ? clamp(timeToMinutes(end) - timeToMinutes(time), 5, 600) : 30;
+        s.tasks.push(task);
+      });
       toast('To-do added.', 'todo');
     }
   },

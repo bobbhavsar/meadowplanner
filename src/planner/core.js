@@ -959,7 +959,7 @@ export function createBlankState(profileOverrides = {}) {
     activeDayCount: 0,
     freeDays: 0,
     coveredDates: [],
-    tasks: [], missedTasks: [], events: [], planBlocks: [], habits: [], workouts: [], studySessions: [], decks: [], goals: [],
+    tasks: [], missedTasks: [], events: [], habits: [], workouts: [], studySessions: [], decks: [], goals: [],
     journal: [], books: [], booksPagesLog: {}, expenses: [], bills: [], notes: [], resets: [], webLinks: [],
     tombstones: {},
     wellness: { water: {}, sleep: {}, breathing: {} },
@@ -1022,12 +1022,12 @@ export function createSeedState() {
   for (const h of habits) for (const k of Object.keys(h.completions || {})) xpLog[`habit:${h.id}:${k}`] = xpLog[`habit:${h.id}:${k}`] || 10;
 
   const tasks = [
-    { id: 't-review', title: 'Review cell signaling notes', due: today, time: '16:00', category: 'study', priority: 'high', notes: 'Focus on G-protein coupled receptors and second messengers.', done: false, createdAt: add(-1), top3Date: today },
-    { id: 't-legs', title: 'Leg day — lower body strength', due: today, time: '17:30', category: 'gym', priority: 'medium', notes: 'Back squat, Romanian deadlift, walking lunges.', done: false, createdAt: add(-1), top3Date: today },
+    { id: 't-review', title: 'Review cell signaling notes', due: today, time: '16:00', end: '16:45', category: 'study', priority: 'high', notes: 'Focus on G-protein coupled receptors and second messengers.', done: false, createdAt: add(-1), top3Date: today },
+    { id: 't-legs', title: 'Leg day — lower body strength', due: today, time: '', category: 'gym', priority: 'medium', notes: 'Back squat, Romanian deadlift, walking lunges.', done: false, createdAt: add(-1), top3Date: today },
     { id: 't-email', title: 'Email professor about lab shift', due: today, time: '11:00', category: 'admin', priority: 'medium', notes: '', done: true, createdAt: add(-1), completedAt: Date.now() - 3600000 },
     { id: 't-read', title: 'Read 20 pages of The Overstory', due: today, time: '', category: 'personal', priority: 'low', notes: '', done: false, createdAt: add(-1), top3Date: today },
-    { id: 't-ochem', title: 'Organic chemistry problem set', due: add(1), time: '15:00', category: 'study', priority: 'high', notes: 'Questions 1–6. Show every mechanism step.', done: false, createdAt: add(-1) },
-    { id: 't-call', title: 'Call Grandma', due: add(1), time: '19:00', category: 'personal', priority: 'medium', notes: '', done: false, createdAt: add(-1) },
+    { id: 't-ochem', title: 'Organic chemistry problem set', due: add(1), time: '15:00', end: '16:00', category: 'study', priority: 'high', notes: 'Questions 1–6. Show every mechanism step.', done: false, createdAt: add(-1) },
+    { id: 't-call', title: 'Call Grandma', due: add(1), time: '19:00', end: '19:30', category: 'personal', priority: 'medium', notes: '', done: false, createdAt: add(-1) },
     { id: 't-meal', title: 'Meal prep for the week', due: add(2), time: '', category: 'health', priority: 'medium', notes: 'Lentil soup, roasted veg, overnight oats.', done: false, createdAt: add(-2) },
     { id: 't-library', title: 'Return library books', due: add(4), time: '', category: 'admin', priority: 'low', notes: '', done: false, createdAt: add(-2) }
   ];
@@ -1051,12 +1051,6 @@ export function createSeedState() {
     { id: 'e-full', title: 'Full body strength', date: add(8), start: '07:30', end: '08:30', category: 'gym', notes: '', location: 'Campus gym' },
     { id: 'e-yoga', title: 'Yoga flow', date: add(8), start: '18:00', end: '19:00', category: 'health', notes: 'Slow evening class.', location: 'Studio 2' },
     { id: 'e-dentist', title: 'Dentist appointment', date: add(11), start: '11:00', end: '12:00', category: 'health', notes: 'Bring insurance card.', location: 'Oak Dental' }
-  ];
-
-  const planBlocks = [
-    { id: 'p-bio', date: today, title: 'Biology homework', start: '13:30', end: '14:30', category: 'study', fixed: false, createdAt: add(-1) },
-    { id: 'p-chem', date: today, title: 'Organic chemistry review', start: '14:30', end: '15:45', category: 'study', fixed: false, createdAt: add(-1) },
-    { id: 'p-read', date: today, title: 'Read The Overstory', start: '18:45', end: '19:30', category: 'personal', fixed: false, createdAt: add(-1) }
   ];
 
   const wt = (name, setCount, reps, weight) => ({ name, sets: Array.from({ length: setCount }, () => ({ reps, weight })) });
@@ -1194,7 +1188,7 @@ export function createSeedState() {
     activeDayCount: activeDays.length,
     freeDays: 1,
     coveredDates: [],
-    tasks, events, planBlocks, habits, workouts, studySessions, decks, goals, journal, books, booksPagesLog, expenses, bills, notes, webLinks,
+    tasks, events, habits, workouts, studySessions, decks, goals, journal, books, booksPagesLog, expenses, bills, notes, webLinks,
     wellness: { water: { [today]: 3 }, sleep: { [today]: 7.5 }, breathing: {} }
   };
   return reconcileStreak(state);
@@ -1209,38 +1203,41 @@ function ensureShape(state) {
   const merged = { ...blank, ...state };
   merged.profile = { ...defaultProfile(), ...(state.profile || {}) };
   for (const key of ['xpLog']) if (!merged[key] || typeof merged[key] !== 'object' || Array.isArray(merged[key])) merged[key] = {};
-  for (const key of ['tasks', 'missedTasks', 'events', 'planBlocks', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets', 'webLinks', 'activeDays', 'coveredDates']) {
+  for (const key of ['tasks', 'missedTasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets', 'webLinks', 'activeDays', 'coveredDates']) {
     if (!Array.isArray(merged[key])) merged[key] = [];
   }
-  // Day plan blocks: keep only well-formed rows with a real date and clean times.
   const planTimeOk = (t) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(t || ''));
-  merged.planBlocks = merged.planBlocks
-    .filter((b) => b && typeof b === 'object' && typeof b.id === 'string' && b.id && /^\d{4}-\d{2}-\d{2}$/.test(String(b.date || '')))
-    .map((b) => {
-      let start = planTimeOk(b.start) ? String(b.start) : '';
-      let end = start && planTimeOk(b.end) ? String(b.end) : '';
-      if (start && timeToMinutes(start) >= 23 * 60 + 59) { start = ''; end = ''; }
-      if (start && !end) end = minutesToTime(Math.min(23 * 60 + 59, timeToMinutes(start) + 60));
-      if (start && end && timeToMinutes(end) <= timeToMinutes(start)) end = minutesToTime(Math.min(23 * 60 + 59, timeToMinutes(start) + 60));
-      const rawMins = Math.round(Number(b.mins) || 0);
-      const out = {
-        id: b.id.slice(0, 80),
-        date: String(b.date),
-        title: String(b.title || 'Block').slice(0, 120),
-        category: TASK_CATEGORIES[b.category] ? b.category : 'personal',
-        start, end,
-        mins: start ? timeToMinutes(end) - timeToMinutes(start) : clamp(rawMins || 30, 5, 600),
-        fixed: !!b.fixed
-      };
-      if (b.groupId && Number(b.parts) > 1) {
-        out.groupId = String(b.groupId).slice(0, 80);
-        out.part = Math.max(1, Math.round(Number(b.part) || 1));
-        out.parts = Math.max(2, Math.round(Number(b.parts) || 2));
-      }
-      if (Number.isFinite(Number(b.createdAt))) out.createdAt = Number(b.createdAt);
-      if (Number.isFinite(Number(b.updatedAt))) out.updatedAt = Number(b.updatedAt);
-      return out;
+  // To-dos may carry an optional end time; drop it when it is not a real range after the start.
+  merged.tasks = merged.tasks.map((t) => {
+    if (!t || typeof t !== 'object' || t.end === undefined) return t;
+    const ok = planTimeOk(t.time) && planTimeOk(t.end) && timeToMinutes(t.end) > timeToMinutes(t.time);
+    return ok ? t : { ...t, end: '' };
+  });
+  // Day plan blocks from the old planner become to-dos, so to-dos are the blocks everywhere.
+  // The three sample blocks from the first release are skipped: the sample to-dos already cover them.
+  const oldBlocks = Array.isArray(state.planBlocks) ? state.planBlocks : [];
+  const sampleBlockIds = new Set(['p-bio', 'p-chem', 'p-read']);
+  for (const b of oldBlocks) {
+    if (!b || typeof b !== 'object') continue;
+    const id = typeof b.id === 'string' ? b.id.slice(0, 80) : '';
+    if (!id || sampleBlockIds.has(id) || !/^\d{4}-\d{2}-\d{2}$/.test(String(b.date || ''))) continue;
+    const taskId = `t-pb-${id}`.slice(0, 100);
+    if (merged.tasks.some((t) => t && t.id === taskId)) continue;
+    let start = planTimeOk(b.start) ? String(b.start) : '';
+    let end = start && planTimeOk(b.end) ? String(b.end) : '';
+    if (start && timeToMinutes(start) >= 23 * 60 + 59) { start = ''; end = ''; }
+    const rawMins = clamp(Math.round(Number(b.mins) || 0) || 30, 5, 600);
+    if (start && !end) end = minutesToTime(Math.min(23 * 60 + 59, timeToMinutes(start) + rawMins));
+    if (start && end && timeToMinutes(end) <= timeToMinutes(start)) end = minutesToTime(Math.min(23 * 60 + 59, timeToMinutes(start) + rawMins));
+    const createdAt = Number.isFinite(Number(b.createdAt)) ? Number(b.createdAt) : Date.now();
+    merged.tasks.push({
+      id: taskId, title: String(b.title || 'Block').slice(0, 120), due: String(b.date), time: start, end,
+      mins: start ? clamp(timeToMinutes(end) - timeToMinutes(start), 5, 600) : rawMins,
+      category: TASK_CATEGORIES[b.category] ? b.category : 'personal',
+      priority: 'medium', notes: '', done: false, createdAt, updatedAt: createdAt
     });
+  }
+  delete merged.planBlocks;
   merged.webLinks = sanitizeWebLinks(merged.webLinks);
   if (!merged.booksPagesLog || typeof merged.booksPagesLog !== 'object' || Array.isArray(merged.booksPagesLog)) merged.booksPagesLog = {};
   if (!merged.tombstones || typeof merged.tombstones !== 'object' || Array.isArray(merged.tombstones)) merged.tombstones = {};
@@ -1291,7 +1288,7 @@ function ensureShape(state) {
    Deleting an item adds a mark in state.tombstones. Sync uses the
    marks to remove the item on other devices instead of bringing it back.
    ============================================================ */
-export const SYNC_ARRAYS = ['tasks', 'missedTasks', 'events', 'planBlocks', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets', 'webLinks'];
+export const SYNC_ARRAYS = ['tasks', 'missedTasks', 'events', 'habits', 'workouts', 'studySessions', 'decks', 'goals', 'journal', 'books', 'expenses', 'bills', 'notes', 'resets', 'webLinks'];
 
 export function snapshotIds(state) {
   const ids = {};

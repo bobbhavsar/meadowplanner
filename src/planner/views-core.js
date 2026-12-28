@@ -1,6 +1,6 @@
 // Meadow Planner — shared UI helpers, app shell and Today view.
 import {
-  icon, esc, fmtLongDate, fmtDate, relativeDay, timeLabel, todayKey, greeting, dateKey, parseDateKey, addDays, startOfWeek,
+  icon, esc, fmtLongDate, fmtDate, relativeDay, timeLabel, timeRange, todayKey, greeting, dateKey, parseDateKey, addDays, startOfWeek,
   getLevelInfo, computeStreak, pct, fmtNum, fmtMoney, weekKeys, weekWorkouts, missedOnDay,
   weekStudyMinutes, buildWeekBarData, habitDone, habitStreak, habitWeekCount, workoutVolume,
   kgToDisplay, weightText, fmtMonthYear, THEMES, CATEGORY_META, TASK_CATEGORIES, TASK_RECURRENCE,
@@ -477,7 +477,7 @@ export function renderToday(state, ui) {
       return `<div class="big3-row ${t.done ? 'done' : ''}" style="--cat:${meta.color}">
         <span class="big3-num">${i + 1}</span>
         <button class="todo-check ${t.done ? 'done' : ''}" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="${t.done ? 'Mark not done' : 'Complete'}: ${esc(t.title)}">${t.done ? icon('check', 'ic-xs') : ''}</button>
-        <div class="big3-main"><span class="big3-title">${esc(t.title)}</span><span class="big3-meta">${esc(meta.label)}${t.time ? ` · ${esc(timeLabel(t.time))}` : ''}${t.due && t.due < today ? ' · Overdue' : ''}</span></div>
+        <div class="big3-main"><span class="big3-title">${esc(t.title)}</span><span class="big3-meta">${esc(meta.label)}${t.time ? ` · ${esc(timeRange(t.time, t.end || ''))}` : ''}${t.due && t.due < today ? ' · Overdue' : ''}</span></div>
         <button class="icon-btn xs big3-star on" data-action="big3-toggle" data-id="${esc(t.id)}" aria-label="Remove from today's Big 3" title="Remove from today's Big 3">${icon('star', 'ic-xs')}</button>
       </div>`;
     }).join('')}</div>` : `<div class="big3-slots" aria-hidden="true"><span>1</span><span>2</span><span>3</span></div>`}

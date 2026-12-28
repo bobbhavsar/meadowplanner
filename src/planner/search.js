@@ -104,7 +104,7 @@ const GROUPS = [
           kind: 'task', id: t.id, icon: 'todo', title: t.title || 'Untitled to-do',
           hay: [t.title, t.notes, t.category].join(' '),
           keywords: ['task', 'tasks', 'to-do', 'todos', 'todo', 'due', 'overdue', t.repeat ? 'repeating recurring repeat' : '', cat?.label || ''].join(' '),
-          sub: [t.done ? 'Done' : 'Open', t.due ? relativeDay(t.due) : 'Someday', t.time || '', t.priority === 'high' ? 'High priority' : ''].filter(Boolean).join(' · ')
+          sub: [t.done ? 'Done' : 'Open', t.due ? relativeDay(t.due) : 'Someday', t.time ? timeRange(t.time, t.end || '') : '', t.priority === 'high' ? 'High priority' : ''].filter(Boolean).join(' · ')
         };
       })
   },

@@ -88,7 +88,7 @@ function modalFoot(cancel = 'Cancel', submit = 'Save', extra = '') {
 
 /* ---------- Task ---------- */
 export function modalTask(task, defaults = {}) {
-  const t = task || { title: '', due: defaults.due ?? todayKey(), time: '', category: defaults.category || 'personal', priority: 'medium', notes: '', recurrence: '' };
+  const t = task || { title: '', due: defaults.due ?? todayKey(), time: '', end: '', category: defaults.category || 'personal', priority: 'medium', notes: '', recurrence: '' };
   const editing = !!task;
   const catOpts = Object.entries(TASK_CATEGORIES).map(([k, m]) => `<option value="${k}" ${t.category === k ? 'selected' : ''}>${m.label}</option>`).join('');
   const recOpts = [['', 'Does not repeat'], ...Object.entries(TASK_RECURRENCE)].map(([v, l]) => `<option value="${v}" ${(t.recurrence || '') === v ? 'selected' : ''}>${esc(l)}</option>`).join('');
@@ -97,10 +97,11 @@ export function modalTask(task, defaults = {}) {
     <form data-form="task-form" data-id="${esc(t.id || '')}" class="modal-form form-grid two" autocomplete="off">
       <label class="field span-2"><span>What needs doing?</span><input name="title" type="text" maxlength="140" required value="${esc(t.title)}" placeholder="e.g. Review cell signaling notes"></label>
       <label class="field"><span>Due date <small>optional</small></span><input name="due" type="date" value="${esc(t.due || '')}"></label>
-      <label class="field"><span>Time <small>optional</small></span><input name="time" type="time" value="${esc(t.time || '')}"></label>
       <label class="field"><span>Category</span><select name="category">${catOpts}</select></label>
+      <label class="field"><span>Starts <small>optional</small></span><input name="time" type="time" value="${esc(t.time || '')}"></label>
+      <label class="field"><span>Ends <small>optional</small></span><input name="end" type="time" value="${esc(t.end || '')}"></label>
       <label class="field"><span>Priority</span><select name="priority">${[['low', 'Low — no rush'], ['medium', 'Medium — this week'], ['high', 'High — needs attention']].map(([v, l]) => `<option value="${v}" ${t.priority === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label class="field span-2"><span>Repeats <small>when you finish it, the next one is added</small></span><select name="recurrence">${recOpts}</select></label>
+      <label class="field"><span>Repeats <small>auto-adds the next one</small></span><select name="recurrence">${recOpts}</select></label>
       <label class="field span-2"><span>Notes <small>optional</small></span><textarea name="notes" rows="3" maxlength="600" placeholder="Anything to remember…">${esc(t.notes || '')}</textarea></label>
       <div class="span-2">${modalFoot('Cancel', editing ? 'Save changes' : 'Add to-do', editing ? `${t.done ? '' : `<button type="button" class="btn btn-ghost push-left" data-action="miss-task" data-id="${esc(t.id)}">${icon('missed', 'ic-xs')} Mark as missed</button>`}<button type="button" class="btn btn-ghost danger-text${t.done ? ' push-left' : ''}" data-action="delete-task" data-id="${esc(t.id)}">${icon('trash', 'ic-xs')} Delete</button>` : '')}</div>
     </form>`, { size: 'md' });
@@ -122,23 +123,6 @@ export function modalEvent(event, defaults = {}) {
       <label class="field span-2"><span>Place <small>optional</small></span><input name="location" type="text" maxlength="80" value="${esc(ev.location || '')}" placeholder="Room, café, gym…"></label>
       <label class="field span-2"><span>Notes <small>optional</small></span><textarea name="notes" rows="2" maxlength="500">${esc(ev.notes || '')}</textarea></label>
       <div class="span-2">${modalFoot('Cancel', editing ? 'Save changes' : 'Add event', editing ? `<button type="button" class="btn btn-ghost danger-text push-left" data-action="delete-event" data-id="${esc(ev.id)}">${icon('trash', 'ic-xs')} Delete</button>` : '')}</div>
-    </form>`, { size: 'md' });
-}
-
-/* ---------- Day plan block ---------- */
-export function modalPlanBlock(block, defaults = {}) {
-  const b = block || { title: '', start: defaults.start || '', end: defaults.end || '', category: defaults.category || 'study', fixed: false };
-  const editing = !!block;
-  const catOpts = Object.entries(TASK_CATEGORIES).map(([k, m]) => `<option value="${k}" ${b.category === k ? 'selected' : ''}>${m.label}</option>`).join('');
-  return modalShell(`
-    ${mHead(editing ? 'Edit block' : 'Add a block', editing ? 'Edit block' : 'New block', 'Set a start and end time, or leave the times empty to place it later.')}
-    <form data-form="plan-block-form" data-id="${esc(b.id || '')}" class="modal-form form-grid two" autocomplete="off">
-      <label class="field span-2"><span>What are you doing?</span><input name="title" type="text" maxlength="120" required value="${esc(b.title)}" placeholder="e.g. Biology homework"></label>
-      <label class="field"><span>Starts <small>optional</small></span><input name="start" type="time" value="${esc(b.start || '')}"></label>
-      <label class="field"><span>Ends <small>optional</small></span><input name="end" type="time" value="${esc(b.end || '')}"></label>
-      <label class="field"><span>Category</span><select name="category">${catOpts}</select></label>
-      <label class="check-field"><input type="checkbox" name="fixed" ${b.fixed ? 'checked' : ''}><span>Keep this time fixed when I optimize</span></label>
-      <div class="span-2">${modalFoot('Cancel', editing ? 'Save changes' : 'Add block', editing ? `<button type="button" class="btn btn-ghost danger-text push-left" data-action="delete-plan-block" data-id="${esc(b.id)}">${icon('trash', 'ic-xs')} Delete</button>` : '')}</div>
     </form>`, { size: 'md' });
 }
 

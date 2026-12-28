@@ -127,7 +127,7 @@ function renderDayPanel(state, ui, selectedKey) {
       }).join('') : `<div class="day-empty">${icon('sunrise', 'ic-md')}<p>No plans yet. Leave room for rest, or add something gentle.</p></div>`}
       ${tks.length ? `<div class="day-tasks"><div class="eyebrow">To-dos due</div>${tks.map((t) => `<div class="day-task ${t.done ? 'done' : ''}">
         <button class="todo-check sm ${t.done ? 'done' : ''}" data-action="toggle-task" data-id="${esc(t.id)}" aria-label="Toggle task">${t.done ? icon('check', 'ic-xs') : ''}</button>
-        <span>${esc(t.title)}</span>${t.time ? `<small>${esc(timeLabel(t.time))}</small>` : ''}
+        <span>${esc(t.title)}</span>${t.time ? `<small>${esc(timeRange(t.time, t.end || ''))}</small>` : ''}
       </div>`).join('')}</div>` : ''}
     </div>
     <button class="btn btn-soft btn-sm btn-block" data-action="cal-new-event" data-date="${selectedKey}">${icon('plus', 'ic-xs')} New event</button>
@@ -231,7 +231,7 @@ function taskRow(t, today) {
       <span class="task-item-meta">
         <span class="meta-cat"><i></i>${esc(meta.label)}</span>
         <span class="meta-dot">·</span><span class="${overdue ? 'text-danger' : ''}">${esc(dueText)}</span>
-        ${t.time ? `<span class="meta-dot">·</span><span>${esc(timeLabel(t.time))}</span>` : ''}
+        ${t.time ? `<span class="meta-dot">·</span><span>${esc(timeRange(t.time, t.end || ''))}</span>` : ''}
         ${TASK_RECURRENCE[t.recurrence] ? `<span class="meta-dot">·</span><span class="meta-repeat">${esc(TASK_RECURRENCE[t.recurrence])}</span>` : ''}
         ${t.notes ? `<span class="meta-dot">·</span><span class="meta-note">${icon('notes', 'ic-xs')} Note</span>` : ''}
       </span>
